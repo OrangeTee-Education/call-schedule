@@ -70,6 +70,55 @@ function RequestCard({ r, data, reload }) {
   )
 }
 
+function AccountCard({ a, data, reload }) {
+  const [initials, setInitials] = useState(a.initials ?? '')
+  const [note, setNote] = useState('')
+  const [msg, setMsg] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const existing = data.people.find((p) => p.initials === initials.trim().toUpperCase())
+  const taken = existing?.auth_user_id
+  const days = existing ? Object.values(data.assignments).filter((x) => x.person_id === existing.id).length : 0
+
+  async function decide(approve) {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await rpc('decide_account', { p_id: a.id, p_approve: approve, p_initials: initials || null, p_note: note || null })
+      await reload()
+    } catch (e) {
+      setMsg(e.message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h2>New account · {a.full_name || a.email}</h2>
+        <span className="muted small">sent {new Date(a.created_at).toLocaleDateString()}</span>
+      </div>
+      <p className="small">{a.email}</p>
+      <label className="small">Initials
+        <input value={initials} maxLength={3} onChange={(e) => setInitials(e.target.value.toUpperCase())} style={{ maxWidth: 120 }} />
+      </label>
+      <p className="small">
+        {!initials ? 'Enter their initials.'
+          : taken ? <span className="error">{existing.initials} already has an account. Approving will fail; check the initials.</span>
+          : existing ? <>Links to the existing <b>{existing.initials}</b> on the schedule ({days} days so far).</>
+          : <>Adds <b>{initials}</b> as a new call taker.</>}
+      </p>
+      <label className="small">Note (optional)
+        <input value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <div className="btn-row">
+        <button className="btn primary" disabled={busy || !initials} onClick={() => decide(true)}>Approve</button>
+        <button className="btn" disabled={busy} onClick={() => decide(false)}>Deny</button>
+      </div>
+      {msg && <p className="error" role="alert">{msg}</p>}
+    </div>
+  )
+}
+
 export default function Approvals({ data, reload }) {
   const waiting = data.requests
     .filter((r) => ['pending', 'withdrawal_pending'].includes(r.status) && canDecide(r, data))
@@ -79,7 +128,8 @@ export default function Approvals({ data, reload }) {
   return (
     <div className="stack narrow">
       <h1 className="month-title">Approvals</h1>
-      {waiting.length === 0 && <p className="muted">Nothing is waiting for you.</p>}
+      {waiting.length === 0 && data.accountRequests.length === 0 && <p className="muted">Nothing is waiting for you.</p>}
+      {data.accountRequests.map((a) => <AccountCard key={a.id} a={a} data={data} reload={reload} />)}
       {waiting.map((r) => <RequestCard key={r.id} r={r} data={data} reload={reload} />)}
       <div className="card">
         <h2>Recent swaps</h2>

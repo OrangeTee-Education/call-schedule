@@ -28,18 +28,27 @@ Rules the database applies:
 - **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log.
 - **Counts.** Weekdays are non-holiday Mon–Thu days. Weekends are Fri–Sun blocks, each day worth 1/3, so a split block is shared by days worked; a block crossing into the next year doesn't count (Fri Dec 31, 2027). A Monday holiday earns a holiday credit only; a Friday holiday earns a holiday credit and its weekend share. *Actual* = confirmed days; *anticipated* = confirmed plus approved commitments.
 
-## Adding people's accounts
+## Accounts
 
-1. Supabase dashboard → **Authentication → Users → Add user → Create new user**. Enter their email and a password, and tick **Auto Confirm User**.
-2. Put the same email on their row in `people` (Table editor, or SQL below). The account links itself to their initials.
+People create their own accounts on the sign-in page (name, initials, email, password). That files an **account request**; PC, PD or an admin approves it on the Approvals page. Approving links the account to existing initials (so JG keeps JG's commitments) or adds a new call taker. Until then the account sees only a "waiting for approval" screen: every table is readable only by accounts linked to a call taker.
+
+If an email is already on someone's row in `people`, signing up with that email links straight away with no approval step.
+
+**Getting started:** someone has to approve the first account. Sign up, then approve yourself and make yourself an admin in the SQL editor:
 
 ```sql
-update public.people set email = 'name@example.com' where initials = 'JG';
--- make someone an admin (can enter confirmed months and edit any record):
-insert into public.user_roles (person_id, role) select id, 'admin' from public.people where initials = 'MW';
+-- replace you@example.com and XX with your email and initials
+update public.people set email = 'you@example.com',
+  auth_user_id = (select id from auth.users where email = 'you@example.com') where initials = 'XX';
+update public.account_requests set status = 'approved', decided_at = now() where email = 'you@example.com';
+insert into public.user_roles (person_id, role) select id, 'admin' from public.people where initials = 'XX';
 ```
 
-Also in **Authentication → Sign In / Providers**, turn off **Allow new users to sign up** so only accounts you create can sign in, and turn off **Confirm email** if you want to skip confirmation emails. To reset a forgotten password, open the user in **Authentication → Users** and set a new one.
+Supabase settings (Authentication):
+- **Sign In / Providers:** keep **Allow new users to sign up** on. Turning **Confirm email** off lets people sign in right after signing up; the scheduler's approval is the real check, and Supabase's built-in email only sends a few messages an hour.
+- **URL Configuration:** set **Site URL** to the app's address so password-reset (and confirmation) links come back to it.
+
+Forgotten passwords: "Forgot password?" on the sign-in page emails a reset link. An admin can also set a new password under **Authentication → Users**.
 
 ## Running it locally
 

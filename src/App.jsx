@@ -7,6 +7,7 @@ import MyRequests from './components/MyRequests.jsx'
 import Approvals, { canDecide } from './components/Approvals.jsx'
 import ImportSchedule from './components/ImportSchedule.jsx'
 import Settings from './components/Settings.jsx'
+import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
 const ACTIVE = ['pending', 'approved', 'withdrawal_pending']
 
@@ -15,7 +16,9 @@ async function fetchAll() {
     if (error) throw new Error(error.message)
     return data
   })
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, myId] = await Promise.all([
+  const myId = await q(supabase.rpc('my_person_id'))
+  if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests] = await Promise.all([
     q(supabase.from('people').select('*').order('initials')),
     q(supabase.from('user_roles').select('*')),
     q(supabase.from('holidays').select('*')),
@@ -25,7 +28,7 @@ async function fetchAll() {
     q(supabase.from('requests').select('*').order('created_at', { ascending: false })),
     q(supabase.from('swaps').select('*').order('created_at', { ascending: false })),
     q(supabase.from('counts').select('*')),
-    q(supabase.rpc('my_person_id')),
+    q(supabase.from('account_requests').select('*').eq('status', 'pending').order('created_at')), // empty unless a scheduler
   ])
   const peopleById = Object.fromEntries(people.map((p) => [p.id, p]))
   const rolesOf = (id) => new Set(roles.filter((r) => r.person_id === id).map((r) => r.role))
@@ -33,8 +36,8 @@ async function fetchAll() {
     people,
     peopleById,
     rolesOf,
-    me: myId ? peopleById[myId] : null,
-    myRoles: myId ? rolesOf(myId) : new Set(),
+    me: peopleById[myId],
+    myRoles: rolesOf(myId),
     holidays: Object.fromEntries(holidays.map((h) => [h.observed_date, h])),
     settings: Object.fromEntries(settings.map((s) => [s.year, s])),
     assignments: Object.fromEntries(assignments.map((a) => [a.day, a])),
@@ -43,6 +46,7 @@ async function fetchAll() {
     activeRequests: requests.filter((r) => ACTIVE.includes(r.status)),
     swaps,
     counts,
+    accountRequests,
   }
 }
 
@@ -51,10 +55,14 @@ export default function App() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
+  const [recovering, setRecovering] = useState(false)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true)
+      setSession(s)
+    })
     return () => sub.subscription.unsubscribe()
   }, [])
 
@@ -75,12 +83,15 @@ export default function App() {
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
     return data.requests.filter((r) => ['pending', 'withdrawal_pending'].includes(r.status) && canDecide(r, data)).length
+      + data.accountRequests.length
   }, [data])
 
   if (session === undefined) return null
   if (!session) return <Login />
+  if (recovering) return <SetPassword onDone={() => setRecovering(false)} />
   if (error) return <div className="page-msg">Couldn't load the schedule: {error} <button className="btn" onClick={reload}>Try again</button></div>
   if (!data) return <div className="page-msg">Loading…</div>
+  if (!data.me) return <AccountStatus request={data.accountRequest} email={session.user.email} onRefresh={reload} />
 
   const isScheduler = ['call_scheduler', 'vacation_scheduler', 'admin'].some((r) => data.myRoles.has(r))
   const canImport = data.myRoles.has('admin') || data.myRoles.has('call_scheduler')
@@ -112,13 +123,10 @@ export default function App() {
           </nav>
         </div>
         <div className="whoami">
-          {data.me ? <>Signed in as <b>{data.me.initials}</b>{roleLabel}</> : 'Signed in'}
+          <>Signed in as <b>{data.me.initials}</b>{roleLabel}</>
           <button className="link-btn" onClick={() => supabase.auth.signOut()}>Sign out</button>
         </div>
       </header>
-      {!data.me && (
-        <div className="notice">Your sign-in isn't linked to a call taker yet, so you can look but not make requests. Ask the site admin to add your email to your initials.</div>
-      )}
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} openCounts={() => setTab('counts')} />}
         {tab === 'counts' && <CountsPage data={data} />}

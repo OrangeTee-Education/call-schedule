@@ -126,3 +126,5 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .side .t { table-layout: fixed; font-size: 13.5px; }
 .side .t th, .side .t td { padding: 8px 5px; }
 .side .t thead th { font-size: 11px; padding: 8px 4px; }
+.login-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.login p { margin: 0; }
