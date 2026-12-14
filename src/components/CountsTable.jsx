@@ -7,11 +7,11 @@ export default function CountsTable({ data, year, scope }) {
     <table className="t">
       <thead>
         <tr>
-          <th scope="col" style={{ width: '24%' }}>Name</th>
-          <th scope="col" className="num" style={{ width: '19%' }}>Weekdays</th>
-          <th scope="col" className="num" style={{ width: '19%' }}>Weekends</th>
-          <th scope="col" className="num" style={{ width: '19%' }}>Holidays</th>
-          <th scope="col" className="num" style={{ width: '19%' }}>Total</th>
+          <th scope="col" style={{ width: '16%' }}>Name</th>
+          <th scope="col" className="num" style={{ width: '21%' }}>Weekdays</th>
+          <th scope="col" className="num" style={{ width: '21%' }}>Weekends</th>
+          <th scope="col" className="num" style={{ width: '21%' }}>Holidays</th>
+          <th scope="col" className="num" style={{ width: '21%' }}>Total</th>
         </tr>
       </thead>
       <tbody>
