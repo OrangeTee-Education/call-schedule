@@ -1,0 +1,62 @@
+// Dates are handled as 'YYYY-MM-DD' strings, matching Postgres `date`, so time zones never shift a day.
+
+export const pad = (n) => String(n).padStart(2, '0')
+export const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+export const parse = (s) => {
+  const [y, m, d] = s.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+export const addDays = (s, n) => {
+  const d = parse(s)
+  d.setDate(d.getDate() + n)
+  return iso(d)
+}
+export const dow = (s) => parse(s).getDay() // 0 = Sunday
+export const todayIso = () => iso(new Date())
+
+const fmt = (s, opts) => parse(s).toLocaleDateString('en-US', opts)
+export const short = (s) => fmt(s, { weekday: 'short', month: 'short', day: 'numeric' })
+export const long = (s) => fmt(s, { weekday: 'long', month: 'short', day: 'numeric' })
+export const monthName = (y, m) => new Date(y, m, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+
+// 42 days (6 weeks, Sunday first) covering the month.
+export function monthGrid(year, month) {
+  const first = new Date(year, month, 1)
+  const start = new Date(year, month, 1 - first.getDay())
+  return Array.from({ length: 42 }, (_, i) => iso(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)))
+}
+
+// Last day to request days in the month of `s` (the deadline day of the month before).
+export function requestDeadline(s, deadlineDay = 15) {
+  const d = parse(s)
+  return iso(new Date(d.getFullYear(), d.getMonth() - 1, deadlineDay))
+}
+
+// Compact list of dates, e.g. "Fri Jan 22 – Sun Jan 24, Thu Jan 28".
+export function dayList(days) {
+  const sorted = [...days].sort()
+  const runs = []
+  for (const d of sorted) {
+    const last = runs[runs.length - 1]
+    if (last && addDays(last[1], 1) === d) last[1] = d
+    else runs.push([d, d])
+  }
+  return runs.map(([a, b]) => (a === b ? short(a) : `${short(a)} – ${short(b)}`)).join(', ')
+}
+
+// Saturdays/Sundays (and the Friday before) blocked around full Mon–Fri weeks in a vacation.
+export function blackoutPreview(start, end) {
+  if (!start || !end || end < start) return []
+  const days = new Set()
+  for (let d = start; d <= end; d = addDays(d, 1)) days.add(d)
+  const out = new Set()
+  for (const m of days) {
+    if (dow(m) === 1 && [1, 2, 3, 4].every((k) => days.has(addDays(m, k)))) {
+      for (const k of [-3, -2, -1, 5, 6]) {
+        const x = addDays(m, k)
+        if (!days.has(x)) out.add(x)
+      }
+    }
+  }
+  return [...out].sort()
+}

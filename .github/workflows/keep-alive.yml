@@ -1,0 +1,22 @@
+# Free Supabase projects pause after about a week without database activity.
+# This calls a tiny database function every 3 days so the project stays awake.
+# If a run fails, GitHub emails the repo owner.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "17 14 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call public.ping()
+        env:
+          # Public values: the same ones the website ships to every browser.
+          SUPABASE_URL: https://lfobqwivmhoqedqspiie.supabase.co
+          SUPABASE_KEY: sb_publishable_KUikQL1nfuJj_SbWBTPK-A_oPyghK7O
+        run: |
+          curl --fail --silent --show-error -X POST "$SUPABASE_URL/rest/v1/rpc/ping" \
+            -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" -d '{}'

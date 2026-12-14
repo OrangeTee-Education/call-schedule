@@ -1,0 +1,80 @@
+import { useMemo, useState } from 'react'
+import { rpc } from '../supabase.js'
+import { iso, short } from '../dates.js'
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+// Accepts "Jan 1 (Fri): PD", "Jan 1: PD" or "2027-01-01 PD", one day per line.
+function parseLines(text, year) {
+  const rows = []
+  const problems = []
+  text.split('\n').map((l) => l.trim()).filter(Boolean).forEach((line) => {
+    let m = line.match(/^(\d{4}-\d{2}-\d{2})\s*[:\s]\s*([A-Za-z]{2,3})\b/)
+    if (m) return rows.push({ day: m[1], initials: m[2].toUpperCase(), line })
+    m = line.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:\s*\([A-Za-z]+\))?\s*:\s*([A-Za-z]{2,3})\b/)
+    if (m && MONTHS.includes(m[1].toLowerCase())) {
+      const d = new Date(year, MONTHS.indexOf(m[1].toLowerCase()), Number(m[2]))
+      return rows.push({ day: iso(d), initials: m[3].toUpperCase(), line })
+    }
+    problems.push(line)
+  })
+  return { rows, problems }
+}
+
+export default function ImportSchedule({ data, reload }) {
+  const [year, setYear] = useState(2027)
+  const [text, setText] = useState('')
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const known = new Set(data.people.map((p) => p.initials))
+  const { rows, problems } = useMemo(() => parseLines(text, year), [text, year])
+  const unknown = rows.filter((r) => !known.has(r.initials))
+
+  async function save() {
+    setBusy(true)
+    setError('')
+    try {
+      setResult(await rpc('import_confirmed', { p_rows: rows.map(({ day, initials }) => ({ day, initials })) }))
+      setText('')
+      await reload()
+    } catch (e) {
+      setError(e.message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="stack narrow">
+      <h1 className="month-title">Enter the confirmed schedule</h1>
+      <div className="card">
+        <p className="small">Paste a month, one day per line, like <code>Jan 1 (Fri): PD</code>. Saved days count as confirmed and replace any committed day on the same date.</p>
+        <label className="inline">Year
+          <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {[2027, 2028, 2029].map((y) => <option key={y}>{y}</option>)}
+          </select>
+        </label>
+        <label className="small">Schedule
+          <textarea rows={12} value={text} onChange={(e) => { setText(e.target.value); setResult(null) }} placeholder={'Jan 1 (Fri): JG\nJan 2 (Sat): JG'} />
+        </label>
+        {rows.length > 0 && (
+          <p className="small">{rows.length} days read, {short(rows[0].day)} to {short(rows[rows.length - 1].day)}.</p>
+        )}
+        {problems.length > 0 && <ul className="warn">{problems.map((p, i) => <li key={i}>Couldn't read: “{p}”</li>)}</ul>}
+        {unknown.length > 0 && <ul className="warn">{unknown.map((r, i) => <li key={i}>Unknown initials {r.initials}: “{r.line}”</li>)}</ul>}
+        <div className="btn-row">
+          <button className="btn primary" disabled={busy || rows.length === 0 || unknown.length > 0 || problems.length > 0} onClick={save}>Save {rows.length || ''} days</button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        {result && (
+          <div className="ok">
+            Saved {result.imported} days.
+            {result.mismatches.length > 0 && (
+              <ul className="warn">{result.mismatches.map((m, i) => <li key={i}>{short(m.day)}: committed to {m.committed}, confirmed as {m.confirmed}</li>)}</ul>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
