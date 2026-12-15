@@ -18,6 +18,7 @@ export default function DayPopup({ anchor, label, onClose, children }) {
       el.style.left = el.style.top = ''
       return
     }
+    document.body.style.paddingBottom = ''
     const day = anchor.getBoundingClientRect()
     const w = el.offsetWidth
     const vw = document.documentElement.clientWidth
@@ -28,14 +29,30 @@ export default function DayPopup({ anchor, label, onClose, children }) {
     el.style.top = `${top + window.scrollY}px`
   }, [anchor])
 
+  // As a sheet, it would cover days low on the screen, so scroll the page until the day shows above it.
+  const reveal = useCallback(() => {
+    const el = ref.current
+    if (!el || !window.matchMedia(SHEET).matches) return
+    document.body.style.paddingBottom = `${el.offsetHeight}px` // room to scroll up the last week of the month
+    const day = anchor.getBoundingClientRect()
+    const hidden = day.bottom + GAP - (window.innerHeight - el.offsetHeight)
+    const by = day.top < GAP ? day.top - GAP : Math.min(Math.max(hidden, 0), day.top - GAP)
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (by) window.scrollBy({ top: by, behavior: calm ? 'auto' : 'smooth' })
+  }, [anchor])
+
   // Place it before it's painted, and again when its contents or the window change size.
   useLayoutEffect(() => {
     place()
-    const sizes = new ResizeObserver(place)
+    const sizes = new ResizeObserver(() => { place(); reveal() }) // also runs once as soon as it starts watching
     sizes.observe(ref.current)
     window.addEventListener('resize', place)
-    return () => { sizes.disconnect(); window.removeEventListener('resize', place) }
-  }, [place])
+    return () => {
+      sizes.disconnect()
+      window.removeEventListener('resize', place)
+      document.body.style.paddingBottom = ''
+    }
+  }, [place, reveal])
 
   useEffect(() => { ref.current.focus({ preventScroll: true }) }, [anchor])
 
