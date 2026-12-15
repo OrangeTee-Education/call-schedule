@@ -19,6 +19,9 @@ A small web app for the department's informal call schedule. Call takers request
 | My requests, vacation form, incoming swaps | `MyRequests.jsx` |
 | Entering a confirmed month (`Jan 1 (Fri): PD` lines) | `ImportSchedule.jsx` |
 | Email preferences | `Settings.jsx` |
+| The page that confirm and reset links open | `EmailLink.jsx` |
+| Wording of the confirm and reset emails | `supabase/templates/` |
+| Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
 Rules the database applies:
@@ -49,10 +52,30 @@ insert into public.user_roles (person_id, role) select id, 'admin' from public.p
 ```
 
 Supabase settings (Authentication):
-- **Sign In / Providers:** keep **Allow new users to sign up** on. Turning **Confirm email** off lets people sign in right after signing up; the scheduler's approval is the real check, and Supabase's built-in email only sends a few messages an hour.
+- **Sign In / Providers:** keep **Allow new users to sign up** on. Keep **Confirm email** on too, so nobody signs up with a mistyped address or someone else's.
 - **URL Configuration:** set **Site URL** to the app's address so password-reset (and confirmation) links come back to it.
 
+"Emails" below covers how these messages are sent.
+
 Forgotten passwords: "Forgot password?" on the sign-in page emails a reset link. An admin can also set a new password under **Authentication → Users**.
+
+## Emails
+
+Everything goes out through [Resend](https://resend.com) as `Anesthesia Schedule <anesthesia-schedule@mail.orangeteelabs.com>`. The address only sends. Its DNS records are in Netlify, all under `mail.orangeteelabs.com`, separate from the Google Workspace records. Leave click and open tracking off in Resend, because tracking rewrites links.
+
+**Sign-up and password emails** are sent by Supabase itself, through Resend (**Authentication → Emails → SMTP Settings**). The wording lives in `supabase/templates/`; Supabase doesn't read those files, so after changing one, paste it into **Authentication → Emails**:
+
+| Supabase template | Subject | File |
+| --- | --- | --- |
+| Confirm sign up | Confirm your email for the Call Schedule | `confirm-signup.html` |
+| Reset password | Reset your Call Schedule password | `reset-password.html` |
+
+Their links open a page in the app with a button, and only the button uses up the one-time link. Some workplace email scanners open every link first, which would otherwise leave the reader with an expired one.
+
+**Everything else** goes through the `send-email` Edge Function. In the database, `select public.send_email('someone@example.com', 'Subject', 'Message');` queues one email. Nobody using the website can call it, and the function refuses any call without the secret that the database made for itself.
+- Deploy the function with `verify_jwt` off; it does its own check.
+- It needs one Edge Function secret, `RESEND_API_KEY`: a Resend key with **Sending access** only, limited to `mail.orangeteelabs.com`.
+- To see what happened to an email, look at **Emails** in Resend, or the function's logs in Supabase.
 
 ## Running it locally
 
@@ -85,5 +108,5 @@ The app is built for its own address (e.g. `call.orangeteelabs.com`). To serve i
 
 ## Not built yet
 
-- Email notifications (Resend + a Supabase Edge Function); preferences are already saved.
+- Emails about requests and decisions (#6) and the monthly reminders (#7). Sending works and preferences are saved, but nothing triggers these yet.
 - Schedule optimizer (Phase 4) and the admin fairness-statistics view.

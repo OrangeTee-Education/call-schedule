@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase.js'
 import Login from './components/Login.jsx'
+import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
 import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
@@ -56,6 +57,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
   const [recovering, setRecovering] = useState(false)
+  const [emailLink, setEmailLink] = useState(readEmailLink)
+  const [loginMode, setLoginMode] = useState('signin')
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -86,8 +89,21 @@ export default function App() {
       + data.accountRequests.length
   }, [data])
 
+  // Drop the one-time link from the address bar, so a refresh or bookmark doesn't bring it back.
+  function closeEmailLink() {
+    window.history.replaceState(null, '', window.location.pathname)
+    setEmailLink(null)
+  }
+  async function leaveEmailLink(mode) {
+    setLoginMode(mode)
+    // Someone already signed in on this computer would skip the sign-in page, so sign them out to ask for a new link.
+    if (mode !== 'signin') await supabase.auth.signOut({ scope: 'local' })
+    closeEmailLink()
+  }
+
   if (session === undefined) return null
-  if (!session) return <Login />
+  if (emailLink) return <EmailLink link={emailLink} onDone={closeEmailLink} onLeave={leaveEmailLink} />
+  if (!session) return <Login initialMode={loginMode} />
   if (recovering) return <SetPassword onDone={() => setRecovering(false)} />
   if (error) return <div className="page-msg">Couldn't load the schedule: {error} <button className="btn" onClick={reload}>Try again</button></div>
   if (!data) return <div className="page-msg">Loading…</div>
