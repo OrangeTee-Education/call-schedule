@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, blackoutPreview } from '../dates.js'
-import { typeLabel, STATUS_TEXT } from './Chip.jsx'
+import OwnRequest from './OwnRequest.jsx'
 
 function VacationForm({ reload }) {
   const [start, setStart] = useState('')
@@ -43,6 +43,7 @@ function VacationForm({ reload }) {
 
 export default function MyRequests({ data, reload }) {
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   if (!data.me) return <p className="muted">Your sign-in isn't linked to a call taker yet.</p>
   const ini = (id) => data.peopleById[id]?.initials
   const mine = data.requests.filter((r) => r.person_id === data.me.id)
@@ -51,7 +52,9 @@ export default function MyRequests({ data, reload }) {
 
   const run = async (fn) => {
     setErr('')
+    setBusy(true)
     try { await fn(); await reload() } catch (e) { setErr(e.message) }
+    setBusy(false)
   }
 
   return (
@@ -90,18 +93,7 @@ export default function MyRequests({ data, reload }) {
         <h2>Call, no-call and vacation requests</h2>
         {mine.length === 0 ? <p className="muted small">No requests yet. Click a day on the calendar to request call or no call.</p> : (
           <ul className="plain">
-            {mine.map((r) => (
-              <li key={r.id} className="req-line">
-                <span><b>{typeLabel(r.type)}</b> · {dayList(r.days)}</span>
-                <span className={'status ' + r.status}>{STATUS_TEXT[r.status]}</span>
-                {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
-                {['pending', 'approved'].includes(r.status) && (
-                  <button className="link-btn" onClick={() => run(() => rpc('withdraw_request', { p_id: r.id }))}>
-                    {r.status === 'pending' ? 'Withdraw' : 'Ask to withdraw'}
-                  </button>
-                )}
-              </li>
-            ))}
+            {mine.map((r) => <OwnRequest key={r.id} request={r} data={data} run={run} busy={busy} />)}
           </ul>
         )}
       </div>

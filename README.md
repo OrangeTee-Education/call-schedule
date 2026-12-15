@@ -11,7 +11,9 @@ A small web app for the department's informal call schedule. Call takers request
 | Piece | Where |
 | --- | --- |
 | Tables, access rules, workflow functions, counts views | `supabase/migrations/` |
-| Calendar, day panel, request buttons, swaps | `src/components/CalendarPage.jsx`, `DayPanel.jsx` |
+| Calendar | `src/components/CalendarPage.jsx` |
+| Day pop-up: placing and closing it, and what's inside (request buttons, your requests, swaps) | `DayPopup.jsx`, `DayPanel.jsx` |
+| One of your requests, with its delete / ask-to-withdraw button (pop-up and My requests) | `OwnRequest.jsx` |
 | Counts panel and full breakdown | `CountsTable.jsx`, `CountsPage.jsx` |
 | Approval queue for PC and PD | `Approvals.jsx` |
 | My requests, vacation form, incoming swaps | `MyRequests.jsx` |
@@ -23,6 +25,8 @@ Rules the database applies:
 
 - **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the Monday and drops the Monday before; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block.
 - **Deadline.** Call and no-call requests for a month close on the 15th of the month before (`settings.request_deadline_day`). After that, changes are swaps.
+- **No duplicates.** You can't request call or no call on a day you already have an active request for; take the first one back, then ask again. An exact repeat of your own vacation request is refused too, but a vacation can be extended with overlapping dates.
+- **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once the deadline for its first day has passed; offer a swap instead. Nothing is erased: the request stays on record as Withdrawn.
 - **Routing.** Call and no-call requests go to PC, vacation to PD. A scheduler's own request goes to the other one. PD can also decide call requests. Nobody approves their own request.
 - **Vacation blackout.** Each full Mon–Fri week off also blocks the Fri–Sun before it and the Sat–Sun after it, including the weekends between back-to-back weeks.
 - **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log.
