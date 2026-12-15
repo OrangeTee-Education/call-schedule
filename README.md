@@ -58,7 +58,15 @@ npm install
 npm run dev
 ```
 
-The two values in `.env.example` are public (they ship to every browser). Netlify needs the same two as environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
+The two values in `.env.example` are public (they ship to every browser). Netlify has the same two as environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
+
+## Deploying
+
+The Netlify site `orangeteelabs-call-schedule` is linked to this repo and builds from `main`. Its builds are normally **stopped**, so merging a pull request doesn't change the live site. To publish what's on `main`:
+
+1. In Netlify, go to **Project configuration → Developer settings → Build settings → Configure**, set **Build status** to **Active builds** and save.
+2. On the **Deploys** page, trigger a deploy and wait until it says **Published**.
+3. Set **Build status** back to **Stopped builds**.
 
 ## Hosting under a path instead of a subdomain
 
