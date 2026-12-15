@@ -15,7 +15,7 @@ export const dow = (s) => parse(s).getDay() // 0 = Sunday
 export const todayIso = () => iso(new Date())
 
 const fmt = (s, opts) => parse(s).toLocaleDateString('en-US', opts)
-export const short = (s) => fmt(s, { weekday: 'short', month: 'short', day: 'numeric' })
+export const short = (s) => fmt(s, { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '') // "Fri Jan 22"
 export const long = (s) => fmt(s, { weekday: 'long', month: 'short', day: 'numeric' })
 export const monthName = (y, m) => new Date(y, m, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 
@@ -31,6 +31,9 @@ export function requestDeadline(s, deadlineDay = 15) {
   const d = parse(s)
   return iso(new Date(d.getFullYear(), d.getMonth() - 1, deadlineDay))
 }
+
+// The same, using the deadline day saved for that day's year (`settings` is keyed by year).
+export const deadlineFor = (s, settings) => requestDeadline(s, settings[Number(s.slice(0, 4))]?.request_deadline_day ?? 15)
 
 // Compact list of dates, e.g. "Fri Jan 22 – Sun Jan 24, Thu Jan 28".
 export function dayList(days) {

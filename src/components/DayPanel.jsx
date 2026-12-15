@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { long, dayList, todayIso, requestDeadline } from '../dates.js'
+import { long, dayList, todayIso, deadlineFor } from '../dates.js'
 import { RequestChip } from './Chip.jsx'
+import OwnRequest from './OwnRequest.jsx'
 
 const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend blocked by vacation' }
 
+// What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
 export default function DayPanel({ data, day, reload, onClose }) {
   const [pkg, setPkg] = useState({ call: [day], no_call: [day] })
   const [note, setNote] = useState('')
@@ -12,6 +14,7 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const [busy, setBusy] = useState(false)
   const [swapTo, setSwapTo] = useState('')
   const [swapScope, setSwapScope] = useState('day')
+  const doneRef = useRef(null)
 
   useEffect(() => {
     Promise.all([
@@ -25,21 +28,33 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const hol = data.holidays[day]
   const reqs = data.activeRequests.filter((r) => r.days.includes(day))
   const off = data.unavailable.filter((u) => u.day === day)
-  const year = Number(day.slice(0, 4))
-  const deadline = requestDeadline(day, data.settings[year]?.request_deadline_day ?? 15)
+  const deadline = deadlineFor(day, data.settings)
   const open = todayIso() <= deadline
   const me = data.me
   const mine = me && a?.person_id === me.id
+  const myRequests = me ? data.activeRequests.filter((r) => r.person_id === me.id) : []
+  const mineHere = myRequests.filter((r) => r.days.includes(day))
+  const othersHere = reqs.filter((r) => r.person_id !== me?.id)
+  const canRequest = me && open && mineHere.length === 0
+  // The days a request would really cover: package days in a month that's already closed are left out.
+  const covers = (type) => pkg[type].filter((d) => todayIso() <= deadlineFor(d, data.settings))
+  // Package days you already have another request for. The database refuses these, so say so up front.
+  const clash = (type) => covers(type).filter((d) => myRequests.some((r) => r.days.includes(d)))
+  const callClash = clash('call')
+  const noCallClash = clash('no_call')
   const myPackageDays = pkg.call.filter((d) => data.assignments[d]?.person_id === me?.id)
+
+  // The button just used is often gone by now, so hand keyboard users the Done button.
+  useEffect(() => { if (msg?.ok) doneRef.current?.focus({ preventScroll: true }) }, [msg])
 
   async function act(fn, okText) {
     setBusy(true)
     setMsg(null)
     try {
       await fn()
-      setMsg({ ok: true, text: okText })
       setNote('')
       await reload()
+      setMsg({ ok: true, text: okText })
     } catch (e) {
       setMsg({ ok: false, text: e.message })
     }
@@ -56,36 +71,51 @@ export default function DayPanel({ data, day, reload, onClose }) {
     p_note: note || null,
   }), `Swap offered to ${initials(swapTo)}. It takes effect when they confirm.`)
 
+  const noteField = (
+    <label className="small">Note (optional)
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. conference" />
+    </label>
+  )
+
   return (
-    <div className="card selected">
+    <div className="day-panel">
       <div className="card-head">
-        <div className="eyebrow">Selected day</div>
-        <button className="link-btn" onClick={onClose}>Close</button>
+        <h2>{long(day)}</h2>
+        <button className="close-btn" onClick={onClose}><span aria-hidden="true">✕</span> Close</button>
       </div>
-      <h2>{long(day)}</h2>
       {hol && <p className="hol-line">{hol.name}</p>}
       <div className="facts">
         <div><span className="muted">On call:</span> {a ? <b>{initials(a.person_id)}</b> : <i className="muted">Open</i>}
           {a && <span className="muted small"> ({a.source === 'confirmed' ? 'confirmed' : 'committed'})</span>}</div>
-        {reqs.length > 0 && (
+        {othersHere.length > 0 && (
           <div className="row-wrap"><span className="muted">Requests:</span>
-            {reqs.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} />)}</div>
+            {othersHere.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} />)}</div>
         )}
         {off.length > 0 && (
           <div><span className="muted">Off:</span> {off.map((u) => `${initials(u.person_id)} (${REASON[u.reason]})`).join(', ')}</div>
         )}
-        {pkg.call.length > 1 && <div className="muted small">A call request here covers {dayList(pkg.call)}.</div>}
+        {canRequest && pkg.call.length > 1 && <div className="muted small">A call request here covers {dayList(covers('call'))}.</div>}
       </div>
 
-      {me && open && (
+      {mineHere.length > 0 && (
+        <div className="mine-box">
+          <h3>{mineHere.length > 1 ? 'Your requests' : 'Your request'}</h3>
+          <ul className="plain">
+            {mineHere.map((r) => <OwnRequest key={r.id} request={r} data={data} run={act} busy={busy} />)}
+          </ul>
+          {open && <p className="muted small">To ask for something else on this day, take this request back first.</p>}
+        </div>
+      )}
+
+      {canRequest && (
         <>
-          <label className="small">Note (optional)
-            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. conference" />
-          </label>
+          {noteField}
           <div className="btn-row">
-            <button className="btn primary" disabled={busy} onClick={() => request('call')}>Request call</button>
-            <button className="btn" disabled={busy} onClick={() => request('no_call')}>Request no call</button>
+            <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>
+            <button className="btn" disabled={busy || noCallClash.length > 0} onClick={() => request('no_call')}>Request no call</button>
           </div>
+          {callClash.length > 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
+          {noCallClash.length > 0 && <p className="small">You can't request no call here because it would include {dayList(noCallClash)}, which you already have a request for.</p>}
           <p className="muted small">Requests for this month close {long(deadline)}.</p>
         </>
       )}
@@ -107,11 +137,17 @@ export default function DayPanel({ data, day, reload, onClose }) {
               <label><input type="radio" checked={swapScope === 'all'} onChange={() => setSwapScope('all')} /> All my days in this package ({dayList(myPackageDays)})</label>
             </fieldset>
           )}
+          {!canRequest && noteField}
           <button className="btn" disabled={busy || !swapTo} onClick={swap}>Offer swap</button>
         </div>
       )}
 
-      {msg && <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>}
+      {msg && (
+        <div className="result">
+          <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>
+          {msg.ok && <button ref={doneRef} className="btn" onClick={onClose}>Done</button>}
+        </div>
+      )}
     </div>
   )
 }
