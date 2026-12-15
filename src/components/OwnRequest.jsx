@@ -23,7 +23,7 @@ export default function OwnRequest({ request: r, data, run, busy }) {
   return (
     <li className="req-line">
       <span><b className="cap">{typeLabel(r.type)}</b> · {dayList(r.days)}</span>
-      <span className={'status ' + r.status}>{STATUS_TEXT[r.status]}</span>
+      <span className={`status ${r.status} ${r.type}`}>{STATUS_TEXT[r.status]}</span>
       {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
       {canTakeBack && !asking && (
         <button className="link-btn" disabled={busy} onClick={() => (many ? setAsking(true) : takeBack())}>

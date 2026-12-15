@@ -51,7 +51,8 @@ export default function CalendarPage({ data, reload, openCounts }) {
         <div className="key">
           <span className="key-title">Key</span>
           <StatusChip status="pending">Pending</StatusChip>
-          <StatusChip status="approved">Approved</StatusChip>
+          <StatusChip status="approved" type="call">Approved call</StatusChip>
+          <StatusChip status="approved" type="no_call">Approved no call</StatusChip>
           <span className="muted">Top: on call · Middle: requests · Bottom: vacation</span>
         </div>
       </div>

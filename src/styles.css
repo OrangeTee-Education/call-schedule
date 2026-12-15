@@ -70,6 +70,7 @@ h3 { font-size: 14px; }
 .chip { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 7px 2px 5px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .chip.pending { background: #fdecec; color: #8a1c12; border: 1px dashed #b42318; }
 .chip.approved { background: #e6f4ea; color: #14532d; border: 1px solid #1e7a45; }
+.chip.approved.no_call { background: #efe8fb; color: #47237f; border-color: #6d3fc0; }
 .vac { margin-top: auto; font-size: 11.5px; color: var(--muted); border-top: 1px dotted #c9ced6; padding-top: 4px; }
 
 /* cards & forms */
@@ -104,6 +105,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .status { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 8px; background: #eef0f3; color: var(--muted); }
 .status.pending, .status.withdrawal_pending { background: #fdecec; color: #8a1c12; }
 .status.approved { background: #e6f4ea; color: #14532d; }
+.status.approved.no_call { background: #efe8fb; color: #47237f; }
 
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
 

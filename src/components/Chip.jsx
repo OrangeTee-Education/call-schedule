@@ -1,11 +1,12 @@
-// A request tag such as "PD call". Red and dashed with a clock while pending; green and solid with a check once approved.
-// The icon and the hidden text carry the status too, so it never depends on colour alone.
+// A request tag such as "PD call". Red and dashed with a clock while pending, whatever was asked for.
+// Once approved it's solid with a check: green for call, purple for no call, since they mean opposite things.
+// The icon, the words and the hidden text say the same thing, so it never depends on colour alone.
 const LABEL = { call: 'call', no_call: 'no call', vacation: 'vacation' }
 
-export function StatusChip({ status, children }) {
+export function StatusChip({ status, type, children }) {
   const pending = status !== 'approved'
   return (
-    <span className={pending ? 'chip pending' : 'chip approved'}>
+    <span className={pending ? 'chip pending' : `chip approved ${type ?? ''}`}>
       {pending ? (
         <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
           <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -23,7 +24,7 @@ export function StatusChip({ status, children }) {
 }
 
 export function RequestChip({ request, initials }) {
-  return <StatusChip status={request.status}>{initials} {LABEL[request.type]}</StatusChip>
+  return <StatusChip status={request.status} type={request.type}>{initials} {LABEL[request.type]}</StatusChip>
 }
 
 export const typeLabel = (t) => LABEL[t]
