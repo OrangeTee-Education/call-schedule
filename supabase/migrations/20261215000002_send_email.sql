@@ -1,7 +1,7 @@
 -- Issue #5: let the database send email, through the send-email Edge Function and Resend.
 -- Nothing calls public.send_email yet. Issues #6 and #7 will, from triggers and a daily job.
 
-create extension if not exists pg_net;
+create extension if not exists pg_net with schema extensions;
 
 -- A random secret that proves a call to the function came from this database.
 -- It is made here and stays in the Vault, so no one has to see or copy it.
