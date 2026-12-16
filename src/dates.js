@@ -49,9 +49,19 @@ export function dayList(days) {
 
 // Saturdays/Sundays (and the Friday before) blocked around full Mon–Fri weeks in a vacation.
 export function blackoutPreview(start, end) {
-  if (!start || !end || end < start) return []
-  const days = new Set()
-  for (let d = start; d <= end; d = addDays(d, 1)) days.add(d)
+  return blockedWeekendDays(daysBetween(start, end))
+}
+
+// Every day from start to end, or none if the dates aren't filled in yet.
+export function daysBetween(start, end) {
+  const days = []
+  if (start && end) for (let d = start; d <= end; d = addDays(d, 1)) days.push(d)
+  return days
+}
+
+// The same for a list of days. Mirrors public.blocked_weekend_days in the database.
+export function blockedWeekendDays(list) {
+  const days = new Set(list)
   const out = new Set()
   for (const m of days) {
     if (dow(m) === 1 && [1, 2, 3, 4].every((k) => days.has(addDays(m, k)))) {

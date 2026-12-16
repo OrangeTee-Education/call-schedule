@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { long, dayList, todayIso, deadlineFor } from '../dates.js'
+import { daysGivenUp, daysOff, daysOffText, daysOnCall } from '../timeOff.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
 
@@ -34,7 +35,7 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const mine = me && a?.person_id === me.id
   const myRequests = me ? data.activeRequests.filter((r) => r.person_id === me.id) : []
   const mineHere = myRequests.filter((r) => r.days.includes(day))
-  const othersHere = reqs.filter((r) => r.person_id !== me?.id)
+  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !daysGivenUp(data, r).includes(day))
   const canRequest = me && open && mineHere.length === 0
   // The days a request would really cover: package days in a month that's already closed are left out.
   const covers = (type) => pkg[type].filter((d) => todayIso() <= deadlineFor(d, data.settings))
@@ -42,7 +43,11 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const clash = (type) => covers(type).filter((d) => myRequests.some((r) => r.days.includes(d)))
   const callClash = clash('call')
   const noCallClash = clash('no_call')
+  const onCallThen = me ? daysOnCall(data, me.id, covers('no_call')) : []
   const myPackageDays = pkg.call.filter((d) => data.assignments[d]?.person_id === me?.id)
+
+  const swapDays = swapScope === 'day' ? [day] : myPackageDays
+  const swapOff = swapTo ? daysOffText(data, swapTo, swapDays) : ''
 
   // The button just used is often gone by now, so hand keyboard users the Done button.
   useEffect(() => { if (msg?.ok) doneRef.current?.focus({ preventScroll: true }) }, [msg])
@@ -66,7 +71,7 @@ export default function DayPanel({ data, day, reload, onClose }) {
 
   const swap = () => act(() => rpc('propose_swap', {
     p_to: swapTo,
-    p_give: swapScope === 'day' ? [day] : myPackageDays,
+    p_give: swapDays,
     p_take: [],
     p_note: note || null,
   }), `Swap offered to ${initials(swapTo)}. It takes effect when they confirm.`)
@@ -112,10 +117,11 @@ export default function DayPanel({ data, day, reload, onClose }) {
           {noteField}
           <div className="btn-row">
             <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>
-            <button className="btn" disabled={busy || noCallClash.length > 0} onClick={() => request('no_call')}>Request no call</button>
+            <button className="btn" disabled={busy || noCallClash.length > 0 || onCallThen.length > 0} onClick={() => request('no_call')}>Request no call</button>
           </div>
           {callClash.length > 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
           {noCallClash.length > 0 && <p className="small">You can't request no call here because it would include {dayList(noCallClash)}, which you already have a request for.</p>}
+          {onCallThen.length > 0 && <p className="small">To request no call here, swap your call on {dayList(onCallThen)} with someone first.</p>}
           <p className="muted small">Requests for this month close {long(deadline)}.</p>
         </>
       )}
@@ -127,7 +133,9 @@ export default function DayPanel({ data, day, reload, onClose }) {
           <label className="small">Swap with
             <select value={swapTo} onChange={(e) => setSwapTo(e.target.value)}>
               <option value="">Choose…</option>
-              {data.people.filter((p) => p.id !== me.id).map((p) => <option key={p.id} value={p.id}>{p.initials}</option>)}
+              {data.people.filter((p) => p.id !== me.id).map((p) => (
+                <option key={p.id} value={p.id}>{p.initials}{daysOff(data, p.id, swapDays).length > 0 && ' (off)'}</option>
+              ))}
             </select>
           </label>
           {myPackageDays.length > 1 && (
@@ -137,6 +145,7 @@ export default function DayPanel({ data, day, reload, onClose }) {
               <label><input type="radio" checked={swapScope === 'all'} onChange={() => setSwapScope('all')} /> All my days in this package ({dayList(myPackageDays)})</label>
             </fieldset>
           )}
+          {swapOff && <p className="heads-up">{initials(swapTo)} is {swapOff}. You can still ask. If they confirm, they're on call and no longer off then.</p>}
           {!canRequest && noteField}
           <button className="btn" disabled={busy || !swapTo} onClick={swap}>Offer swap</button>
         </div>
