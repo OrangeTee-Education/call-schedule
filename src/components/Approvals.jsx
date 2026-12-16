@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { blockedWeekendDays, dayList, short } from '../dates.js'
-import { daysOnCall, isWaiting } from '../timeOff.js'
+import { daysFinished, daysOnCall, isWaiting, takenMonday } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // Mirrors public.can_decide in the database (which is what actually enforces it).
@@ -16,7 +16,10 @@ export function canDecide(r, data) {
 
 function conflicts(r, data) {
   const out = []
+  const monday = r.type === 'call' && r.status === 'pending' ? takenMonday(data, r.person_id, r.days) : null
+  if (monday) out.push(`${data.peopleById[data.assignments[monday].person_id]?.initials} already has ${short(monday)} and keeps it; approving gives ${data.peopleById[r.person_id]?.initials} the other days`)
   for (const d of r.days) {
+    if (d === monday) continue
     const a = data.assignments[d]
     if (r.type === 'call' && a && a.person_id !== r.person_id) out.push(`${short(d)} is held by ${data.peopleById[a.person_id]?.initials}`)
     if (r.type === 'call' && data.unavailable.some((u) => u.person_id === r.person_id && u.day === d)) out.push(`they're off ${short(d)}`)
@@ -29,7 +32,7 @@ function conflicts(r, data) {
     if (around.length) out.push(`they're on call ${dayList(around)}, in a weekend this vacation would block`)
     if (out.length) out.push('they have to swap that call with someone before you can approve this')
   }
-  const others = data.activeRequests.filter((o) => o.id !== r.id && o.type === r.type && o.type === 'call' && o.days.some((d) => r.days.includes(d)))
+  const others = data.activeRequests.filter((o) => o.id !== r.id && o.type === r.type && o.type === 'call' && o.days.some((d) => d !== monday && r.days.includes(d)))
   for (const o of others) out.push(`${data.peopleById[o.person_id]?.initials} also asked for some of these days`)
   return out
 }
@@ -42,6 +45,7 @@ function RequestCard({ r, data, reload }) {
   const counts = data.counts.find((c) => c.person_id === r.person_id && c.scope === 'anticipated' && c.year === Number(r.days[0].slice(0, 4)))
   const issues = conflicts(r, data)
   const withdrawal = r.status === 'withdrawal_pending'
+  const finished = withdrawal ? daysFinished(data, r) : []
 
   async function decide(approve) {
     setBusy(true)
@@ -63,7 +67,7 @@ function RequestCard({ r, data, reload }) {
       </div>
       <p><b>{dayList(r.days)}</b></p>
       {r.note && <p className="muted">“{r.note}”</p>}
-      {withdrawal && <p className="small">{who} wants to give these days back. Approving releases them.</p>}
+      {withdrawal && <p className="small">{who} wants to give these days back. Approving releases them{finished.length > 0 && `, except ${dayList(finished)}: that's already on the finished schedule, so ${who} keeps it`}.</p>}
       {issues.length > 0 && <ul className="warn">{issues.map((t, i) => <li key={i}>{t}</li>)}</ul>}
       {counts && <p className="muted small">{who} so far: {counts.total} days, {Number(counts.weekend_blocks).toFixed(2).replace(/\.00$/, '')} weekend blocks, {counts.holidays} holidays.</p>}
       <label className="small">Note to {who} (optional)

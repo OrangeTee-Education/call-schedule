@@ -29,13 +29,13 @@ A small web app for the department's informal call schedule. Call takers request
 
 Rules the database applies:
 
-- **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the Monday and drops the Monday before; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block.
-- **Deadline.** Call and no-call requests for a month close on the 15th of the month before (`settings.request_deadline_day`). After that, changes are swaps.
+- **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the Monday and drops the Monday before; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block. A request never covers part of a weekend. If someone else already has the Monday before, they keep it and the rest of the package can still be requested and approved.
+- **Deadline.** Call and no-call requests for a month close on the 15th of the month before (`settings.request_deadline_day`). After that, changes are swaps. A weekend package follows its **Friday's** deadline as a whole, even when it crosses into another month: Sat May 1 goes with Fri Apr 30, so it closes Mar 15, and Mon Mar 29 stays open until Mar 15 as part of the Apr 2 weekend. A Monday or Thursday requested by itself keeps its own month's deadline.
 - **No duplicates.** You can't request call or no call on a day you already have an active request for; take the first one back, then ask again. An exact repeat of your own vacation request is refused too, but a vacation can be extended with overlapping dates.
-- **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once the deadline for its first day has passed; offer a swap instead. Nothing is erased: the request stays on record as Withdrawn.
+- **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once its deadline has passed; offer a swap instead. Days already confirmed on a finished schedule aren't released either: the person keeps them, or swaps them. Nothing is erased: the request stays on record as Withdrawn.
 - **Routing.** Call and no-call requests go to PC, vacation to PD. A scheduler's own request goes to the other one. PD can also decide call requests. Nobody approves their own request.
 - **No call on a day off.** "Off" means vacation, approved no call, or a weekend blocked by vacation. Nobody can force it, PD and admins included: the time off comes off first. Only the person who has an approved vacation can give it up.
-- **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it.
+- **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it. A weekend counts for every month it touches, so a waiting request for Apr 2 holds up Mon Mar 29.
 - **Swap first, then ask for time off.** You can't request vacation or no call while you're on call during it, or in a weekend the vacation would block. Finding someone to take the call is up to you. Approval checks again, in case you took a call while the request was waiting.
 - **Vacation blackout.** Each full Mon–Fri week off also blocks the Fri–Sun before it and the Sat–Sun after it, including the weekends between back-to-back weeks.
 - **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log. Someone can take a call on a day they're off. They're told which day they'd give up, and once they confirm, that day comes off their time off. The rest of it, and the weekends a vacation blocks, stay.
@@ -111,7 +111,7 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 
 | What's checked | Where |
 | --- | --- |
-| Weekend and holiday packages, deadlines, who decides, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
+| Weekend and holiday packages, deadlines, weekends at a month's edge, who decides, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
 | The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving and swapping | `tests/app.test.js` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
