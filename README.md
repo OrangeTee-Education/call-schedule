@@ -24,6 +24,7 @@ A small web app for the department's informal call schedule. Call takers request
 | The page that confirm and reset links open | `EmailLink.jsx` |
 | Wording of the confirm and reset emails | `supabase/templates/` |
 | Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
+| Automatic checks that the rules still hold | `tests/`, run by `.github/workflows/checks.yml` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
 Rules the database applies:
@@ -95,6 +96,31 @@ npm run dev
 ```
 
 The two values in `.env.example` are public (they ship to every browser). Netlify has the same two as environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
+
+## Checks that the rules still hold
+
+`tests/` holds automatic checks of the rules above. GitHub runs them on every pull request and after every merge to `main`, and shows a green check or a red X. To run them yourself:
+
+```bash
+npm test             # everything, about half a minute
+npm run test:rules   # just the rules, in the database
+npm run test:app     # just the app, in Chrome or Edge
+```
+
+They build a throwaway database from `supabase/migrations/`, so they never touch the real schedule, and they use no Netlify credits. There's nothing to install beyond `npm install` and a browser. They pretend today is Dec 16, 2026, so they mean the same thing whenever they run.
+
+| What's checked | Where |
+| --- | --- |
+| Weekend and holiday packages, deadlines, who decides, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving and swapping | `tests/app.test.js` |
+| The throwaway database and the stand-in for Supabase | `tests/support/` |
+
+**When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.
+
+- **Known bugs** are listed too, each with its issue number. They stay green until the bug is fixed. Then the check turns red and tells you how to make it guard the fix.
+- If a Chrome check fails, `tests/screenshots/` shows every open page. On GitHub, download them from the run's **Summary** page.
+- To watch Chrome do it, set `SHOW_BROWSER=1` first (PowerShell: `$env:SHOW_BROWSER=1`).
+- The check that two things can't go through at the same moment needs a real Postgres server, so it's skipped on your computer and runs on GitHub.
 
 ## Deploying
 

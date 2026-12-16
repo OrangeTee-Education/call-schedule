@@ -1,0 +1,48 @@
+# Checks that the scheduling rules still hold, on every pull request and after every merge to main.
+# Uses a throwaway database: no passwords or keys, and nothing here can reach the real schedule or Netlify.
+name: Rule checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The rules, in the database
+        run: npm run test:rules
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      - name: The app, in Chrome
+        if: ${{ !cancelled() }}
+        run: npm run test:app
+      - name: The site still builds
+        if: ${{ !cancelled() }}
+        run: npm run build
+      - name: Keep the screenshots if a Chrome check failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: tests/screenshots
+          if-no-files-found: ignore

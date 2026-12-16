@@ -1,0 +1,160 @@
+// The same rules, seen the way people see them: signs in to the app in Chrome and clicks through it.
+// Run with: npm run test:app  (it needs Chrome or Edge on the computer)
+// Everything happens in a throwaway database. If a check fails, tests/screenshots shows every open page.
+import { after, afterEach, before, beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, rmSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { createServer } from 'vite'
+import { openDatabase, TODAY } from './support/database.js'
+import { startSupabase } from './support/supabase-server.js'
+
+const NOW = new Date(`${TODAY}T12:00:00`)
+const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url))
+delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
+
+let db, supabase, site, browser, address, problems, pages
+before(async () => { rmSync(SHOTS, { recursive: true, force: true }); browser = await openBrowser() })
+after(() => browser?.close())
+
+async function openBrowser() {
+  for (const channel of ['chrome', 'msedge']) {
+    try { return await chromium.launch({ channel, headless: !process.env.SHOW_BROWSER, slowMo: process.env.SHOW_BROWSER ? 600 : 0 }) } catch { /* try the next one */ }
+  }
+  throw new Error('These checks need Chrome or Edge installed.')
+}
+
+// Each check gets a new database with the 2027 starting schedule.
+beforeEach(async () => {
+  problems = []; pages = {}
+  db = await openDatabase()
+  supabase = await startSupabase(db, NOW.getTime())
+  process.env.VITE_SUPABASE_URL = supabase.url // comes before anything in .env
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'test'
+  site = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
+  await site.listen()
+  address = `http://127.0.0.1:${site.httpServer.address().port}`
+})
+afterEach(async (t) => {
+  if (t.passed === false || problems.length) {
+    mkdirSync(SHOTS, { recursive: true })
+    for (const [who, page] of Object.entries(pages)) await page.screenshot({ path: `${SHOTS}${t.name.replace(/[^\w ]/g, '').slice(0, 60)} - ${who}.png` }).catch(() => {})
+  }
+  for (const page of Object.values(pages)) await page.context().close()
+  await site?.close(); await supabase?.close(); await db?.close()
+  assert.deepEqual(problems, [])
+})
+
+// ---------- What people do ----------
+async function signIn(who, width = 1360) {
+  const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
+  page.setDefaultTimeout(10_000)
+  await page.clock.setFixedTime(NOW)
+  page.on('pageerror', (e) => problems.push(`${who}: ${e.message}`))
+  // The real project must never be touched from here.
+  await page.route(/supabase\.co/, (r) => { problems.push(`tried to reach ${r.request().url()}`); return r.abort() })
+  pages[who] = page
+  await page.goto(address)
+  await page.fill('input[type=email]', `${who.toLowerCase()}@test`)
+  await page.fill('input[type=password]', 'not-a-real-one')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('.topbar')
+  return page
+}
+const tab = (page, name) => page.click(`.nav-link:has-text("${name}")`)
+const refresh = async (page) => { await page.reload(); await page.waitForSelector('.topbar') }
+const see = (page, text) => page.getByText(text).first().waitFor()
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label}"]`)
+async function month(page, name) {
+  await tab(page, 'Calendar')
+  for (let i = 0; i < 15; i++) {
+    if ((await page.innerText('h1')) === name) return
+    await page.click('[aria-label="Next month"]')
+  }
+  throw new Error(`Couldn't find ${name}`)
+}
+async function pickVacation(page, from, to) {
+  await tab(page, 'My requests')
+  await page.getByLabel('First day off').fill(from)
+  await page.getByLabel('Last day off').fill(to)
+}
+async function askVacation(page, from, to) {
+  await pickVacation(page, from, to)
+  await button(page, 'Send request').click(); await see(page, 'Vacation request sent.')
+}
+async function approveAll(page) {
+  await refresh(page); await tab(page, 'Approvals')
+  await button(page, 'Approve').click(); await see(page, 'Nothing is waiting for you.')
+}
+const type = async (page, lines) => { await tab(page, 'Enter schedule'); await page.fill('textarea', lines) }
+const save = (page) => page.getByRole('button', { name: /^Save \d+ days/ })
+
+test('asking for time off while on call: told to swap first', async () => {
+  const mw = await signIn('MW')
+  await pickVacation(mw, '2027-07-06', '2027-07-09')
+  await see(mw, "You're on call Thu Jul 8. Swap that call with someone first")
+  assert.ok(await button(mw, 'Send request').isDisabled())
+  await month(mw, 'July 2027'); await day(mw, 'Jul 8').click()
+  await see(mw, 'To request no call here, swap your call on Thu Jul 8 with someone first.')
+  assert.ok(await button(mw, 'Request no call').isDisabled())
+})
+
+test("a waiting request holds up the month, then the approved vacation keeps that person off it", async () => {
+  const jg = await signIn('JG'); await askVacation(jg, '2027-04-12', '2027-04-16')
+  const pc = await signIn('PC'); await month(pc, 'April 2027')
+  await see(pc, '1 request to decide before April can be entered')
+  assert.match(await pc.innerText('.todo'), /JG vacation · Mon Apr 12 – Fri Apr 16 · PD decides/)
+  assert.equal(await pc.locator('.todo button').count(), 0, 'no Approvals button when PC can decide none of them')
+  await month(jg, 'April 2027'); assert.equal(await jg.locator('.todo').count(), 0, 'call takers get no notice')
+
+  await type(pc, 'Apr 14 (Wed): SC'); await see(pc, 'Decide these before you can save'); assert.ok(await save(pc).isDisabled())
+  await type(pc, 'Apr 10 (Sat): SC'); await see(pc, 'Decide these before you can save') // a weekend it would block
+  await type(pc, 'Apr 20 (Tue): SC'); assert.ok(await save(pc).isEnabled()) // a day it doesn't touch
+
+  await approveAll(await signIn('PD')); await refresh(pc)
+  await type(pc, 'Apr 14 (Wed): JG\nApr 17 (Sat): JG')
+  await see(pc, 'on vacation Wed Apr 14; off for the weekend around a vacation Sat Apr 17'); assert.ok(await save(pc).isDisabled())
+  await type(pc, 'Apr 14 (Wed): SC\nApr 17 (Sat): SC'); await save(pc).click(); await see(pc, 'Saved 2 days.')
+})
+
+test('a page that is out of date is still refused, and shows why', async () => {
+  const pc = await signIn('PC'); await type(pc, 'May 5 (Wed): TC'); assert.ok(await save(pc).isEnabled())
+  await askVacation(await signIn('TC'), '2027-05-05', '2027-05-05')
+  await save(pc).click(); await see(pc, 'Nothing was saved.'); await see(pc, 'Decide these before you can save')
+  await month(pc, 'May 2027'); assert.match(await day(pc, 'May 5').innerText(), /Open/)
+})
+
+test('a swap onto a vacation day: both are warned, and only that day comes off', async () => {
+  const jg = await signIn('JG'); await askVacation(jg, '2027-07-07', '2027-07-09')
+  const mw = await signIn('MW'); await approveAll(mw)
+  await month(mw, 'July 2027'); await day(mw, 'Jul 8').click()
+  await mw.selectOption('.swap-box select', { label: 'JG (off)' }); await see(mw, 'JG is on vacation Thu Jul 8')
+  await button(mw, 'Offer swap').click(); await see(mw, 'Swap offered to JG')
+  await refresh(jg); await tab(jg, 'My requests'); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call")
+  await button(jg, 'Give up Thu Jul 8 and confirm').click(); await see(jg, "You took call Thu Jul 8")
+  await month(jg, 'July 2027')
+  assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /Vacation/)
+  assert.match(await day(jg, 'Jul 7').innerText(), /Vacation: JG/)
+  await refresh(mw); await pickVacation(mw, '2027-07-06', '2027-07-09'); assert.ok(await button(mw, 'Send request').isEnabled(), 'having swapped, MW can ask')
+})
+
+test('requesting and deleting call from the calendar, and approving it', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click()
+  await see(jg, 'A call request here covers Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29.')
+  await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  assert.match(await day(jg, 'Apr 19').innerText(), /JG call/)
+  await button(jg, 'Delete request').click(); await button(jg, 'Delete all 5 days').click(); await see(jg, 'Request deleted.')
+  assert.doesNotMatch(await day(jg, 'Apr 19').innerText(), /JG call/)
+  await button(jg, 'Done').click(); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'April 2027')
+  assert.match(await day(jg, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+})
+
+test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
+  const jg = await signIn('JG')
+  for (const name of ['Approvals', 'Enter schedule']) assert.equal(await jg.locator(`.nav-link:has-text("${name}")`).count(), 0)
+  const phone = await signIn('SC', 390)
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth) <= 390)
+})
