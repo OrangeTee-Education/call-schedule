@@ -47,7 +47,7 @@ afterEach(async (t) => {
 })
 
 // ---------- What people do ----------
-async function signIn(who, width = 1360) {
+async function openApp(who, width = 1360) {
   const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
   page.setDefaultTimeout(10_000)
   await page.clock.setFixedTime(NOW)
@@ -56,9 +56,16 @@ async function signIn(who, width = 1360) {
   await page.route(/supabase\.co/, (r) => { problems.push(`tried to reach ${r.request().url()}`); return r.abort() })
   pages[who] = page
   await page.goto(address)
+  return page
+}
+async function enterPassword(page, who) {
   await page.fill('input[type=email]', `${who.toLowerCase()}@test`)
   await page.fill('input[type=password]', 'not-a-real-one')
   await page.keyboard.press('Enter')
+}
+async function signIn(who, width) {
+  const page = await openApp(who, width)
+  await enterPassword(page, who)
   await page.waitForSelector('.topbar')
   return page
 }
@@ -66,7 +73,7 @@ const tab = (page, name) => page.click(`.nav-link:has-text("${name}")`)
 const refresh = async (page) => { await page.reload(); await page.waitForSelector('.topbar') }
 const see = (page, text) => page.getByText(text).first().waitFor()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
-const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label}"]`)
+const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label},"]`) // the comma keeps Dec 2 from matching Dec 20
 async function month(page, name) {
   await tab(page, 'Calendar')
   for (let i = 0; i < 15; i++) {
@@ -150,6 +157,34 @@ test('requesting and deleting call from the calendar, and approving it', async (
   await button(jg, 'Done').click(); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'April 2027')
   assert.match(await day(jg, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+})
+
+test('signing up for a holiday: the whole package shows, and approving it fills the schedule', async () => {
+  const tc = await signIn('TC'); await month(tc, 'November 2027')
+  assert.match(await day(tc, 'Nov 25').innerText(), /Open/)
+  await day(tc, 'Nov 25').click()
+  await see(tc, 'A call request here covers Mon Nov 22, Thu Nov 25 – Sun Nov 28, Thu Dec 2.')
+  await button(tc, 'Request call').click(); await see(tc, 'Call request sent')
+  await approveAll(await signIn('PC')); await refresh(tc); await month(tc, 'November 2027')
+  for (const d of ['Nov 22', 'Nov 25', 'Nov 26', 'Nov 27', 'Nov 28']) assert.match(await day(tc, d).getAttribute('aria-label'), /on call TC/, d)
+  for (const d of ['Nov 23', 'Nov 24']) assert.match(await day(tc, d).innerText(), /Open/, d)
+  await month(tc, 'December 2027'); assert.match(await day(tc, 'Dec 2').getAttribute('aria-label'), /on call TC/)
+})
+
+test('creating an account: it waits until someone approves it, then opens with those initials', async () => {
+  const page = await openApp('NN')
+  await button(page, 'Create an account').click()
+  await page.getByLabel('Your name').fill('New Person')
+  await page.getByLabel('Initials you go by').fill('nn')
+  await page.getByLabel('Email for messages').fill('nn@test')
+  await page.getByLabel('Password').fill('not-a-real-one')
+  await button(page, 'Create account').click(); await see(page, 'Almost done')
+  await button(page, 'Back to sign in').click()
+  await enterPassword(page, 'NN'); await see(page, 'waiting for PC or PD')
+  assert.equal(await page.locator('.cal').count(), 0, 'no calendar while waiting')
+  const pd = await signIn('PD'); await tab(pd, 'Approvals'); await see(pd, 'New Person')
+  await button(pd, 'Approve').click(); await pd.getByText('New Person').waitFor({ state: 'detached' })
+  await refresh(page); assert.match(await page.innerText('.whoami'), /NN/)
 })
 
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {

@@ -202,6 +202,31 @@ describe('Counts', () => {
   test("Fri Dec 31, 2027 is a call day but not a weekend, and 2026 days don't count", async () => {
     await enter('PC', { '2027-12-31': 'PC', '2026-12-30': 'PC' }); assert.deepEqual(await counts('PC'), { weekdays: 0, weekends: 0, holidays: 1, total: 1 })
   })
+  test("a full month matches a tally made here, separately from the database", async () => {
+    const order = ['JG', 'MW', 'PC', 'PD', 'SC', 'TC']
+    const before = {}
+    for (const who of order) before[who] = await counts(who)
+    const tally = Object.fromEntries(order.map((who) => [who, { weekdays: 0, weekendDays: 0, total: 0 }]))
+    const march = {}
+    for (let d = 1; d <= 31; d++) {
+      const date = new Date(Date.UTC(2027, 2, d))
+      const isWeekday = date.getUTCDay() >= 1 && date.getUTCDay() <= 4 // Mon–Thu
+      const who = isWeekday ? order[(d * 5) % 6] : order[Math.floor((d + 2) / 7) % 6] // one person per Fri–Sun
+      march[date.toISOString().slice(0, 10)] = who
+      tally[who].total++
+      tally[who][isWeekday ? 'weekdays' : 'weekendDays']++
+    }
+    await enter('PC', march)
+    for (const who of order) {
+      const t = tally[who]
+      assert.deepEqual(await counts(who), {
+        weekdays: before[who].weekdays + t.weekdays,
+        weekends: +(before[who].weekends + t.weekendDays / 3).toFixed(2),
+        holidays: before[who].holidays, // March 2027 has none
+        total: before[who].total + t.total,
+      }, who)
+    }
+  })
 })
 
 describe('Getting in', () => {
