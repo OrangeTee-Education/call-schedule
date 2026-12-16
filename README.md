@@ -77,6 +77,10 @@ Their links open a page in the app with a button, and only the button uses up th
 - It needs one Edge Function secret, `RESEND_API_KEY`: a Resend key with **Sending access** only, limited to `mail.orangeteelabs.com`.
 - To see what happened to an email, look at **Emails** in Resend, or the function's logs in Supabase.
 
+## Staying up to date
+
+The app looks for other people's changes once a minute while it's on screen, and right away when you come back to it (`CHECK_EVERY` in `src/App.jsx`). It stops while the tab is hidden, so a forgotten tab doesn't use up the free Supabase plan.
+
 ## Running it locally
 
 ```bash

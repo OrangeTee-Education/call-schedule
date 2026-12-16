@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase.js'
 import Login from './components/Login.jsx'
 import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
@@ -10,6 +10,7 @@ import ImportSchedule from './components/ImportSchedule.jsx'
 import Settings from './components/Settings.jsx'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
+const CHECK_EVERY = 60_000 // how often to look for other people's changes while the app is on screen
 const ACTIVE = ['pending', 'approved', 'withdrawal_pending']
 
 async function fetchAll() {
@@ -69,19 +70,52 @@ export default function App() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
+  // Loads can overlap (a background check and your own change), so number them and never let an older one replace a newer one.
+  const loads = useRef({ started: 0, shown: 0 })
+  const load = useCallback(async () => {
+    const n = ++loads.current.started
+    const fresh = await fetchAll()
+    if (n < loads.current.shown) return
+    loads.current.shown = n
+    setData(fresh)
+    setError('')
+  }, [])
+
   const reload = useCallback(async () => {
     try {
-      setData(await fetchAll())
-      setError('')
+      await load()
     } catch (e) {
       setError(e.message)
     }
-  }, [])
+  }, [load])
 
+  // Load once per person. The session object itself is replaced every time the sign-in is renewed.
+  const userId = session?.user.id
   useEffect(() => {
-    if (session) reload()
-    else setData(null)
-  }, [session, reload])
+    loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
+    setData(null)
+    if (userId) reload()
+  }, [userId, reload])
+
+  // Pick up other people's changes: once a minute while the app is on screen, and on coming back to it.
+  // A failed check changes nothing on screen; the next one tries again.
+  useEffect(() => {
+    if (!userId) return
+    let last = Date.now()
+    const check = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 2000) return
+      last = Date.now()
+      load().catch(() => {})
+    }
+    const timer = setInterval(check, CHECK_EVERY)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('focus', check)
+    }
+  }, [userId, load])
 
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
