@@ -1,0 +1,14 @@
+{
+  "name": "call-schedule-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node rules.test.mjs && node screens.test.mjs",
+    "rules": "node rules.test.mjs",
+    "screens": "node screens.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "playwright-core": "^1.66.0"
+  }
+}

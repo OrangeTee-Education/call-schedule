@@ -91,6 +91,30 @@ npm run dev
 
 The two values in `.env.example` are public (they ship to every browser). Netlify has the same two as environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
 
+## Testing
+
+The tests check the app against the rules, using made-up people and a private copy of the database in your computer's memory. They never touch the live calendar. They need Node and either Chrome or Edge.
+
+```bash
+npm install        # the app itself, if you haven't already
+cd tests
+npm install        # the test tools, first time only
+npm test
+```
+
+| Command (in `tests`) | What it does |
+| --- | --- |
+| `npm run rules` | Acts as each person and checks the database rules: packages, the deadline, approvals, blocked weekends, swaps, counts and permissions |
+| `npm run screens` | Opens the app in a hidden browser and clicks through it. Screenshots go in `tests/screenshots` |
+| `npm test` | Both |
+
+How to read the results:
+- **PASS** and **FAIL** mean what they say. A FAIL means something that should work doesn't.
+- **KNOWN #22** is a bug that already has an issue, so it doesn't count as a failure.
+- **FIXED #22** means that bug is gone. In the same pull request as the fix, delete the issue number at the end of that check, so it fails if the bug ever comes back.
+
+Run the tests before opening a pull request, and add a check for anything new. They pick up new files in `supabase/migrations/` by themselves. They don't cover Supabase's own parts: real passwords, the confirmation and reset emails, and whether the live database has every migration.
+
 ## Deploying
 
 The Netlify site `orangeteelabs-call-schedule` is linked to this repo and builds from `main`. Its builds are normally **stopped**, so merging a pull request doesn't change the live site. To publish what's on `main`:
