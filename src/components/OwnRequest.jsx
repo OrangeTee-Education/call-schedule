@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
-import { dayList, long, todayIso, deadlineFor } from '../dates.js'
-import { daysGivenUp } from '../timeOff.js'
+import { dayList, long, todayIso, daysDeadline } from '../dates.js'
+import { daysFinished, daysGivenUp, daysOnCall } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // One of your own requests, with the button to take it back. Shared by the day pop-up and My requests,
@@ -10,8 +10,12 @@ import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 export default function OwnRequest({ request: r, data, run, busy }) {
   const [asking, setAsking] = useState(false)
   const pending = r.status === 'pending'
-  const deadline = deadlineFor([...r.days].sort()[0], data.settings)
-  const swapOnly = r.status === 'approved' && r.type === 'call' && todayIso() > deadline
+  const deadline = daysDeadline(r.days, data)
+  const closed = todayIso() > deadline
+  // Days on a finished schedule can't be withdrawn, only swapped. If that's all of them, there's nothing to withdraw.
+  const finished = daysFinished(data, r)
+  const allFinished = finished.length > 0 && finished.length === daysOnCall(data, r.person_id, r.days).length
+  const swapOnly = r.status === 'approved' && r.type === 'call' && (closed || allFinished)
   const canTakeBack = pending || (r.status === 'approved' && !swapOnly)
   const many = r.days.length > 1
   const givenUp = daysGivenUp(data, r)
@@ -36,13 +40,14 @@ export default function OwnRequest({ request: r, data, run, busy }) {
       {asking && canTakeBack && (
         <div className="confirm" role="group" aria-label={pending ? 'Delete this request?' : 'Ask to withdraw this request?'}>
           <p>{pending ? 'Delete the whole request?' : 'Ask to withdraw the whole request?'} It covers {r.days.length} days: <b>{dayList(r.days)}</b>.</p>
+          {finished.length > 0 && <p>You keep {dayList(finished)}, because that's already on the finished schedule. To give it up, offer a swap.</p>}
           <div className="btn-row">
             <button className="btn danger" disabled={busy} onClick={takeBack}>{pending ? `Delete all ${r.days.length} days` : 'Ask to withdraw'}</button>
             <button className="btn" autoFocus onClick={() => setAsking(false)}>Keep it</button>
           </div>
         </div>
       )}
-      {swapOnly && <span className="muted small">The deadline was {long(deadline)}. Changes are swaps now.</span>}
+      {swapOnly && <span className="muted small">{closed ? `The deadline was ${long(deadline)}.` : 'This is already on the finished schedule.'} Changes are swaps now.</span>}
     </li>
   )
 }

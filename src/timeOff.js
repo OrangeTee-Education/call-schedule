@@ -1,7 +1,7 @@
 // Who is off, and which requests still need a decision. These mirror the checks in the database
-// (20261216000001_block_call_on_days_off.sql), which are what actually enforce the rules. Here they
+// (20261216000001_block_call_on_days_off.sql and 20261216000002_weekend_follows_its_friday.sql), which are what actually enforce the rules. Here they
 // only let the app say so before someone presses the button.
-import { blockedWeekendDays, dayList } from './dates.js'
+import { addDays, blockedWeekendDays, dayList, dow } from './dates.js'
 
 const WHY = { vacation: 'on vacation', no_call: 'approved for no call', blackout: 'off for the weekend around a vacation' }
 const ORDER = ['vacation', 'no_call', 'blackout']
@@ -44,6 +44,17 @@ export function waitingOnRows(data, rows) {
 
 // The days in `days` this person is on call.
 export const daysOnCall = (data, personId, days) => days.filter((d) => data.assignments[d]?.person_id === personId)
+
+// The Monday before a weekend in `days`, if someone else is already on call then. They keep it, and this person
+// gets the rest of the package. Null if there isn't one.
+export const takenMonday = (data, personId, days) => days.find((d) =>
+  dow(d) === 1 && days.includes(addDays(d, 4)) && data.assignments[d] && data.assignments[d].person_id !== personId) ?? null
+
+// Days of an approved call request that are already on a finished schedule. Withdrawing doesn't release those.
+export const daysFinished = (data, r) => r.type !== 'call' ? [] : r.days.filter((d) => {
+  const a = data.assignments[d]
+  return a?.request_id === r.id && a.person_id === r.person_id && a.source === 'confirmed'
+})
 
 // Who can normally decide a request: "PC" or "PD".
 export const decider = (data, r) =>

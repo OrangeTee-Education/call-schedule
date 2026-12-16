@@ -18,6 +18,7 @@ afterEach(async () => { try { await nobodyOnCallWhileOff() } finally { await db.
 
 // ---------- What people do ----------
 const as = (who, fn, args) => callAs(db, user[who], fn, args)
+const covers = async (id) => (await rows('select days::text[] as days from requests where id = $1', [id]))[0].days
 const request = (who, type, start, end) => as(who, 'submit_request', { p_type: type, p_start: start, ...(end && { p_end: end }) })
 const approve = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: true })
 const deny = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: false })
@@ -77,6 +78,103 @@ describe('Requests and deadlines', () => {
     await approve('PC', id); assert.equal(await onCall('2027-04-20'), null)
   })
   test("you can't take back someone else's request", async () => refused(withdraw('SC', await request('JG', 'call', '2027-04-20')), /not found/))
+})
+
+describe("Weekends at a month's edge (#24)", () => {
+  const APR_2 = ['2027-03-29', '2027-04-02', '2027-04-03', '2027-04-04', '2027-04-08']
+  const APR_30 = ['2027-04-26', '2027-04-30', '2027-05-01', '2027-05-02', '2027-05-06']
+  const [MONDAY, ...OTHER_DAYS] = APR_2
+
+  test("a weekend crossing into another month follows its Friday's deadline, whichever day you click", async () => {
+    await itIs('2027-03-16')
+    for (const d of ['2027-04-30', '2027-05-01', '2027-05-02']) for (const type of ['call', 'no_call']) {
+      await refused(request('JG', type, d), /the weekend of Fri Apr 30 closed on Mar 15\. Arrange a swap/)
+    }
+    await itIs('2027-03-15')
+    assert.deepEqual(await covers(await request('JG', 'call', '2027-05-01')), APR_30)
+    assert.deepEqual(await covers(await request('SC', 'no_call', '2027-05-01')), APR_30.slice(1, 4))
+  })
+  test("the Monday before stays open with its weekend, after the rest of its month has closed", async () => {
+    await itIs('2027-03-15'); await refused(request('JG', 'call', '2027-03-30'), /March 2027 closed on Feb 15/)
+    const id = await request('JG', 'call', '2027-04-02'); assert.deepEqual(await covers(id), APR_2)
+    await approve('PC', id); assert.equal(await onCall(MONDAY), 'JG')
+  })
+  test('every weekend of 2027: the whole package the day it closes, and nothing the day after', async () => {
+    for (const { f, closes, next } of await rows(`select f::date::text as f, d::text as closes, (d + 1)::text as next
+        from generate_series(date '2027-02-05', '2027-12-31', '7 days') f, request_deadline(f::date) d`)) {
+      for (const type of ['call', 'no_call']) {
+        const whole = await pkg(f, type)
+        for (const day of whole.filter((x) => x >= f).slice(0, 3)) { // Friday, Saturday, Sunday
+          await db.exec('savepoint weekend')
+          await db.exec('delete from assignments') // holiday sign-ups, so nobody holds a Monday
+          await itIs(closes); assert.deepEqual(await covers(await request('JG', type, day)), whole)
+          await db.exec('rollback to savepoint weekend')
+          await itIs(next); await refused(request('JG', type, day), /closed on/)
+        }
+      }
+    }
+  })
+  test('a Monday or Thursday by itself keeps its own month\'s deadline', async () => {
+    await itIs('2027-03-15'); await refused(request('JG', 'call', MONDAY), /March 2027 closed on Feb 15/)
+    await itIs('2027-04-15'); assert.deepEqual(await covers(await request('JG', 'call', '2027-05-06')), ['2027-05-06'])
+    await itIs('2027-04-16'); await refused(request('SC', 'call', '2027-05-06'), /May 2027 closed on Apr 15/)
+  })
+  test("a request can't be for part of a weekend, even sent around the website", async () => {
+    await refused(request('JG', 'call', '2027-04-24', '2027-04-25'), /one day or one weekend at a time/)
+    await refused(request('JG', 'no_call', '2027-04-22', '2027-04-23'), /one day or one weekend at a time/)
+    assert.deepEqual(await covers(await request('JG', 'no_call', '2027-04-24', '2027-04-24')), ['2027-04-23', '2027-04-24', '2027-04-25'])
+  })
+  test('a Monday before that someone holds stays with them, and the rest is approved', async () => {
+    await enter('PC', { [MONDAY]: 'SC' }); await itIs('2027-03-10')
+    const id = await request('JG', 'call', '2027-04-03'); assert.deepEqual(await covers(id), OTHER_DAYS)
+    await approve('PC', id); assert.equal(await onCall(MONDAY), 'SC')
+    for (const d of OTHER_DAYS) assert.equal(await onCall(d), 'JG')
+  })
+  test('the same when the Monday is taken while the request waits, and on weekends inside one month', async () => {
+    const weekend = await request('JG', 'call', '2027-04-23')
+    await approve('PC', await request('SC', 'call', '2027-04-19'))
+    assert.equal((await covers(weekend)).length, 5)
+    await approve('PC', weekend); assert.equal(await onCall('2027-04-19'), 'SC')
+    assert.deepEqual(await covers(weekend), ['2027-04-23', '2027-04-24', '2027-04-25', '2027-04-29'])
+  })
+  test('a day off only matters on the days they would get', async () => {
+    await approve('PC', await request('JG', 'no_call', MONDAY)); await enter('PC', { [MONDAY]: 'SC' })
+    await approve('PC', await request('JG', 'call', '2027-04-02')); assert.equal(await onCall('2027-04-02'), 'JG')
+  })
+  test('only the Monday works that way: a taken Thursday or weekend day still blocks approval', async () => {
+    await enter('PC', { '2027-04-08': 'SC' }); await refused(approve('PC', await request('JG', 'call', '2027-04-02')), /Thu Apr 8 is already held by SC/)
+    const weekend = await request('TC', 'call', '2027-04-23')
+    for (const [d, name] of [['2027-04-23', 'Fri Apr 23'], ['2027-04-24', 'Sat Apr 24'], ['2027-04-25', 'Sun Apr 25']]) {
+      await db.exec('savepoint taken')
+      await db.query("insert into assignments (day, person_id, source) values ($1, $2, 'confirmed')", [d, person.SC])
+      await refused(approve('PC', weekend), new RegExp(`${name} is already held by SC`))
+      await db.exec('rollback to savepoint taken')
+    }
+  })
+  test('a waiting request for an early-April weekend holds up its Monday in March', async () => {
+    const id = await request('JG', 'call', '2027-04-02')
+    await refused(enter('PC', { [MONDAY]: 'SC' }), /JG: call Mon Mar 29, Fri Apr 2 – Sun Apr 4, Thu Apr 8 \(PC decides\)/)
+    await approve('PC', id); await enter('PC', { [MONDAY]: 'JG' })
+  })
+  test("withdrawing follows the Friday's deadline too", async () => {
+    const id = await request('JG', 'call', '2027-04-02'); await approve('PC', id)
+    await itIs('2027-03-16'); await refused(withdraw('JG', id), /deadline for this call was Mar 15\. Arrange a swap/)
+    await itIs('2027-03-15'); await withdraw('JG', id); await approve('PC', id)
+    for (const d of APR_2) assert.equal(await onCall(d), null)
+  })
+  test('withdrawing leaves the days already on a finished schedule with that person', async () => {
+    const id = await request('JG', 'call', '2027-04-02'); await approve('PC', id)
+    await enter('PC', { [MONDAY]: 'JG' }); await itIs('2027-03-01'); await withdraw('JG', id); await approve('PC', id)
+    assert.equal(await onCall(MONDAY), 'JG'); for (const d of OTHER_DAYS) assert.equal(await onCall(d), null)
+    await swap('JG', 'SC', [MONDAY]); assert.equal(await onCall(MONDAY), 'SC')
+  })
+  test("the same for a Monday they already had, and there's nothing to withdraw once every day is finished", async () => {
+    await enter('PC', { [MONDAY]: 'JG' })
+    const id = await request('JG', 'call', '2027-04-02'); assert.deepEqual(await covers(id), APR_2); await approve('PC', id)
+    await withdraw('JG', id); await deny('PC', id)
+    await enter('PC', Object.fromEntries(OTHER_DAYS.map((d) => [d, 'JG'])))
+    await refused(withdraw('JG', id), /already on the finished schedule\. Arrange a swap/)
+  })
 })
 
 describe('Who decides', () => {
@@ -254,9 +352,6 @@ const knownBug = (issue, name, check) => test(`${issue}, not fixed yet: ${name}`
   assert.ok(!fixed, `${issue} looks fixed. In tests/rules.test.js, change knownBug('${issue}', ...) to test(...) so this rule is checked from now on.`)
 })
 describe('Known bugs', () => {
-  knownBug('#24', "a weekend crossing into another month follows its Friday's deadline", async () => {
-    await itIs('2027-03-20'); await refused(request('JG', 'call', '2027-05-01'), /closed/)
-  })
   knownBug('#23', "PD can overrule PC's decision after it's made", async () => {
     const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id); await deny('PD', id); assert.equal(await onCall('2027-04-20'), null)
   })

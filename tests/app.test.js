@@ -14,7 +14,7 @@ const NOW = new Date(`${TODAY}T12:00:00`)
 const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url))
 delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
 
-let db, supabase, site, browser, address, problems, pages
+let db, supabase, site, browser, address, problems, pages, now
 before(async () => { rmSync(SHOTS, { recursive: true, force: true }); browser = await openBrowser() })
 after(() => browser?.close())
 
@@ -27,9 +27,9 @@ async function openBrowser() {
 
 // Each check gets a new database with the 2027 starting schedule.
 beforeEach(async () => {
-  problems = []; pages = {}
+  problems = []; pages = {}; now = NOW
   db = await openDatabase()
-  supabase = await startSupabase(db, NOW.getTime())
+  supabase = await startSupabase(db, () => now.getTime())
   process.env.VITE_SUPABASE_URL = supabase.url // comes before anything in .env
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'test'
   site = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
@@ -47,10 +47,15 @@ afterEach(async (t) => {
 })
 
 // ---------- What people do ----------
+// Move today, in the app and the database. Do it before signing anyone in.
+async function itIs(day) {
+  now = new Date(`${day}T12:00:00`)
+  await db.query("select set_config('test.today', $1, false)", [day])
+}
 async function signIn(who, width = 1360) {
   const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
   page.setDefaultTimeout(10_000)
-  await page.clock.setFixedTime(NOW)
+  await page.clock.setFixedTime(now)
   page.on('pageerror', (e) => problems.push(`${who}: ${e.message}`))
   // The real project must never be touched from here.
   await page.route(/supabase\.co/, (r) => { problems.push(`tried to reach ${r.request().url()}`); return r.abort() })
@@ -66,7 +71,7 @@ const tab = (page, name) => page.click(`.nav-link:has-text("${name}")`)
 const refresh = async (page) => { await page.reload(); await page.waitForSelector('.topbar') }
 const see = (page, text) => page.getByText(text).first().waitFor()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
-const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label}"]`)
+const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label},"]`)
 async function month(page, name) {
   await tab(page, 'Calendar')
   for (let i = 0; i < 15; i++) {
@@ -150,6 +155,55 @@ test('requesting and deleting call from the calendar, and approving it', async (
   await button(jg, 'Done').click(); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'April 2027')
   assert.match(await day(jg, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+})
+
+test("a weekend at a month's edge shows its Friday's deadline, and covers every day until then (#24)", async () => {
+  await itIs('2027-03-15')
+  const jg = await signIn('JG'); await month(jg, 'May 2027'); await day(jg, 'May 1').click()
+  await see(jg, 'A call request here covers Mon Apr 26, Fri Apr 30 – Sun May 2, Thu May 6.')
+  await see(jg, 'Requests for the weekend of Fri Apr 30 close Monday, Mar 15.')
+  await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  assert.match(await day(jg, 'May 2').innerText(), /JG call/)
+
+  await itIs('2027-03-16')
+  const sc = await signIn('SC'); await month(sc, 'May 2027'); await day(sc, 'May 1').click()
+  await see(sc, 'Requests for the weekend of Fri Apr 30 closed Monday, Mar 15. Changes now happen through swaps.')
+  assert.equal(await button(sc, 'Request call').count() + await button(sc, 'Request no call').count(), 0)
+  await button(sc, 'Close').click(); await day(sc, 'May 4').click()
+  await see(sc, 'Requests for this month close Thursday, Apr 15.'); assert.ok(await button(sc, 'Request call').isEnabled())
+})
+
+test('a Monday before that is already taken: the pop-up and Approvals say who keeps it (#24)', async () => {
+  const pc = await signIn('PC'); await type(pc, 'Mar 29 (Mon): SC'); await save(pc).click(); await see(pc, 'Saved 1 days.')
+  await itIs('2027-03-10')
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 3').click()
+  await see(jg, 'A call request here covers Fri Apr 2 – Sun Apr 4, Thu Apr 8. SC already has Mon Mar 29 and keeps it.')
+  await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'April 2027')
+  for (const d of ['Apr 2', 'Apr 3', 'Apr 4', 'Apr 8']) assert.match(await day(jg, d).getAttribute('aria-label'), /on call JG/)
+
+  // Taken while the request is waiting: JG asks for a whole weekend, then TC gets its Monday.
+  await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const tc = await signIn('TC'); await month(tc, 'April 2027'); await day(tc, 'Apr 19').click(); await button(tc, 'Request call').click(); await see(tc, 'Call request sent')
+  const pc2 = pages.PC; await refresh(pc2); await tab(pc2, 'Approvals')
+  await pc2.locator('.card', { hasText: 'TC · call' }).getByRole('button', { name: 'Approve' }).click()
+  await see(pc2, 'TC already has Mon Apr 19 and keeps it; approving gives JG the other days')
+  await button(pc2, 'Approve').click(); await see(pc2, 'Nothing is waiting for you.')
+  await month(pc2, 'April 2027'); assert.match(await day(pc2, 'Apr 19').getAttribute('aria-label'), /on call TC/)
+})
+
+test('withdrawing a weekend whose Monday is already on a finished schedule (#24)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 3').click()
+  await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC'); await approveAll(pc)
+  await type(pc, 'Mar 29 (Mon): JG'); await save(pc).click(); await see(pc, 'Saved 1 days.')
+  await refresh(jg); await tab(jg, 'My requests'); await button(jg, 'Ask to withdraw').click()
+  await see(jg, "You keep Mon Mar 29, because that's already on the finished schedule.")
+  await jg.locator('.confirm .danger').click(); await see(jg, 'Withdrawal pending')
+  await refresh(pc); await tab(pc, 'Approvals'); await see(pc, "Approving releases them, except Mon Mar 29: that's already on the finished schedule, so JG keeps it.")
+  await button(pc, 'Release days').click(); await see(pc, 'Nothing is waiting for you.')
+  await month(pc, 'March 2027'); assert.match(await day(pc, 'Mar 29').getAttribute('aria-label'), /on call JG/)
+  await month(pc, 'April 2027'); assert.doesNotMatch(await day(pc, 'Apr 3').getAttribute('aria-label'), /JG/)
 })
 
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
