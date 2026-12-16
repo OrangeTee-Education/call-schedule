@@ -1,0 +1,53 @@
+// Stands in for Supabase while the Chrome checks run: sign-in, reading tables and calling functions,
+// all against the throwaway database and as the person who is signed in.
+import { createServer } from 'node:http'
+import { callAs } from './database.js'
+
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+
+export async function startSupabase(db, now) {
+  // One connection, so requests take turns.
+  let turn = Promise.resolve()
+  const inTurn = (job) => {
+    const mine = turn.then(async () => {
+      await db.exec('begin')
+      try { const r = await job(); await db.exec('commit'); return r } catch (e) { await db.exec('rollback'); throw e }
+    })
+    turn = mine.catch(() => {})
+    return mine
+  }
+
+  async function answer(req, url, body) {
+    const userId = JSON.parse(Buffer.from(req.headers.authorization?.split('.')[1] ?? '', 'base64url').toString() || '{}').sub ?? null
+    const name = url.pathname.split('/').pop()
+    if (url.pathname.startsWith('/auth/')) {
+      if (name !== 'token') return {}
+      const { rows: [u] } = await db.query('select id, email from auth.users where email = $1', [body.email])
+      const exp = Math.floor(now / 1000) + 86400
+      return { access_token: `${b64({ alg: 'none' })}.${b64({ sub: u.id, exp })}.test`, token_type: 'bearer', expires_in: 86400, expires_at: exp, refresh_token: 'test', user: { ...u, aud: 'authenticated' } }
+    }
+    if (url.pathname.includes('/rpc/')) return callAs(db, userId, name, body)
+    if (!/^\w+$/.test(name)) throw new Error(`Unexpected table ${name}`)
+    const order = url.searchParams.get('order')?.match(/^(\w+)(\.desc)?/)
+    const where = url.searchParams.get('status') === 'eq.pending' ? "where status = 'pending'" : ''
+    await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ''])
+    await db.exec(`set local role ${userId ? 'authenticated' : 'anon'}`)
+    const { rows } = await db.query(`select coalesce(json_agg(t), '[]')::text as value from (select * from public.${name} ${where} ${order ? `order by ${order[1]} ${order[2] ? 'desc' : ''}` : ''}) t`)
+    return JSON.parse(rows[0].value)
+  }
+
+  const server = createServer(async (req, res) => {
+    const send = (status, value) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' })
+      res.end(JSON.stringify(value))
+    }
+    if (req.method === 'OPTIONS') return send(200, {})
+    let text = ''
+    for await (const chunk of req) text += chunk
+    try {
+      send(200, await inTurn(() => answer(req, new URL(req.url, 'http://test'), text ? JSON.parse(text) : {})))
+    } catch (e) { send(400, { message: e.message }) }
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); return new Promise((r) => server.close(r)) } }
+}
