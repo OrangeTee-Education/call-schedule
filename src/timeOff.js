@@ -36,17 +36,14 @@ export const waitingFrom = (data, from) =>
 export const waitingInMonth = (data, month) =>
   data.requests.filter((r) => isWaiting(r) && touches(r).some((d) => d.startsWith(month))).sort(firstDayFirst)
 
-// Waiting requests that stop these schedule rows ({ day, initials }) from being saved. A row that takes the requester
-// off call on a day they asked to have off doesn't count: that's the fix the request is waiting for.
+// Waiting requests that stop these schedule rows ({ day, initials }) from being saved.
 export function waitingOnRows(data, rows) {
-  return data.requests.filter((r) => {
-    if (!isWaiting(r)) return false
-    const days = new Set(touches(r))
-    const who = data.peopleById[r.person_id]?.initials
-    return rows.some((row) => days.has(row.day)
-      && (r.type === 'call' || row.initials === who || data.assignments[row.day]?.person_id !== r.person_id))
-  }).sort(firstDayFirst)
+  const entered = new Set(rows.map((r) => r.day))
+  return data.requests.filter((r) => isWaiting(r) && touches(r).some((d) => entered.has(d))).sort(firstDayFirst)
 }
+
+// The days in `days` this person is on call.
+export const daysOnCall = (data, personId, days) => days.filter((d) => data.assignments[d]?.person_id === personId)
 
 // Who can normally decide a request: "PC" or "PD".
 export const decider = (data, r) =>

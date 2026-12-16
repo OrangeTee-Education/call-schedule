@@ -5,8 +5,9 @@
 --    those days is still waiting for a decision. The message lists everything to fix.
 -- 2. A swap onto a day off is allowed, because the person taking it agrees. They have to say so, and the day
 --    then comes off their time off. The rest of the time off, and the weekends a vacation blocks, stay.
--- 3. Vacation and no call can't be approved while the person is on call on one of those days, or in a weekend
---    the vacation would block.
+-- 3. Vacation and no call can't be requested while you're on call on one of those days, or in a weekend the
+--    vacation would block. Finding someone to take the call is up to you: swap first, then ask. Approval checks
+--    again, in case you took a call in a swap while the request was waiting.
 --
 -- Each function locks the people involved first, so an approval and a schedule entry at the same moment
 -- can't both pass their checks.
@@ -55,6 +56,81 @@ $$;
 revoke execute on function public.blocked_weekend_days(date[]), public.days_text(date[]),
   public.days_off(uuid, date[]), public.days_off_text(uuid, date[]) from public, anon, authenticated;
 
+-- ---------- Making a request ----------
+create or replace function public.submit_request(p_type public.request_type, p_start date, p_end date default null, p_note text default null)
+returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  me uuid := public.my_person_id();
+  v_days date[];
+  v_role public.app_role;
+  v_id uuid;
+  v_today date := public.today_local();
+  v_clash date;
+  v_call date[];
+begin
+  if me is null then raise exception 'Your sign-in is not linked to a call taker.'; end if;
+  if p_start is null then raise exception 'Choose a day.'; end if;
+  if p_end is not null and p_end < p_start then raise exception 'The end date is before the start date.'; end if;
+
+  if p_type = 'vacation' then
+    if p_end is null then p_end := p_start; end if;
+    select array_agg(g::date order by g) into v_days from generate_series(p_start, p_end, interval '1 day') g;
+    v_role := case when public.person_has_role(me, 'vacation_scheduler') then 'call_scheduler' else 'vacation_scheduler' end;
+  else
+    if v_today > public.request_deadline(p_start) then
+      raise exception 'Requests for % closed on %. Arrange a swap instead.',
+        to_char(p_start, 'FMMonth YYYY'), to_char(public.request_deadline(p_start), 'Mon FMDD');
+    end if;
+    if p_end is null then
+      v_days := public.package_days(p_start, p_type);
+    else
+      select array_agg(g::date order by g) into v_days from generate_series(p_start, p_end, interval '1 day') g;
+    end if;
+    -- drop package days in a month that is already closed (e.g. a Monday before in the previous month)
+    select array_agg(x order by x) into v_days from unnest(v_days) x where v_today <= public.request_deadline(x);
+    v_role := case when public.person_has_role(me, 'call_scheduler') then 'vacation_scheduler' else 'call_scheduler' end;
+  end if;
+  if v_days is null then raise exception 'Those days are no longer open for requests.'; end if;
+
+  -- one request at a time per person, so two quick clicks can't both pass the check below
+  perform 1 from public.people where id = me for update;
+  if p_type = 'vacation' then
+    if exists (select 1 from public.requests
+               where person_id = me and type = 'vacation'
+                 and status in ('pending', 'approved', 'withdrawal_pending') and v_days <@ days) then
+      raise exception 'You already have a vacation request for these days.';
+    end if;
+  else
+    select min(x) into v_clash
+      from public.requests r, unnest(r.days) x
+     where r.person_id = me and r.status in ('pending', 'approved', 'withdrawal_pending') and x = any (v_days);
+    if v_clash is not null then
+      raise exception 'You already have a request that includes %. Delete or withdraw that one first.', to_char(v_clash, 'Dy Mon FMDD');
+    end if;
+  end if;
+
+  -- Time off on a day you're already on call: find someone to take the call first, then ask.
+  if p_type <> 'call' then
+    select array_agg(day) into v_call from public.assignments where person_id = me and day = any (v_days);
+    if v_call is not null then
+      raise exception 'You''re on call %. Swap that call with someone first, then ask for the time off.', public.days_text(v_call);
+    end if;
+  end if;
+  if p_type = 'vacation' then
+    select array_agg(day) into v_call from public.assignments where person_id = me and day = any (public.blocked_weekend_days(v_days));
+    if v_call is not null then
+      raise exception 'You''re on call %, in a weekend this vacation would block. Swap that call with someone first, then ask for the time off.',
+        public.days_text(v_call);
+    end if;
+  end if;
+
+  insert into public.requests (person_id, type, days, note, approver_role)
+  values (me, p_type, v_days, nullif(trim(p_note), ''), v_role)
+  returning id into v_id;
+  return v_id;
+end $$;
+
 -- ---------- Deciding a request ----------
 create or replace function public.decide_request(p_id uuid, p_approve boolean, p_note text default null)
 returns public.request_status
@@ -90,11 +166,11 @@ begin
         if r.type = 'vacation' then blocked := public.blocked_weekend_days(r.days); end if;
         select array_agg(day) into clash from public.assignments where person_id = r.person_id and day = any (r.days);
         if clash is not null then
-          raise exception '% is on call %. Someone else has to take that call before this can be approved.', who, public.days_text(clash);
+          raise exception '% is on call %. They have to swap that call with someone before this can be approved.', who, public.days_text(clash);
         end if;
         select array_agg(day) into clash from public.assignments where person_id = r.person_id and day = any (blocked);
         if clash is not null then
-          raise exception '% is on call %, in a weekend this vacation would block. Someone else has to take that call before this can be approved.',
+          raise exception '% is on call %, in a weekend this vacation would block. They have to swap that call with someone before this can be approved.',
             who, public.days_text(clash);
         end if;
         insert into public.unavailable_days (person_id, day, reason, request_id)
@@ -187,8 +263,6 @@ begin
   perform 1 from public.people order by id for no key update;
 
   -- Housekeeping: every waiting request that touches these days. A vacation also touches the weekends it would block.
-  -- The exception is an entry that takes the requester off call on a day they asked to have off: that is the
-  -- fix the request is waiting for, so it has to be possible.
   select string_agg(format('• %s: %s %s (%s decides)', pp.initials,
                            case when r.status = 'withdrawal_pending' then 'withdraw ' else '' end
                              || case r.type when 'no_call' then 'no call' else r.type::text end,
@@ -201,9 +275,7 @@ begin
    where r.status in ('pending', 'withdrawal_pending')
      and exists (
        select 1 from jsonb_array_elements(p_rows) x
-        where (x->>'day')::date = any (r.days || case when r.type = 'vacation' then public.blocked_weekend_days(r.days) else '{}' end)
-          and (r.type = 'call' or upper(x->>'initials') = pp.initials
-               or not exists (select 1 from public.assignments a where a.day = (x->>'day')::date and a.person_id = r.person_id)));
+        where (x->>'day')::date = any (r.days || case when r.type = 'vacation' then public.blocked_weekend_days(r.days) else '{}' end));
 
   select string_agg(format('• %s is %s', initials, public.days_off_text(id, days)), E'\n' order by initials) into off
     from (select pp.id, pp.initials, array_agg((x->>'day')::date) as days

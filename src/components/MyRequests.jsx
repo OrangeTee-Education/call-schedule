@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
-import { dayList, blackoutPreview } from '../dates.js'
-import { daysOff, daysOffText } from '../timeOff.js'
+import { dayList, blackoutPreview, daysBetween } from '../dates.js'
+import { daysOff, daysOffText, daysOnCall } from '../timeOff.js'
 import OwnRequest from './OwnRequest.jsx'
 
-function VacationForm({ reload }) {
+function VacationForm({ data, reload }) {
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const blocked = blackoutPreview(start, end)
+  // The database refuses time off while you're on call in it, so say which call to swap first.
+  const onCall = daysOnCall(data, data.me.id, [...daysBetween(start, end || start), ...blocked])
 
   async function submit(e) {
     e.preventDefault()
@@ -36,7 +38,8 @@ function VacationForm({ reload }) {
       </div>
       <label className="small">Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
       {blocked.length > 0 && <p className="muted small">Full weeks off also keep you off call on {dayList(blocked)}.</p>}
-      <div className="btn-row"><button className="btn primary" disabled={busy || !start}>Send request</button></div>
+      {onCall.length > 0 && <p className="heads-up">You're on call {dayList(onCall)}. Swap that call with someone first, then ask for the time off. To offer a swap, click the day on the calendar.</p>}
+      <div className="btn-row"><button className="btn primary" disabled={busy || !start || onCall.length > 0}>Send request</button></div>
       {msg && <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>}
     </form>
   )
@@ -102,7 +105,7 @@ export default function MyRequests({ data, reload }) {
         </div>
       )}
 
-      <VacationForm reload={reload} />
+      <VacationForm data={data} reload={reload} />
 
       <div className="card">
         <h2>Call, no-call and vacation requests</h2>

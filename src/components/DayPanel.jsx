@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { long, dayList, todayIso, deadlineFor } from '../dates.js'
-import { daysGivenUp, daysOff, daysOffText } from '../timeOff.js'
+import { daysGivenUp, daysOff, daysOffText, daysOnCall } from '../timeOff.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
 
@@ -43,6 +43,7 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const clash = (type) => covers(type).filter((d) => myRequests.some((r) => r.days.includes(d)))
   const callClash = clash('call')
   const noCallClash = clash('no_call')
+  const onCallThen = me ? daysOnCall(data, me.id, covers('no_call')) : []
   const myPackageDays = pkg.call.filter((d) => data.assignments[d]?.person_id === me?.id)
 
   const swapDays = swapScope === 'day' ? [day] : myPackageDays
@@ -116,10 +117,11 @@ export default function DayPanel({ data, day, reload, onClose }) {
           {noteField}
           <div className="btn-row">
             <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>
-            <button className="btn" disabled={busy || noCallClash.length > 0} onClick={() => request('no_call')}>Request no call</button>
+            <button className="btn" disabled={busy || noCallClash.length > 0 || onCallThen.length > 0} onClick={() => request('no_call')}>Request no call</button>
           </div>
           {callClash.length > 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
           {noCallClash.length > 0 && <p className="small">You can't request no call here because it would include {dayList(noCallClash)}, which you already have a request for.</p>}
+          {onCallThen.length > 0 && <p className="small">To request no call here, swap your call on {dayList(onCallThen)} with someone first.</p>}
           <p className="muted small">Requests for this month close {long(deadline)}.</p>
         </>
       )}

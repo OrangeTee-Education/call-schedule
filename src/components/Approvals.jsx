@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { blockedWeekendDays, dayList, short } from '../dates.js'
-import { isWaiting } from '../timeOff.js'
+import { daysOnCall, isWaiting } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // Mirrors public.can_decide in the database (which is what actually enforces it).
@@ -22,12 +22,12 @@ function conflicts(r, data) {
     if (r.type === 'call' && data.unavailable.some((u) => u.person_id === r.person_id && u.day === d)) out.push(`they're off ${short(d)}`)
   }
   if (r.type !== 'call' && r.status === 'pending') {
-    const onCall = (days) => days.filter((d) => data.assignments[d]?.person_id === r.person_id)
+    const onCall = (days) => daysOnCall(data, r.person_id, days)
     const during = onCall(r.days)
     const around = r.type === 'vacation' ? onCall(blockedWeekendDays(r.days)) : []
     if (during.length) out.push(`they're on call ${dayList(during)}`)
     if (around.length) out.push(`they're on call ${dayList(around)}, in a weekend this vacation would block`)
-    if (out.length) out.push('someone else has to take that call before you can approve this')
+    if (out.length) out.push('they have to swap that call with someone before you can approve this')
   }
   const others = data.activeRequests.filter((o) => o.id !== r.id && o.type === r.type && o.type === 'call' && o.days.some((d) => r.days.includes(d)))
   for (const o of others) out.push(`${data.peopleById[o.person_id]?.initials} also asked for some of these days`)
