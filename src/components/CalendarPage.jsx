@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
 import { monthGrid, monthName, todayIso, requestDeadline, long, parse } from '../dates.js'
+import { daysGivenUp, waitingInMonth } from '../timeOff.js'
 import { RequestChip, StatusChip } from './Chip.jsx'
 import CountsTable from './CountsTable.jsx'
 import DayPanel from './DayPanel.jsx'
 import DayPopup from './DayPopup.jsx'
+import WaitingList from './WaitingList.jsx'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -13,7 +15,8 @@ function startMonth() {
   return { y: t.getFullYear(), m: t.getMonth() + (t.getDate() <= 15 ? 1 : 2) }
 }
 
-export default function CalendarPage({ data, reload, openCounts }) {
+// `openApprovals` is only passed for schedulers, who also get the notice about requests to decide.
+export default function CalendarPage({ data, reload, openCounts, openApprovals }) {
   const init = startMonth()
   const [view, setView] = useState({ y: init.y + Math.floor(init.m / 12), m: init.m % 12 })
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor }
@@ -35,6 +38,9 @@ export default function CalendarPage({ data, reload, openCounts }) {
   const deadline = requestDeadline(firstOfMonth, deadlineDay)
   const accepting = todayIso() <= deadline
   const initials = (id) => data.peopleById[id]?.initials ?? '?'
+  const waiting = openApprovals ? waitingInMonth(data, firstOfMonth.slice(0, 7)) : []
+  const month = monthName(view.y, view.m).split(' ')[0]
+  const entered = days.filter((d) => d.startsWith(firstOfMonth.slice(0, 7))).every((d) => data.assignments[d]?.source === 'confirmed')
   const countYear = data.counts.some((c) => c.year === view.y) ? view.y : 2027
 
   return (
@@ -57,6 +63,13 @@ export default function CalendarPage({ data, reload, openCounts }) {
         </div>
       </div>
 
+      {waiting.length > 0 && (
+        <section className="todo" aria-label={`Requests to decide for ${month}`}>
+          <h2>{waiting.length} {waiting.length === 1 ? 'request' : 'requests'} to decide {entered ? `in ${month}` : `before ${month} can be entered`}</h2>
+          <WaitingList requests={waiting} data={data} openApprovals={openApprovals} />
+        </section>
+      )}
+
       <div className="layout">
         <section aria-label={`${monthName(view.y, view.m)} calendar`} className="cal-wrap">
           <div className="cal">
@@ -65,7 +78,7 @@ export default function CalendarPage({ data, reload, openCounts }) {
               const out = parse(d).getMonth() !== view.m
               const a = data.assignments[d]
               const hol = data.holidays[d]
-              const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d))
+              const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d) && !daysGivenUp(data, r).includes(d))
               const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))]
               const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (d === todayIso() ? ' today' : '')
               return (

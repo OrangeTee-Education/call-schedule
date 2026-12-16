@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, long, todayIso, deadlineFor } from '../dates.js'
+import { daysGivenUp } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // One of your own requests, with the button to take it back. Shared by the day pop-up and My requests,
@@ -13,6 +14,7 @@ export default function OwnRequest({ request: r, data, run, busy }) {
   const swapOnly = r.status === 'approved' && r.type === 'call' && todayIso() > deadline
   const canTakeBack = pending || (r.status === 'approved' && !swapOnly)
   const many = r.days.length > 1
+  const givenUp = daysGivenUp(data, r)
 
   const takeBack = () => {
     setAsking(false)
@@ -24,6 +26,7 @@ export default function OwnRequest({ request: r, data, run, busy }) {
     <li className="req-line">
       <span><b className="cap">{typeLabel(r.type)}</b> · {dayList(r.days)}</span>
       <span className={`status ${r.status} ${r.type}`}>{STATUS_TEXT[r.status]}</span>
+      {givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
       {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
       {canTakeBack && !asking && (
         <button className="link-btn" disabled={busy} onClick={() => (many ? setAsking(true) : takeBack())}>

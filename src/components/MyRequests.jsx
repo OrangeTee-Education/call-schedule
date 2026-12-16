@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, blackoutPreview } from '../dates.js'
+import { daysOff, daysOffText } from '../timeOff.js'
 import OwnRequest from './OwnRequest.jsx'
 
 function VacationForm({ reload }) {
@@ -41,6 +42,29 @@ function VacationForm({ reload }) {
   )
 }
 
+// A swap someone offered you. If you're off on one of the days, it says what you'd give up, and confirming
+// sends those days along: the database refuses a confirmation that leaves one out.
+function IncomingSwap({ swap: s, data, run, busy }) {
+  const off = daysOff(data, data.me.id, s.give_days)
+  const answer = (accept) => run(() => rpc('respond_swap', {
+    p_id: s.id, p_accept: accept, ...(accept && off.length > 0 && { p_give_up: off }),
+  }))
+  return (
+    <li>
+      {data.peopleById[s.from_person]?.initials} asks you to take {dayList(s.give_days)}
+      {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}
+      {s.note && <span className="muted"> · “{s.note}”</span>}
+      {off.length > 0 && (
+        <p className="heads-up">You're {daysOffText(data, data.me.id, s.give_days)}. If you confirm, you're on call {dayList(off)} and no longer off then. The rest of your time off stays.</p>
+      )}
+      <div className="btn-row">
+        <button className="btn primary" disabled={busy} onClick={() => answer(true)}>{off.length > 0 ? `Give up ${dayList(off)} and confirm` : 'Confirm swap'}</button>
+        <button className="btn" disabled={busy} onClick={() => answer(false)}>Decline</button>
+      </div>
+    </li>
+  )
+}
+
 export default function MyRequests({ data, reload }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -53,7 +77,8 @@ export default function MyRequests({ data, reload }) {
   const run = async (fn) => {
     setErr('')
     setBusy(true)
-    try { await fn(); await reload() } catch (e) { setErr(e.message) }
+    try { await fn() } catch (e) { setErr(e.message) }
+    await reload() // after a refusal too, so the page shows whatever caused it
     setBusy(false)
   }
 
@@ -66,17 +91,7 @@ export default function MyRequests({ data, reload }) {
         <div className="card">
           <h2>Swaps</h2>
           <ul className="plain">
-            {incoming.map((s) => (
-              <li key={s.id}>
-                {ini(s.from_person)} asks you to take {dayList(s.give_days)}
-                {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}
-                {s.note && <span className="muted"> · “{s.note}”</span>}
-                <div className="btn-row">
-                  <button className="btn primary" onClick={() => run(() => rpc('respond_swap', { p_id: s.id, p_accept: true }))}>Confirm swap</button>
-                  <button className="btn" onClick={() => run(() => rpc('respond_swap', { p_id: s.id, p_accept: false }))}>Decline</button>
-                </div>
-              </li>
-            ))}
+            {incoming.map((s) => <IncomingSwap key={s.id} swap={s} data={data} run={run} busy={busy} />)}
             {outgoing.map((s) => (
               <li key={s.id}>
                 Waiting for {ini(s.to_person)} to confirm taking {dayList(s.give_days)}

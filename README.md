@@ -18,6 +18,8 @@ A small web app for the department's informal call schedule. Call takers request
 | Approval queue for PC and PD | `Approvals.jsx` |
 | My requests, vacation form, incoming swaps | `MyRequests.jsx` |
 | Entering a confirmed month (`Jan 1 (Fri): PD` lines) | `ImportSchedule.jsx` |
+| Requests to decide before a month can be entered (calendar and Enter schedule) | `WaitingList.jsx` |
+| Who's off, and which requests are waiting: the app's copy of the database checks | `src/timeOff.js` |
 | Email preferences | `Settings.jsx` |
 | The page that confirm and reset links open | `EmailLink.jsx` |
 | Wording of the confirm and reset emails | `supabase/templates/` |
@@ -31,8 +33,11 @@ Rules the database applies:
 - **No duplicates.** You can't request call or no call on a day you already have an active request for; take the first one back, then ask again. An exact repeat of your own vacation request is refused too, but a vacation can be extended with overlapping dates.
 - **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once the deadline for its first day has passed; offer a swap instead. Nothing is erased: the request stays on record as Withdrawn.
 - **Routing.** Call and no-call requests go to PC, vacation to PD. A scheduler's own request goes to the other one. PD can also decide call requests. Nobody approves their own request.
+- **No call on a day off.** "Off" means vacation, approved no call, or a weekend blocked by vacation. Nobody can force it, PD and admins included: the time off comes off first. Only the person who has an approved vacation can give it up.
+- **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it. An entry that takes the requester off call on a day they asked to have off is always allowed, since that clears the way for the request.
+- **Approving time off** is refused while the person is on call during it, or in a weekend the vacation would block. Someone else takes the call first.
 - **Vacation blackout.** Each full Mon–Fri week off also blocks the Fri–Sun before it and the Sat–Sun after it, including the weekends between back-to-back weeks.
-- **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log.
+- **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log. Someone can take a call on a day they're off. They're told which day they'd give up, and once they confirm, that day comes off their time off. The rest of it, and the weekends a vacation blocks, stay.
 - **Counts.** Weekdays are non-holiday Mon–Thu days. Weekends are Fri–Sun blocks, each day worth 1/3, so a split block is shared by days worked; a block crossing into the next year doesn't count (Fri Dec 31, 2027). A Monday holiday earns a holiday credit only; a Friday holiday earns a holiday credit and its weekend share. *Actual* = confirmed days; *anticipated* = confirmed plus approved commitments.
 
 ## Accounts

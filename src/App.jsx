@@ -8,6 +8,7 @@ import MyRequests from './components/MyRequests.jsx'
 import Approvals, { canDecide } from './components/Approvals.jsx'
 import ImportSchedule from './components/ImportSchedule.jsx'
 import Settings from './components/Settings.jsx'
+import { isWaiting } from './timeOff.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
 const CHECK_EVERY = 60_000 // how often to look for other people's changes while the app is on screen
@@ -119,7 +120,7 @@ export default function App() {
 
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
-    return data.requests.filter((r) => ['pending', 'withdrawal_pending'].includes(r.status) && canDecide(r, data)).length
+    return data.requests.filter((r) => isWaiting(r) && canDecide(r, data)).length
       + data.accountRequests.length
   }, [data])
 
@@ -178,11 +179,12 @@ export default function App() {
         </div>
       </header>
       <main className="main">
-        {tab === 'calendar' && <CalendarPage data={data} reload={reload} openCounts={() => setTab('counts')} />}
+        {tab === 'calendar' && <CalendarPage data={data} reload={reload} openCounts={() => setTab('counts')}
+          openApprovals={isScheduler ? () => setTab('approvals') : null} />}
         {tab === 'counts' && <CountsPage data={data} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} />}
-        {tab === 'import' && <ImportSchedule data={data} reload={reload} />}
+        {tab === 'import' && <ImportSchedule data={data} reload={reload} openApprovals={() => setTab('approvals')} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
     </div>
