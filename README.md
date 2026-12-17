@@ -14,6 +14,7 @@ A small web app for the department's informal call schedule. Call takers request
 | Calendar | `src/components/CalendarPage.jsx` |
 | Day pop-up: placing and closing it, and what's inside (request buttons, your requests, swaps) | `DayPopup.jsx`, `DayPanel.jsx` |
 | One of your requests, with its delete / ask-to-withdraw button (pop-up and My requests) | `OwnRequest.jsx` |
+| Someone else's decided request, with the button to overrule it (pop-up, for PD and MW) | `DecidedRequest.jsx` |
 | Counts panel and full breakdown | `CountsTable.jsx`, `CountsPage.jsx` |
 | Approval queue for PC and PD | `Approvals.jsx` |
 | My requests, vacation form, incoming swaps | `MyRequests.jsx` |
@@ -25,17 +26,25 @@ A small web app for the department's informal call schedule. Call takers request
 | Wording of the confirm and reset emails | `supabase/templates/` |
 | Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
 | Automatic checks that the rules still hold | `tests/`, run by `.github/workflows/checks.yml` |
+| The practice copy (`npm run practice`) | `scripts/practice.js`, `PracticeBar.jsx` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
 Rules the database applies:
 
-- **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the Monday and drops the Monday before; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block.
-- **Deadline.** Call and no-call requests for a month close on the 15th of the month before (`settings.request_deadline_day`). After that, changes are swaps.
+- **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the Monday and drops the Monday before; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block. A request never covers part of a weekend. If someone else already has the Monday before, they keep it and the rest of the package can still be requested and approved.
+- **Deadline.** Call and no-call requests for a month close on the 15th of the month before (`settings.request_deadline_day`). After that, changes are swaps. A weekend package follows its **Friday's** deadline as a whole, even when it crosses into another month: Sat May 1 goes with Fri Apr 30, so it closes Mar 15, and Mon Mar 29 stays open until Mar 15 as part of the Apr 2 weekend. A Monday or Thursday requested by itself keeps its own month's deadline.
 - **No duplicates.** You can't request call or no call on a day you already have an active request for; take the first one back, then ask again. An exact repeat of your own vacation request is refused too, but a vacation can be extended with overlapping dates.
-- **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once the deadline for its first day has passed; offer a swap instead. Nothing is erased: the request stays on record as Withdrawn.
-- **Routing.** Call and no-call requests go to PC, vacation to PD. A scheduler's own request goes to the other one. PD can also decide call requests. Nobody approves their own request.
+- **Taking a request back.** Deleting a pending request works any time. Approved days need the scheduler to release them. Approved *call* can't be withdrawn once its deadline has passed; offer a swap instead. Days already confirmed on a finished schedule aren't released either: the person keeps them, or swaps them. Days they already had before the request stay theirs too. Nothing is erased: the request stays on record as Withdrawn.
+- **Routing.** Call and no-call requests go to PC, vacation to PD. A scheduler's own request goes to the other one. PD can also decide call requests, and MW (admin) any request. **Nobody decides their own request**, MW included: MW's call and no call go to PC, and MW's vacation to PD.
+- **Overruling a decision.** Done on the calendar: click a day, and PD and MW see its decided requests, denied ones too.
+  - *Who:* PD can overrule any decision on someone else's request, and PD's decisions are final. MW can overrule PC's decisions and change MW's own. PC and call takers can't overrule, and nobody overrules a decision on their own request.
+  - *Never:* an approved vacation. Only the person who has it can give it up.
+  - *Taking back an approval* opens only the days that came from that request and are still to come. These stay put: days on a finished schedule, days swapped to someone else, and days the person already had. Example: JG takes Mon Apr 19 in a swap, then has the weekend of Apr 23 approved. If PD takes that approval back, JG still has the Monday.
+  - *Approving a denied request* runs the same checks as any approval, and works after the deadline. It's refused if one of the days has passed, or if the person has another request on those days.
+  - *Any time, until a day has passed.* What's past doesn't change.
+  - *It's logged:* `audit_log` has who changed what, and when.
 - **No call on a day off.** "Off" means vacation, approved no call, or a weekend blocked by vacation. Nobody can force it, PD and admins included: the time off comes off first. Only the person who has an approved vacation can give it up.
-- **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it.
+- **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it. A weekend counts for every month it touches, so a waiting request for Apr 2 holds up Mon Mar 29.
 - **Swap first, then ask for time off.** You can't request vacation or no call while you're on call during it, or in a weekend the vacation would block. Finding someone to take the call is up to you. Approval checks again, in case you took a call while the request was waiting.
 - **Vacation blackout.** Each full Mon–Fri week off also blocks the Fri–Sun before it and the Sat–Sun after it, including the weekends between back-to-back weeks.
 - **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log. Someone can take a call on a day they're off. They're told which day they'd give up, and once they confirm, that day comes off their time off. The rest of it, and the weekends a vacation blocks, stay.
@@ -97,6 +106,14 @@ npm run dev
 
 The two values in `.env.example` are public (they ship to every browser). Netlify has the same two as environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`).
 
+### Practice copy
+
+```bash
+npm run practice
+```
+
+Opens the app on a throwaway copy of the schedule, with a purple bar that signs you in as any of the six. Use it to try something as PC or PD, or to see a change whose database part isn't live yet. It never touches the real schedule, and stopping it (Ctrl+C) forgets everything. `npm run dev` is the one that uses the real data.
+
 ## Checks that the rules still hold
 
 `tests/` holds automatic checks of the rules above. GitHub runs them on every pull request and after every merge to `main`, and shows a green check or a red X. To run them yourself:
@@ -111,8 +128,8 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 
 | What's checked | Where |
 | --- | --- |
-| Weekend and holiday packages, deadlines, who decides, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
-| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving and swapping, signing up for a holiday, creating an account | `tests/app.test.js` |
+| Weekend and holiday packages, deadlines, weekends at a month's edge, who decides, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving, overruling and swapping, signing up for a holiday, creating an account | `tests/app.test.js` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
 **When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.

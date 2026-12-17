@@ -33,7 +33,26 @@ export function requestDeadline(s, deadlineDay = 15) {
 }
 
 // The same, using the deadline day saved for that day's year (`settings` is keyed by year).
-export const deadlineFor = (s, settings) => requestDeadline(s, settings[Number(s.slice(0, 4))]?.request_deadline_day ?? 15)
+const deadlineFor = (s, settings) => requestDeadline(s, settings[Number(s.slice(0, 4))]?.request_deadline_day ?? 15)
+
+// The Friday of the weekend a day belongs to, or null for a plain weekday. A Monday holiday goes with the weekend
+// before it, and Thanksgiving with the one after. Mirrors public.block_friday in the database.
+export function blockFriday(s, holidays) {
+  const d = dow(s)
+  if (d === 5 || d === 6) return addDays(s, 5 - d)
+  if (d === 0) return addDays(s, -2)
+  if (d === 1 && holidays[s]?.rule === 'monday') return addDays(s, -3)
+  if (d === 4 && holidays[s]?.rule === 'thanksgiving') return addDays(s, 1)
+  return null
+}
+
+// Last day to ask for these days. A weekend package follows its Friday's deadline as a whole, even if it crosses
+// into another month; other days follow their own month's. Mirrors public.days_deadline in the database.
+export function daysDeadline(days, { holidays, settings }) {
+  const sorted = [...days].sort()
+  const friday = sorted.map((d) => blockFriday(d, holidays)).filter(Boolean).sort()[0]
+  return deadlineFor(friday ?? sorted[0], settings)
+}
 
 // Compact list of dates, e.g. "Fri Jan 22 – Sun Jan 24, Thu Jan 28".
 export function dayList(days) {

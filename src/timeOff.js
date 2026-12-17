@@ -1,7 +1,7 @@
 // Who is off, and which requests still need a decision. These mirror the checks in the database
-// (20261216000001_block_call_on_days_off.sql), which are what actually enforce the rules. Here they
-// only let the app say so before someone presses the button.
-import { blockedWeekendDays, dayList } from './dates.js'
+// (supabase/migrations/), which are what actually enforce the rules. Here they only let the app say so before
+// someone presses the button.
+import { addDays, blockedWeekendDays, dayList, dow, todayIso } from './dates.js'
 
 const WHY = { vacation: 'on vacation', no_call: 'approved for no call', blackout: 'off for the weekend around a vacation' }
 const ORDER = ['vacation', 'no_call', 'blackout']
@@ -44,6 +44,27 @@ export function waitingOnRows(data, rows) {
 
 // The days in `days` this person is on call.
 export const daysOnCall = (data, personId, days) => days.filter((d) => data.assignments[d]?.person_id === personId)
+
+// The Monday before a weekend in `days`, if someone else is already on call then. They keep it, and this person
+// gets the rest of the package. Null if there isn't one.
+export const takenMonday = (data, personId, days) => days.find((d) =>
+  dow(d) === 1 && days.includes(addDays(d, 4)) && data.assignments[d] && data.assignments[d].person_id !== personId) ?? null
+
+// What taking an approved request back does to each of its days. Mirrors public.release_request in the database.
+//   opens: released · passed: already over · finished: on a finished schedule · had: theirs before this request
+//   swapped: someone else has it now
+export function takingBack(data, r) {
+  const out = { opens: [], passed: [], finished: [], had: [], swapped: [] }
+  for (const d of r.days) {
+    const a = data.assignments[d]
+    if (r.type !== 'call') {
+      if (data.unavailable.some((u) => u.request_id === r.id && u.day === d)) out[d < todayIso() ? 'passed' : 'opens'].push(d)
+    } else if (a?.person_id === r.person_id) {
+      out[a.request_id !== r.id ? 'had' : a.source === 'confirmed' ? 'finished' : d < todayIso() ? 'passed' : 'opens'].push(d)
+    } else if (a?.request_id === r.id) out.swapped.push(d)
+  }
+  return out
+}
 
 // Who can normally decide a request: "PC" or "PD".
 export const decider = (data, r) =>

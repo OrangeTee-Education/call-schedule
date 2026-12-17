@@ -5,7 +5,7 @@ import { callAs } from './database.js'
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 
-export async function startSupabase(db, now) {
+export async function startSupabase(db, now) { // now() is the time the checks pretend it is, in milliseconds
   // One connection, so requests take turns.
   let turn = Promise.resolve()
   const inTurn = (job) => {
@@ -27,7 +27,7 @@ export async function startSupabase(db, now) {
       }
       if (name !== 'token') return {}
       const { rows: [u] } = await db.query('select id, email from auth.users where email = $1', [body.email])
-      const exp = Math.floor(now / 1000) + 86400
+      const exp = Math.floor(now() / 1000) + 86400
       return { access_token: `${b64({ alg: 'none' })}.${b64({ sub: u.id, exp })}.test`, token_type: 'bearer', expires_in: 86400, expires_at: exp, refresh_token: 'test', user: { ...u, aud: 'authenticated' } }
     }
     if (url.pathname.includes('/rpc/')) return callAs(db, userId, name, body)
