@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
+import { dayList } from '../src/dates.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
 const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url))
@@ -82,8 +83,9 @@ const day = (page, label) => page.locator(`.day:not(.out)[aria-label*="${label},
 async function month(page, name) {
   await tab(page, 'Calendar')
   for (let i = 0; i < 15; i++) {
-    if ((await page.innerText('h1')) === name) return
-    await page.click('[aria-label="Next month"]')
+    const shown = await page.innerText('h1')
+    if (shown === name) return
+    await page.click(`[aria-label="${new Date(`1 ${shown}`) < new Date(`1 ${name}`) ? 'Next' : 'Previous'} month"]`)
   }
   throw new Error(`Couldn't find ${name}`)
 }
@@ -289,6 +291,66 @@ test('a Monday-holiday weekend shows the Monday before it, on the calendar and i
   const jg = await signIn('JG'); await month(jg, 'June 2027'); assert.match(await day(jg, 'Jun 28').getAttribute('aria-label'), /on call MW/)
   await month(jg, 'July 2027'); await day(jg, 'Jul 3').click()
   await see(jg, 'A call request here covers Fri Jul 2 – Mon Jul 5, Thu Jul 8. MW already has Mon Jun 28 and keeps it.')
+})
+
+test('the calendar opens on the current month, before and after the 15th (#25)', async () => {
+  for (const [today, name] of [['2026-12-16', 'December 2026'], ['2027-03-01', 'March 2027'], ['2027-03-15', 'March 2027'], ['2027-03-16', 'March 2027'], ['2027-12-31', 'December 2027']]) {
+    await itIs(today); await pages.JG?.context().close()
+    const jg = await signIn('JG'); assert.equal(await jg.innerText('h1'), name, `on ${today}`)
+    assert.equal(await jg.locator('.day.today:not(.out)').count(), 1, "today's box is on it")
+  }
+})
+
+test('the calendar stays on the month you moved to while you use other pages, until a refresh or a new sign-in (#25)', async () => {
+  const pc = await signIn('PC'); await month(pc, 'April 2027')
+  for (const name of ['Approvals', 'Counts']) { await tab(pc, name); await tab(pc, 'Calendar'); assert.equal(await pc.innerText('h1'), 'April 2027') }
+  await refresh(pc); assert.equal(await pc.innerText('h1'), 'December 2026')
+  await month(pc, 'April 2027'); await button(pc, 'Sign out').click()
+  await enterPassword(pc, 'JG'); await pc.waitForSelector('.topbar'); assert.equal(await pc.innerText('h1'), 'December 2026')
+})
+
+test("after a swap, the old person's call tag is gone from that day and stays on the days they kept (#26)", async () => {
+  const jg = await signIn('JG'); await month(jg, 'March 2027'); await day(jg, 'Mar 6').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'March 2027')
+  assert.match(await day(jg, 'Mar 6').innerText(), /JG call/)
+  await day(jg, 'Mar 6').click(); await jg.selectOption('.swap-box select', { label: 'TC' }); await button(jg, 'Offer swap').click(); await see(jg, 'Swap offered to TC')
+  assert.match(await day(jg, 'Mar 6').innerText(), /JG call/, 'still there while TC has not answered')
+  const tc = await signIn('TC'); await tab(tc, 'My requests'); await button(tc, 'Confirm swap').click(); await button(tc, 'Confirm swap').waitFor({ state: 'detached' })
+
+  const sc = await signIn('SC'); const pd = await signIn('PD'); await refresh(jg)
+  for (const page of [sc, pd, jg]) {
+    await month(page, 'March 2027')
+    assert.match(await day(page, 'Mar 6').getAttribute('aria-label'), /on call TC/); assert.doesNotMatch(await day(page, 'Mar 6').innerText(), /JG/)
+    for (const d of ['Mar 1', 'Mar 5', 'Mar 7', 'Mar 11']) { assert.match(await day(page, d).getAttribute('aria-label'), /on call JG/); assert.match(await day(page, d).innerText(), /JG call/, d) }
+  }
+  // The pop-up agrees with the calendar, and the request itself stays on record.
+  await day(sc, 'Mar 6').click(); await see(sc, 'Saturday, Mar 6'); assert.doesNotMatch(await sc.innerText('.day-popup'), /JG call/)
+  await button(sc, 'Close').click(); await day(sc, 'Mar 5').click(); await see(sc, 'Friday, Mar 5'); assert.match(await sc.innerText('.day-popup'), /Requests:\s*JG call/)
+  await day(pd, 'Mar 6').click(); await see(pd, 'Approved by PC')
+  await day(jg, 'Mar 6').click(); await see(jg, 'TC has Sat Mar 6 now.')
+  await tab(jg, 'My requests'); await see(jg, 'Mon Mar 1, Fri Mar 5 – Sun Mar 7, Thu Mar 11'); await see(jg, 'TC has Sat Mar 6 now.')
+})
+
+test('a weekend day shows what each kind of request covers, and those are the days it saves (#37)', async () => {
+  const jg = await signIn('JG'); const pc = await signIn('PC')
+  const saved = async (who, type, date) => dayList((await db.query(
+    'select days::text[] as days from requests r join people p on p.id = r.person_id where p.initials = $1 and r.type = $2 and $3 = any (r.days)', [who, type, date])).rows[0].days)
+  for (const [name, fri, days, call, noCall] of [
+    ['March 2027', '2027-03-05', ['Mar 5', 'Mar 6', 'Mar 7'], 'Mon Mar 1, Fri Mar 5 – Sun Mar 7, Thu Mar 11', 'Fri Mar 5 – Sun Mar 7'],
+    ['June 2027', '2027-06-18', ['Jun 18', 'Jun 19', 'Jun 20'], 'Fri Jun 18 – Sun Jun 20, Thu Jun 24', 'Fri Jun 18 – Sun Jun 20'], // Friday holiday; PD has the Monday
+    ['September 2027', '2027-09-03', ['Sep 3', 'Sep 4', 'Sep 5', 'Sep 6'], 'Fri Sep 3 – Mon Sep 6, Thu Sep 9', 'Fri Sep 3 – Mon Sep 6'], // Monday holiday; TC has the Monday before
+    ['November 2027', '2027-11-26', ['Nov 25', 'Nov 26', 'Nov 27', 'Nov 28'], 'Mon Nov 22, Thu Nov 25 – Sun Nov 28, Thu Dec 2', 'Thu Nov 25 – Sun Nov 28'], // Thanksgiving
+  ]) {
+    await month(jg, name); await month(pc, name)
+    for (const d of days) {
+      await day(jg, d).click(); await see(jg, `, ${d}`)
+      await see(jg, `A call request here covers ${call}.`); await see(jg, `A no-call request covers ${noCall}.`)
+      await button(jg, 'Close').click()
+    }
+    await day(jg, days[0]).click(); await button(jg, 'Request no call').click(); await see(jg, 'No-call request sent'); assert.equal(await saved('JG', 'no_call', fri), noCall)
+    await day(pc, days[0]).click(); await button(pc, 'Request call').click(); await see(pc, 'Call request sent'); assert.equal(await saved('PC', 'call', fri), call)
+  }
+  await month(jg, 'March 2027'); await day(jg, 'Mar 9').click(); await see(jg, 'Tuesday, Mar 9'); assert.equal(await jg.locator('.day-popup').getByText('request covers').count(), 0, 'a plain weekday needs neither line')
 })
 
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
