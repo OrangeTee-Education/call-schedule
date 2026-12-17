@@ -216,7 +216,7 @@ test('PD overrules a call PC approved, from the calendar: shows what changes fir
   await see(pd, 'Opens up Fri Apr 23 – Sun Apr 25, Thu Apr 29. Nobody will be on call then.')
   await see(pd, "Mon Apr 19 won't change: on the finished schedule, so JG keeps it.")
   await see(pd, 'JG goes from 9 to 5 call days in 2027.')
-  assert.equal(await pd.locator('.day.preview').count(), 4, 'the days that would open up are outlined')
+  await pd.locator('.day.preview').nth(3).waitFor(); assert.equal(await pd.locator('.day.preview').count(), 4, 'the days that would open up are outlined')
   await button(pd, 'Leave as is').click(); await pd.locator('.day.preview').first().waitFor({ state: 'detached' }); assert.match(await day(pd, 'Apr 24').getAttribute('aria-label'), /on call JG/)
   await button(pd, 'Take back approval').click(); await pd.locator('.confirm input').fill('Need JG another week'); await pd.locator('.confirm .danger').click()
   await see(pd, "Approval taken back. JG's request is now denied.")
