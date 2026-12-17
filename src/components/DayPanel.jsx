@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { long, short, dayList, todayIso, blockFriday, daysDeadline } from '../dates.js'
-import { daysGivenUp, daysOff, daysOffText, daysOnCall, takenMonday } from '../timeOff.js'
+import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline } from '../dates.js'
+import { daysGivenUp, daysOff, daysOffText, daysOnCall, requestClash } from '../timeOff.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
 import DecidedRequest from './DecidedRequest.jsx'
@@ -11,7 +11,7 @@ const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend bl
 
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
 export default function DayPanel({ data, day, reload, onClose, preview }) {
-  const [pkg, setPkg] = useState({ call: [day], no_call: [day] })
+  const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -19,12 +19,17 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
   const [swapScope, setSwapScope] = useState('day')
   const doneRef = useRef(null)
 
+  // The whole package this day goes with, and what a request from you would cover (public.request_covers: the same
+  // rule that saves it). Asked again when the schedule changes, because who has which day decides it.
   useEffect(() => {
+    let current = true
     Promise.all([
       rpc('package_days', { d: day, kind: 'call' }),
-      rpc('package_days', { d: day, kind: 'no_call' }),
-    ]).then(([call, no_call]) => setPkg({ call, no_call })).catch(() => {})
-  }, [day])
+      rpc('request_covers', { p_type: 'call', p_start: day }),
+      rpc('request_covers', { p_type: 'no_call', p_start: day }),
+    ]).then(([whole, call, no_call]) => current && setPkg({ whole, call, no_call })).catch(() => {})
+    return () => { current = false }
+  }, [day, data])
 
   const initials = (id) => data.peopleById[id]?.initials ?? '?'
   const a = data.assignments[day]
@@ -32,7 +37,8 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
   const reqs = data.activeRequests.filter((r) => r.days.includes(day))
   const off = data.unavailable.filter((u) => u.day === day)
   const deadline = daysDeadline([day], data)
-  const friday = blockFriday(day, data.holidays)
+  const friday = packageFriday(day, data.holidays)
+  const passed = day < todayIso()
   // A weekend is named by its Friday, because that's the day that sets its deadline.
   const closing = friday ? `the weekend of ${short(friday)}` : 'this month'
   const open = todayIso() <= deadline
@@ -45,15 +51,19 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
     ['approved', 'denied'].includes(r.status) && r.person_id !== me.id && r.days.includes(day)) : []
   const othersHere = reqs.filter((r) => r.person_id !== me?.id && !decided.includes(r) && !daysGivenUp(data, r).includes(day))
   const canRequest = me && open && mineHere.length === 0
-  // If someone already has the Monday before, they keep it, so a call request covers the other days.
-  const monday = me ? takenMonday(data, me.id, pkg.call) : null
-  const covers = (type) => (type === 'call' ? pkg.call.filter((d) => d !== monday) : pkg[type])
-  // Package days you already have another request for. The database refuses these, so say so up front.
-  const clash = (type) => covers(type).filter((d) => myRequests.some((r) => r.days.includes(d)))
+  const covers = (type) => pkg[type]
+  // A Monday before that someone else has: they keep it, and a call request covers the other days.
+  const kept = pkg.call.length > 1 ? pkg.whole.filter((d) => !pkg.call.includes(d) && data.assignments[d]) : []
+  // A Monday or Thursday whose weekend someone else has: a call request is just that day.
+  const leftover = pkg.whole.length > 1 && pkg.call.length === 1 && friday
+  const weekendHas = [...new Set([0, 1, 2].map((k) => data.assignments[addDays(friday ?? day, k)]?.person_id).filter(Boolean))].map(initials).join(' and ')
+  // Package days you already have another request for (one per day). The database refuses these, so say so up front.
+  const clash = (type) => (me ? requestClash(data, me.id, type, covers(type)) : [])
   const callClash = clash('call')
   const noCallClash = clash('no_call')
   const onCallThen = me ? daysOnCall(data, me.id, covers('no_call')) : []
-  const myPackageDays = pkg.call.filter((d) => data.assignments[d]?.person_id === me?.id)
+  // What's past is past: only your days still to come can be swapped.
+  const myPackageDays = pkg.whole.filter((d) => data.assignments[d]?.person_id === me?.id && d >= todayIso())
 
   const swapDays = swapScope === 'day' ? [day] : myPackageDays
   const swapOff = swapTo ? daysOffText(data, swapTo, swapDays) : ''
@@ -108,8 +118,10 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
         {off.length > 0 && (
           <div><span className="muted">Off:</span> {off.map((u) => `${initials(u.person_id)} (${REASON[u.reason]})`).join(', ')}</div>
         )}
-        {canRequest && pkg.call.length > 1 && <div className="muted small">A call request here covers {dayList(covers('call'))}.{monday && ` ${initials(data.assignments[monday].person_id)} already has ${short(monday)} and keeps it.`}</div>}
-        {canRequest && pkg.call.length > 1 && <div className="muted small">A no-call request covers {dayList(covers('no_call'))}.</div>}
+        {canRequest && pkg.whole.length > 1 && (leftover
+          ? <div className="muted small">{weekendHas} {weekendHas.includes(' and ') ? 'have' : 'has'} the weekend of {short(friday)}, so a call request here is just {short(day)}.</div>
+          : <div className="muted small">A call request here covers {dayList(covers('call'))}.{kept.map((d) => ` ${initials(data.assignments[d].person_id)} already has ${short(d)} and keeps it.`)}</div>)}
+        {canRequest && pkg.whole.length > 1 && <div className="muted small">A no-call request covers {dayList(covers('no_call'))}.</div>}
       </div>
 
       {decided.length > 0 && (
@@ -144,9 +156,10 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
           <p className="muted small">Requests for {closing} close {long(deadline)}.</p>
         </>
       )}
-      {me && !open && !mine && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes now happen through swaps.</p>}
+      {passed && <p className="muted small">This day has passed, so nothing on it can change. What's past is past.</p>}
+      {me && !open && !mine && !passed && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes now happen through swaps.</p>}
 
-      {mine && (
+      {mine && !passed && (
         <div className="swap-box">
           <h3>Swap this call</h3>
           <label className="small">Swap with

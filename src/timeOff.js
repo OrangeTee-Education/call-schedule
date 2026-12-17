@@ -79,6 +79,31 @@ export function daysGivenUp(data, r) {
   return r.days.filter((d) => !theirs(d))
 }
 
+// The days of a request that are still the person's: all of them while it waits; once approved, the ones they haven't
+// given up. One request per person per day counts only these. Mirrors public.live_days in the database.
+export function liveDays(data, r) {
+  if (r.status === 'pending') return r.days
+  if (!['approved', 'withdrawal_pending'].includes(r.status)) return []
+  const gone = daysGivenUp(data, r)
+  return r.days.filter((d) => !gone.includes(d))
+}
+
+// Days in `days` this person already has another request for (one per day, whatever kind). A vacation can overlap
+// another vacation, because that's how one is extended. Mirrors public.request_clash.
+export const requestClash = (data, personId, type, days) => days.filter((d) => data.activeRequests.some((r) =>
+  r.person_id === personId && !(type === 'vacation' && r.type === 'vacation') && liveDays(data, r).includes(d)))
+
+// This person's vacation days, from all their approved requests together.
+export const vacationDays = (data, personId) =>
+  [...new Set(data.unavailable.filter((u) => u.person_id === personId && u.reason === 'vacation').map((u) => u.day))]
+
+// Weekend days that adding `days` to this person's vacation would newly block. Mirrors public.newly_blocked.
+export function newlyBlocked(data, personId, days) {
+  const had = vacationDays(data, personId)
+  const before = blockedWeekendDays(had)
+  return blockedWeekendDays([...had, ...days]).filter((d) => !before.includes(d))
+}
+
 // "TC has Sat Mar 6 now", or '' if nobody else has any of these days.
 export function whoHasNow(data, days) {
   const byPerson = {}

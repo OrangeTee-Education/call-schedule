@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
-import { dayList, blackoutPreview, daysBetween } from '../dates.js'
-import { daysOff, daysOffText, daysOnCall } from '../timeOff.js'
+import { dayList, daysBetween, todayIso } from '../dates.js'
+import { daysOff, daysOffText, daysOnCall, newlyBlocked, requestClash } from '../timeOff.js'
 import OwnRequest from './OwnRequest.jsx'
 
 function VacationForm({ data, reload }) {
@@ -10,9 +10,14 @@ function VacationForm({ data, reload }) {
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
-  const blocked = blackoutPreview(start, end)
-  // The database refuses time off while you're on call in it, so say which call to swap first.
-  const onCall = daysOnCall(data, data.me.id, [...daysBetween(start, end || start), ...blocked])
+  const days = daysBetween(start, end || start)
+  // Weekends around full weeks off, counting the vacation you already have (#27).
+  const blocked = newlyBlocked(data, data.me.id, days)
+  // The database refuses each of these, so say so first: call to swap first, days that have passed (#41), and days
+  // you already have another request for (one per day, #48).
+  const onCall = daysOnCall(data, data.me.id, [...days, ...blocked])
+  const passed = days.filter((d) => d < todayIso())
+  const clash = requestClash(data, data.me.id, 'vacation', days)
 
   async function submit(e) {
     e.preventDefault()
@@ -38,8 +43,10 @@ function VacationForm({ data, reload }) {
       </div>
       <label className="small">Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
       {blocked.length > 0 && <p className="muted small">Full weeks off also keep you off call on {dayList(blocked)}.</p>}
+      {passed.length > 0 && <p className="heads-up">{dayList(passed)} already passed. Pick days from today on.</p>}
+      {clash.length > 0 && <p className="heads-up">You already have a request that includes {dayList(clash)}. Delete or withdraw that one first, then ask for the vacation.</p>}
       {onCall.length > 0 && <p className="heads-up">You're on call {dayList(onCall)}. Swap that call with someone first, then ask for the time off. To offer a swap, click the day on the calendar.</p>}
-      <div className="btn-row"><button className="btn primary" disabled={busy || !start || onCall.length > 0}>Send request</button></div>
+      <div className="btn-row"><button className="btn primary" disabled={busy || !start || onCall.length + passed.length + clash.length > 0}>Send request</button></div>
       {msg && <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>}
     </form>
   )
@@ -49,6 +56,7 @@ function VacationForm({ data, reload }) {
 // sends those days along: the database refuses a confirmation that leaves one out.
 function IncomingSwap({ swap: s, data, run, busy }) {
   const off = daysOff(data, data.me.id, s.give_days)
+  const passed = [...s.give_days, ...s.take_days].filter((d) => d < todayIso()) // what's past is past (#41)
   const answer = (accept) => run(() => rpc('respond_swap', {
     p_id: s.id, p_accept: accept, ...(accept && off.length > 0 && { p_give_up: off }),
   }))
@@ -57,11 +65,12 @@ function IncomingSwap({ swap: s, data, run, busy }) {
       {data.peopleById[s.from_person]?.initials} asks you to take {dayList(s.give_days)}
       {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}
       {s.note && <span className="muted"> · “{s.note}”</span>}
-      {off.length > 0 && (
+      {passed.length > 0 && <p className="heads-up">{dayList(passed)} already passed, so this swap can't go through. Decline it.</p>}
+      {off.length > 0 && passed.length === 0 && (
         <p className="heads-up">You're {daysOffText(data, data.me.id, s.give_days)}. If you confirm, you're on call {dayList(off)} and no longer off then. The rest of your time off stays.</p>
       )}
       <div className="btn-row">
-        <button className="btn primary" disabled={busy} onClick={() => answer(true)}>{off.length > 0 ? `Give up ${dayList(off)} and confirm` : 'Confirm swap'}</button>
+        <button className="btn primary" disabled={busy || passed.length > 0} onClick={() => answer(true)}>{off.length > 0 ? `Give up ${dayList(off)} and confirm` : 'Confirm swap'}</button>
         <button className="btn" disabled={busy} onClick={() => answer(false)}>Decline</button>
       </div>
     </li>

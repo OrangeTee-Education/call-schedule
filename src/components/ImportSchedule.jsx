@@ -37,7 +37,10 @@ export default function ImportSchedule({ data, reload, openApprovals }) {
   const onDaysOff = data.people
     .map((p) => ({ who: p.initials, text: daysOffText(data, p.id, rows.filter((r) => r.initials === p.initials).map((r) => r.day)) }))
     .filter((x) => x.text)
-  const ready = rows.length > 0 && unknown.length === 0 && problems.length === 0 && waiting.length === 0 && onDaysOff.length === 0
+  // A past day can be filled in, or the person on it confirmed, but not switched to someone else (#41).
+  const switched = rows.filter((r) => r.day < todayIso() && data.assignments[r.day]
+    && data.peopleById[data.assignments[r.day].person_id]?.initials !== r.initials)
+  const ready = rows.length > 0 && unknown.length === 0 && problems.length === 0 && waiting.length === 0 && onDaysOff.length === 0 && switched.length === 0
 
   async function save() {
     setBusy(true)
@@ -64,7 +67,7 @@ export default function ImportSchedule({ data, reload, openApprovals }) {
         </section>
       )}
       <div className="card">
-        <p className="small">Paste a month, one day per line, like <code>Jan 1 (Fri): PD</code>. Saved days count as confirmed and replace any committed day on the same date.</p>
+        <p className="small">Paste a month, one day per line, like <code>Jan 1 (Fri): PD</code>. Saved days count as confirmed and replace any committed day on the same date. A day that has passed can be filled in or confirmed, but not switched to someone else.</p>
         <label className="inline">Year
           <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
             {[2027, 2028, 2029].map((y) => <option key={y}>{y}</option>)}
@@ -82,6 +85,12 @@ export default function ImportSchedule({ data, reload, openApprovals }) {
           <div>
             <p className="error">These people are on call on a day they’re off. Put someone else on those days:</p>
             <ul className="warn">{onDaysOff.map((x) => <li key={x.who}><b>{x.who}</b> is {x.text}</li>)}</ul>
+          </div>
+        )}
+        {switched.length > 0 && (
+          <div>
+            <p className="error">These days have passed, so they can't be switched to someone else:</p>
+            <ul className="warn">{switched.map((r) => <li key={r.day}>{short(r.day)}: {data.peopleById[data.assignments[r.day].person_id]?.initials} is on it, not {r.initials}</li>)}</ul>
           </div>
         )}
         <div className="btn-row">

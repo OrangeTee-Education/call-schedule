@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { blockedWeekendDays, dayList, short, todayIso } from '../dates.js'
-import { daysOnCall, isWaiting, takenMonday, takingBack } from '../timeOff.js'
+import { dayList } from '../dates.js'
+import { isWaiting, takingBack } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // Mirrors public.can_decide in the database (which is what actually enforces it).
@@ -21,39 +21,34 @@ export function whyFinal(r, data) {
   return ''
 }
 
-// What to know before approving a request: `blocks` would stop it (the database refuses), `notes` wouldn't.
-export function conflicts(r, data) {
-  const out = [] // blocks
-  const notes = []
-  const undecided = r.status === 'pending' || r.status === 'denied'
-  const monday = r.type === 'call' && undecided ? takenMonday(data, r.person_id, r.days) : null
-  if (monday) notes.push(`${data.peopleById[data.assignments[monday].person_id]?.initials} already has ${short(monday)} and keeps it; approving gives ${data.peopleById[r.person_id]?.initials} the other days`)
-  for (const d of r.days) {
-    if (d === monday) continue
-    const a = data.assignments[d]
-    if (r.type === 'call' && a && a.person_id !== r.person_id) out.push(`${short(d)} is held by ${data.peopleById[a.person_id]?.initials}`)
-    if (r.type === 'call' && data.unavailable.some((u) => u.person_id === r.person_id && u.day === d)) out.push(`they're off ${short(d)}`)
-  }
-  if (r.type !== 'call' && undecided) {
-    const onCall = (days) => daysOnCall(data, r.person_id, days)
-    const during = onCall(r.days)
-    const around = r.type === 'vacation' ? onCall(blockedWeekendDays(r.days)) : []
-    if (during.length) out.push(`they're on call ${dayList(during)}`)
-    if (around.length) out.push(`they're on call ${dayList(around)}, in a weekend this vacation would block`)
-    if (out.length) out.push('they have to swap that call with someone before you can approve this')
-  }
-  if (r.status === 'denied') {
-    const passed = r.days.filter((d) => d < todayIso())
-    if (passed.length) out.push(`${dayList(passed)} already passed`)
-    // They may have asked again since. The same rule as making a request.
-    const again = data.activeRequests.filter((o) => o.id !== r.id && o.person_id === r.person_id
-      && (r.type !== 'vacation' || (o.type === 'vacation' && r.days.every((d) => o.days.includes(d)))))
-    const both = r.days.filter((d) => d !== monday && again.some((o) => o.days.includes(d)))
-    if (both.length) out.push(`${data.peopleById[r.person_id]?.initials} has another request that includes ${dayList(both)}`)
-  }
-  const others = data.activeRequests.filter((o) => o.id !== r.id && o.person_id !== r.person_id && o.type === r.type && o.type === 'call' && o.days.some((d) => d !== monday && r.days.includes(d)))
-  for (const o of others) notes.push(`${data.peopleById[o.person_id]?.initials} also asked for some of these days`)
-  return { blocks: out, notes }
+// What to know before approving a request (#48), from public.approval_notes in the database: the same list the
+// approval itself checks, so the card and the button never disagree. Each note is { rule, level, note }:
+// block = approving is refused · note = it goes against a rule, the scheduler decides · info = what approving does.
+// `when` is false to skip asking. Asks again whenever anything on the schedule changes.
+export function useApprovalNotes(r, data, when = true) {
+  const [notes, setNotes] = useState(null)
+  useEffect(() => {
+    if (!when) return
+    let current = true
+    rpc('approval_notes', { p_id: r.id }).then((n) => current && setNotes(n), () => current && setNotes([]))
+    return () => { current = false }
+  }, [r.id, r.status, data, when])
+  const of = (level) => (notes ?? []).filter((n) => n.level === level)
+  return { loaded: notes !== null, blocks: of('block'), notes: of('note'), info: of('info') }
+}
+
+// The notes, each with the rule it comes from. "Fits the rules" when nothing is wrong.
+export function RuleNotes({ found }) {
+  if (!found.loaded) return <p className="muted small">Checking the rules…</p>
+  const line = (n) => <li key={n.rule + n.note}><b>{n.rule}:</b> {n.note}.</li>
+  return (
+    <>
+      {found.blocks.length > 0 && <><p className="error small">Can't be approved until this changes:</p><ul className="warn">{found.blocks.map(line)}</ul></>}
+      {found.notes.length > 0 && <><p className="small">Approving goes against these rules. It's your call:</p><ul className="warn">{found.notes.map(line)}</ul></>}
+      {found.blocks.length + found.notes.length === 0 && <p className="ok small">Fits the rules.</p>}
+      {found.info.length > 0 && <ul className="plain muted small">{found.info.map(line)}</ul>}
+    </>
+  )
 }
 
 function RequestCard({ r, data, reload }) {
@@ -62,9 +57,8 @@ function RequestCard({ r, data, reload }) {
   const [busy, setBusy] = useState(false)
   const who = data.peopleById[r.person_id]?.initials
   const counts = data.counts.find((c) => c.person_id === r.person_id && c.scope === 'anticipated' && c.year === Number(r.days[0].slice(0, 4)))
-  const { blocks, notes } = conflicts(r, data)
-  const issues = [...notes, ...blocks]
   const withdrawal = r.status === 'withdrawal_pending'
+  const found = useApprovalNotes(r, data, !withdrawal)
   const { finished, had } = withdrawal ? takingBack(data, r) : { finished: [], had: [] }
 
   async function decide(approve) {
@@ -88,13 +82,13 @@ function RequestCard({ r, data, reload }) {
       <p><b>{dayList(r.days)}</b></p>
       {r.note && <p className="muted">“{r.note}”</p>}
       {withdrawal && <p className="small">{who} wants to give these days back. Approving releases them{finished.length > 0 && `, except ${dayList(finished)}: that's already on the finished schedule, so ${who} keeps it`}.{had.length > 0 && ` ${who} also keeps ${dayList(had)}, which ${who} had before this request.`}</p>}
-      {issues.length > 0 && <ul className="warn">{issues.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      {!withdrawal && <RuleNotes found={found} />}
       {counts && <p className="muted small">{who} so far: {counts.total} days, {Number(counts.weekend_blocks).toFixed(2).replace(/\.00$/, '')} weekend blocks, {counts.holidays} holidays.</p>}
       <label className="small">Note to {who} (optional)
         <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="btn-row">
-        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>{withdrawal ? 'Release days' : 'Approve'}</button>
+        <button className="btn primary" disabled={busy || (!withdrawal && (!found.loaded || found.blocks.length > 0))} onClick={() => decide(true)}>{withdrawal ? 'Release days' : 'Approve'}</button>
         <button className="btn" disabled={busy} onClick={() => decide(false)}>{withdrawal ? 'Keep as is' : 'Deny'}</button>
       </div>
       {msg && <p className="error" role="alert">{msg}</p>}
