@@ -21,6 +21,10 @@ export async function startSupabase(db, now) { // now() is the time the checks p
     const userId = JSON.parse(Buffer.from(req.headers.authorization?.split('.')[1] ?? '', 'base64url').toString() || '{}').sub ?? null
     const name = url.pathname.split('/').pop()
     if (url.pathname.startsWith('/auth/')) {
+      if (name === 'signup') { // like Supabase: the account exists, but nobody is signed in yet
+        const { rows: [u] } = await db.query('insert into auth.users (email, raw_user_meta_data) values ($1, $2::jsonb) returning id, email', [body.email, JSON.stringify(body.data)])
+        return { ...u, aud: 'authenticated' }
+      }
       if (name !== 'token') return {}
       const { rows: [u] } = await db.query('select id, email from auth.users where email = $1', [body.email])
       const exp = Math.floor(now() / 1000) + 86400

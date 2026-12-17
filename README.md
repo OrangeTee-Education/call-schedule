@@ -129,7 +129,7 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 | What's checked | Where |
 | --- | --- |
 | Weekend and holiday packages, deadlines, weekends at a month's edge, who decides, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
-| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving, overruling and swapping | `tests/app.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving, overruling and swapping, signing up for a holiday, creating an account | `tests/app.test.js` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
 **When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.
