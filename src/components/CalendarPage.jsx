@@ -100,7 +100,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               )
             })}
           </div>
-          <p className="muted small">Click any day to request call or no call, or to delete a request. A weekend call request covers Fri–Sun plus the Monday before and Thursday after. Committed days not yet confirmed show in lighter type.</p>
+          <p className="muted small">Click any day to request call or no call, or to delete a request. A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>
         </section>
 
         <aside className="side">

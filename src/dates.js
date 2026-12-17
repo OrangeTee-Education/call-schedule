@@ -46,11 +46,21 @@ export function blockFriday(s, holidays) {
   return null
 }
 
-// Last day to ask for these days. A weekend package follows its Friday's deadline as a whole, even if it crosses
+// The Friday of the weekend package a day goes with, or null for a day that goes with none (a Tuesday, a Wednesday,
+// Veterans Day). Adds the Monday before and the Thursday after to blockFriday. Mirrors public.package_friday.
+export function packageFriday(s, holidays) {
+  const f = blockFriday(s, holidays)
+  if (f) return f
+  if (dow(s) === 1) return addDays(s, 4)
+  if (dow(s) === 4 && !holidays[s]) return addDays(s, -6)
+  return null
+}
+
+// Last day to ask for these days. Every day of a weekend package follows its Friday's deadline, even if it crosses
 // into another month; other days follow their own month's. Mirrors public.days_deadline in the database.
 export function daysDeadline(days, { holidays, settings }) {
   const sorted = [...days].sort()
-  const friday = sorted.map((d) => blockFriday(d, holidays)).filter(Boolean).sort()[0]
+  const friday = sorted.map((d) => packageFriday(d, holidays)).filter(Boolean).sort()[0]
   return deadlineFor(friday ?? sorted[0], settings)
 }
 
@@ -64,11 +74,6 @@ export function dayList(days) {
     else runs.push([d, d])
   }
   return runs.map(([a, b]) => (a === b ? short(a) : `${short(a)} – ${short(b)}`)).join(', ')
-}
-
-// Saturdays/Sundays (and the Friday before) blocked around full Mon–Fri weeks in a vacation.
-export function blackoutPreview(start, end) {
-  return blockedWeekendDays(daysBetween(start, end))
 }
 
 // Every day from start to end, or none if the dates aren't filled in yet.

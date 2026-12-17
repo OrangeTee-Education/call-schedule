@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { blockedWeekendDays, dayList } from '../dates.js'
 import { takenMonday, takingBack } from '../timeOff.js'
-import { conflicts, whyFinal } from './Approvals.jsx'
+import { RuleNotes, useApprovalNotes, whyFinal } from './Approvals.jsx'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // Someone else's request that was already approved or denied, in the day pop-up for PD and MW. They can overrule it
@@ -16,7 +16,7 @@ export default function DecidedRequest({ request: r, data, run, busy, preview })
   const approved = r.status === 'approved'
 
   const back = takingBack(data, r)
-  const { blocks, notes } = approved ? { blocks: [], notes: [] } : conflicts(r, data)
+  const found = useApprovalNotes(r, data, asking && !approved)
   const monday = r.type === 'call' ? takenMonday(data, r.person_id, r.days) : null
   const changes = approved ? back.opens : r.days.filter((d) => d !== monday && data.assignments[d]?.person_id !== r.person_id)
   const stays = [
@@ -56,8 +56,8 @@ export default function DecidedRequest({ request: r, data, run, busy, preview })
       )}
       {!final && asking && (
         <div className="confirm overrule" role="group" aria-label={`Overrule the decision on ${who} ${typeLabel(r.type)}?`}>
-          {blocks.length > 0 ? (
-            <><p>This can't be approved now:</p><ul className="warn">{blocks.map((t) => <li key={t}>{t}</li>)}</ul></>
+          {!approved && found.blocks.length > 0 ? (
+            <><p>This can't be approved now:</p><RuleNotes found={found} /></>
           ) : (
             <>
               <p>{approved
@@ -66,13 +66,13 @@ export default function DecidedRequest({ request: r, data, run, busy, preview })
                   : r.type === 'no_call' ? <>Keeps {who} off call <b>{dayList(changes)}</b>.</>
                     : <>Puts {who} on vacation <b>{dayList(changes)}</b>{weekends.length > 0 && <>, and off call {dayList(weekends)}</>}. After that, only {who} can give it up.</>}</p>
               {approved && stays.map(([days, why]) => <p key={why + days} className="small">{dayList(days)} won't change: {why}.</p>)}
-              {notes.length > 0 && <ul className="warn">{notes.map((t) => <li key={t}>{t}</li>)}</ul>}
+              {!approved && <RuleNotes found={found} />}
               {r.type === 'call' && inYear > 0 && total !== undefined && <p className="small">{who} goes from {total} to {total + (approved ? -inYear : inYear)} call days in {year}.</p>}
               <label className="small">Note to {who} (optional)<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
             </>
           )}
           <div className="btn-row">
-            {blocks.length === 0 && <button className={'btn ' + (approved ? 'danger' : 'primary')} disabled={busy} onClick={overrule}>{approved ? 'Take back approval' : 'Approve'}</button>}
+            {(approved || (found.loaded && found.blocks.length === 0)) && <button className={'btn ' + (approved ? 'danger' : 'primary')} disabled={busy} onClick={overrule}>{approved ? 'Take back approval' : 'Approve'}</button>}
             <button className="btn" autoFocus onClick={() => setAsking(false)}>Leave as is</button>
           </div>
         </div>
