@@ -109,6 +109,7 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
           <div><span className="muted">Off:</span> {off.map((u) => `${initials(u.person_id)} (${REASON[u.reason]})`).join(', ')}</div>
         )}
         {canRequest && pkg.call.length > 1 && <div className="muted small">A call request here covers {dayList(covers('call'))}.{monday && ` ${initials(data.assignments[monday].person_id)} already has ${short(monday)} and keeps it.`}</div>}
+        {canRequest && pkg.call.length > 1 && <div className="muted small">A no-call request covers {dayList(covers('no_call'))}.</div>}
       </div>
 
       {decided.length > 0 && (

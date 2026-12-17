@@ -58,6 +58,7 @@ export default function App() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
+  const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
@@ -95,6 +96,7 @@ export default function App() {
   useEffect(() => {
     loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
     setData(null)
+    setMonth(null)
     if (userId) reload()
   }, [userId, reload])
 
@@ -179,7 +181,7 @@ export default function App() {
         </div>
       </header>
       <main className="main">
-        {tab === 'calendar' && <CalendarPage data={data} reload={reload} openCounts={() => setTab('counts')}
+        {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
           openApprovals={isScheduler ? () => setTab('approvals') : null} />}
         {tab === 'counts' && <CountsPage data={data} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}

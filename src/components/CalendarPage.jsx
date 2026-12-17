@@ -9,16 +9,16 @@ import WaitingList from './WaitingList.jsx'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-function startMonth() {
-  // Open on the month people are requesting for: next month until the deadline passes, else the one after.
+function currentMonth() {
   const t = parse(todayIso())
-  return { y: t.getFullYear(), m: t.getMonth() + (t.getDate() <= 15 ? 1 : 2) }
+  return { y: t.getFullYear(), m: t.getMonth() }
 }
 
-// `openApprovals` is only passed for schedulers, who also get the notice about requests to decide.
-export default function CalendarPage({ data, reload, openCounts, openApprovals }) {
-  const init = startMonth()
-  const [view, setView] = useState({ y: init.y + Math.floor(init.m / 12), m: init.m % 12 })
+// `month` is the month someone moved to ({ y, m }), or null to show the current one. App.jsx keeps it, so it's still
+// there after a look at another page. `openApprovals` is only passed for schedulers, who also get the notice about
+// requests to decide.
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, openApprovals }) {
+  const view = movedTo ?? currentMonth()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor }
   const [scope, setScope] = useState('anticipated')
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
@@ -27,7 +27,8 @@ export default function CalendarPage({ data, reload, openCounts, openApprovals }
 
   const move = (k) => {
     close()
-    setView(({ y, m }) => {
+    setMonth((was) => {
+      const { y, m } = was ?? currentMonth()
       const d = new Date(y, m + k, 1)
       return { y: d.getFullYear(), m: d.getMonth() }
     })

@@ -29,6 +29,8 @@ A small web app for the department's informal call schedule. Call takers request
 | The practice copy (`npm run practice`) | `scripts/practice.js`, `PracticeBar.jsx` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
+The calendar opens on the current month. If you move to another month, it stays there while you look at other pages; a refresh or a new sign-in goes back to the current one.
+
 Rules the database applies:
 
 - **Weekend package.** A call request on any Fri/Sat/Sun covers Fri–Sun plus the Monday before and the Thursday after. Holiday variations: a Monday holiday adds the holiday itself, for six days in all (Independence Day 2027: Mon Jun 28, Fri Jul 2 – Mon Jul 5, Thu Jul 8), and the weekend after it has no Monday before, because the holiday belongs to the earlier weekend; Thanksgiving covers the Monday before, Thursday, Fri–Sun and the next Thursday; a Thursday-only holiday (Veterans Day) isn't added to the weekend before it. A no-call request on a weekend covers just the block. A request never covers part of a weekend. If someone else already has the Monday before, they keep it and the rest of the package can still be requested and approved.
@@ -47,7 +49,7 @@ Rules the database applies:
 - **Housekeeping before a month is entered.** Saving a schedule is refused while a request that touches those days is waiting for a decision (including a withdrawal nobody has answered, and a vacation that would block one of those weekends). The refusal lists every request and who decides it. A weekend counts for every month it touches, so a waiting request for Apr 2 holds up Mon Mar 29.
 - **Swap first, then ask for time off.** You can't request vacation or no call while you're on call during it, or in a weekend the vacation would block. Finding someone to take the call is up to you. Approval checks again, in case you took a call while the request was waiting.
 - **Vacation blackout.** Each full Mon–Fri week off also blocks the Fri–Sun before it and the Sat–Sun after it, including the weekends between back-to-back weeks.
-- **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log. Someone can take a call on a day they're off. They're told which day they'd give up, and once they confirm, that day comes off their time off. The rest of it, and the weekends a vacation blocks, stay.
+- **Swaps.** Any days, including one day out of a weekend; both people confirm; logged in `swaps` and the audit log. Someone can take a call on a day they're off. They're told which day they'd give up, and once they confirm, that day comes off their time off. The rest of it, and the weekends a vacation blocks, stay. A request keeps all its days on record after a swap, but its tag on the calendar shows only on the days that are still theirs, and the person's own request says who has the others now.
 - **Counts.** Weekdays are non-holiday Mon–Thu days. Weekends are Fri–Sun blocks, each day worth 1/3, so a split block is shared by days worked; a block crossing into the next year doesn't count (Fri Dec 31, 2027). A Monday holiday earns a holiday credit only; a Friday holiday earns a holiday credit and its weekend share. *Actual* = confirmed days; *anticipated* = confirmed plus approved commitments.
 
 ## Accounts
@@ -129,7 +131,7 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 | What's checked | Where |
 | --- | --- |
 | Weekend and holiday packages, deadlines, weekends at a month's edge, who decides, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, counts, who can get in | `tests/rules.test.js` |
-| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving, overruling and swapping, signing up for a holiday, creating an account | `tests/app.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, approving, overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers | `tests/app.test.js` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
 **When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.

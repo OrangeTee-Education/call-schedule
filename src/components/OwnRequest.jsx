@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, long, todayIso, daysDeadline } from '../dates.js'
-import { daysGivenUp, takingBack } from '../timeOff.js'
+import { daysGivenUp, takingBack, whoHasNow } from '../timeOff.js'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // One of your own requests, with the button to take it back. Shared by the day pop-up and My requests,
@@ -19,6 +19,7 @@ export default function OwnRequest({ request: r, data, run, busy }) {
   const canTakeBack = pending || (r.status === 'approved' && !swapOnly)
   const many = r.days.length > 1
   const givenUp = daysGivenUp(data, r)
+  const movedOn = r.type === 'call' ? whoHasNow(data, givenUp) : ''
   const decidedBy = ['approved', 'denied'].includes(r.status) && data.peopleById[r.decided_by]?.initials
   const kept = r.status === 'denied' ? [...finished, ...passed] : [] // an approval that was overruled
 
@@ -33,7 +34,8 @@ export default function OwnRequest({ request: r, data, run, busy }) {
       <span><b className="cap">{typeLabel(r.type)}</b> · {dayList(r.days)}</span>
       <span className={`status ${r.status} ${r.type}`}>{STATUS_TEXT[r.status]}{decidedBy && ` by ${decidedBy}`}</span>
       {kept.length > 0 && <span className="muted small">You're still on call {dayList(kept)}.</span>}
-      {givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
+      {movedOn && <span className="muted small">{movedOn}.</span>}
+      {r.type !== 'call' && givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
       {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
       {canTakeBack && !asking && (
         <button className="link-btn" disabled={busy} onClick={() => (many ? setAsking(true) : takeBack())}>

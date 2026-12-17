@@ -70,7 +70,18 @@ export function takingBack(data, r) {
 export const decider = (data, r) =>
   data.people.filter((p) => data.rolesOf(p.id).has(r.approver_role)).map((p) => p.initials).join(' or ')
 
-// Days of an approved no call or vacation that the person gave up by taking a call in a swap.
-export const daysGivenUp = (data, r) =>
-  r.type === 'call' || !['approved', 'withdrawal_pending'].includes(r.status) ? []
-    : r.days.filter((d) => !data.unavailable.some((u) => u.request_id === r.id && u.day === d))
+// Days of an approved request that aren't theirs any more: a call that someone else has now, or time off they gave up
+// by taking a call in a swap. The request stays on record with all its days, so this is what keeps its tag off them.
+export function daysGivenUp(data, r) {
+  if (!['approved', 'withdrawal_pending'].includes(r.status)) return []
+  const theirs = r.type === 'call' ? (d) => data.assignments[d]?.person_id === r.person_id
+    : (d) => data.unavailable.some((u) => u.request_id === r.id && u.day === d)
+  return r.days.filter((d) => !theirs(d))
+}
+
+// "TC has Sat Mar 6 now", or '' if nobody else has any of these days.
+export function whoHasNow(data, days) {
+  const byPerson = {}
+  for (const d of days) if (data.assignments[d]) (byPerson[data.assignments[d].person_id] ??= []).push(d)
+  return Object.entries(byPerson).map(([id, list]) => `${data.peopleById[id]?.initials ?? '?'} has ${dayList(list)} now`).join('; ')
+}
