@@ -4,11 +4,13 @@ import { long, short, dayList, todayIso, blockFriday, daysDeadline } from '../da
 import { daysGivenUp, daysOff, daysOffText, daysOnCall, takenMonday } from '../timeOff.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
+import DecidedRequest from './DecidedRequest.jsx'
+import { isOverruler } from './Approvals.jsx'
 
 const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend blocked by vacation' }
 
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
-export default function DayPanel({ data, day, reload, onClose }) {
+export default function DayPanel({ data, day, reload, onClose, preview }) {
   const [pkg, setPkg] = useState({ call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
@@ -38,7 +40,10 @@ export default function DayPanel({ data, day, reload, onClose }) {
   const mine = me && a?.person_id === me.id
   const myRequests = me ? data.activeRequests.filter((r) => r.person_id === me.id) : []
   const mineHere = myRequests.filter((r) => r.days.includes(day))
-  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !daysGivenUp(data, r).includes(day))
+  // Decided requests, denied ones too, for the people who can overrule them.
+  const decided = isOverruler(data) ? data.requests.filter((r) =>
+    ['approved', 'denied'].includes(r.status) && r.person_id !== me.id && r.days.includes(day)) : []
+  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !decided.includes(r) && !daysGivenUp(data, r).includes(day))
   const canRequest = me && open && mineHere.length === 0
   // If someone already has the Monday before, they keep it, so a call request covers the other days.
   const monday = me ? takenMonday(data, me.id, pkg.call) : null
@@ -105,6 +110,15 @@ export default function DayPanel({ data, day, reload, onClose }) {
         )}
         {canRequest && pkg.call.length > 1 && <div className="muted small">A call request here covers {dayList(covers('call'))}.{monday && ` ${initials(data.assignments[monday].person_id)} already has ${short(monday)} and keeps it.`}</div>}
       </div>
+
+      {decided.length > 0 && (
+        <div className="mine-box">
+          <h3>Already decided</h3>
+          <ul className="plain">
+            {decided.map((r) => <DecidedRequest key={r.id + r.status} request={r} data={data} run={act} busy={busy} preview={preview} />)}
+          </ul>
+        </div>
+      )}
 
       {mineHere.length > 0 && (
         <div className="mine-box">

@@ -206,6 +206,50 @@ test('withdrawing a weekend whose Monday is already on a finished schedule (#24)
   await month(pc, 'April 2027'); assert.doesNotMatch(await day(pc, 'Apr 3').getAttribute('aria-label'), /JG/)
 })
 
+test('PD overrules a call PC approved, from the calendar: shows what changes first, then the calendar and counts follow (#23)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC'); await approveAll(pc); await type(pc, 'Apr 19 (Mon): JG'); await save(pc).click(); await see(pc, 'Saved 1 days.')
+  const total = (page) => page.locator('.side .t tr', { hasText: 'JG' }).locator('td').last().innerText()
+  const mw = await signIn('MW'); const pd = await signIn('PD'); await month(pd, 'April 2027'); assert.equal(await total(pd), '9')
+
+  await day(pd, 'Apr 24').click(); await see(pd, 'Approved by PC'); await button(pd, 'Take back approval').click()
+  await see(pd, 'Opens up Fri Apr 23 – Sun Apr 25, Thu Apr 29. Nobody will be on call then.')
+  await see(pd, "Mon Apr 19 won't change: on the finished schedule, so JG keeps it.")
+  await see(pd, 'JG goes from 9 to 5 call days in 2027.')
+  await pd.locator('.day.preview').nth(3).waitFor(); assert.equal(await pd.locator('.day.preview').count(), 4, 'the days that would open up are outlined')
+  await button(pd, 'Leave as is').click(); await pd.locator('.day.preview').first().waitFor({ state: 'detached' }); assert.match(await day(pd, 'Apr 24').getAttribute('aria-label'), /on call JG/)
+  await button(pd, 'Take back approval').click(); await pd.locator('.confirm input').fill('Need JG another week'); await pd.locator('.confirm .danger').click()
+  await see(pd, "Approval taken back. JG's request is now denied.")
+  assert.match(await day(pd, 'Apr 24').getAttribute('aria-label'), /open/); assert.match(await day(pd, 'Apr 19').getAttribute('aria-label'), /on call JG/); assert.equal(await total(pd), '5')
+
+  await refresh(jg); await tab(jg, 'My requests'); await see(jg, 'Denied by PD'); await see(jg, 'Need JG another week'); await see(jg, "You're still on call Mon Apr 19.")
+  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 24').click(); await see(mw, "PD's decisions are final."); assert.equal(await button(mw, 'Approve after all').count(), 0)
+  await refresh(pc); await month(pc, 'April 2027'); await day(pc, 'Apr 24').click(); await see(pc, 'Saturday, Apr 24'); assert.equal(await pc.getByText('Already decided').count(), 0, 'PC has nothing to overrule with')
+})
+
+test('a denied request can be found on its day and approved after all, unless something is in the way (#23)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC'); await tab(pc, 'Approvals'); await button(pc, 'Deny').click(); await see(pc, 'Nothing is waiting for you.')
+  const mw = await signIn('MW'); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await see(mw, 'Denied by PC')
+  await button(mw, 'Approve after all').click(); await see(mw, 'Puts JG on call Tue Apr 20.'); await button(mw, 'Approve').click(); await see(mw, "Approved. JG's request was denied before.")
+  assert.match(await day(mw, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+  await button(mw, 'Take back approval').click(); await mw.locator('.confirm .danger').click(); await see(mw, 'Approval taken back')
+  await type(pc, 'Apr 20 (Tue): SC'); await save(pc).click(); await see(pc, 'Saved 1 days.')
+  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await button(mw, 'Approve after all').click()
+  await see(mw, "This can't be approved now:"); await see(mw, 'Tue Apr 20 is held by SC'); assert.equal(await button(mw, 'Approve').count(), 0)
+})
+
+test("MW's own request waits for PC, and an approved vacation has no way to take it back (#23, #28)", async () => {
+  const mw = await signIn('MW'); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await button(mw, 'Request call').click(); await see(mw, 'Call request sent')
+  await tab(mw, 'Approvals'); await see(mw, 'Nothing is waiting for you.'); await tab(mw, 'Calendar'); await month(mw, 'April 2027')
+  assert.match(await mw.innerText('.todo'), /MW call · Tue Apr 20 · PC decides/); assert.equal(await mw.locator('.todo button').count(), 0)
+  await askVacation(await signIn('JG'), '2027-05-05', '2027-05-05'); await approveAll(mw)
+  const pd = await signIn('PD'); await month(pd, 'May 2027'); await day(pd, 'May 5').click()
+  await see(pd, 'Only JG can give up an approved vacation.'); assert.equal(await button(pd, 'Take back approval').count(), 0)
+  await approveAll(await signIn('PC')); await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await see(mw, 'Approved by PC')
+  assert.equal(await button(mw, 'Take back approval').count(), 0)
+})
+
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
   const jg = await signIn('JG')
   for (const name of ['Approvals', 'Enter schedule']) assert.equal(await jg.locator(`.nav-link:has-text("${name}")`).count(), 0)
