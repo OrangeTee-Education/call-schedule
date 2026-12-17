@@ -22,6 +22,7 @@ const covers = async (id) => (await rows('select days::text[] as days from reque
 const request = (who, type, start, end) => as(who, 'submit_request', { p_type: type, p_start: start, ...(end && { p_end: end }) })
 const approve = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: true })
 const deny = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: false })
+const overrule = (who, id, to) => as(who, 'overrule_request', { p_id: id, p_approve: to === 'approved' })
 const withdraw = (who, id) => as(who, 'withdraw_request', { p_id: id })
 const enter = (who, days) => as(who, 'import_confirmed', { p_rows: Object.entries(days).map(([day, initials]) => ({ day, initials })) })
 const offer = (from, to, give, take = []) => as(from, 'propose_swap', { p_to: person[to], p_give: give, p_take: take })
@@ -201,6 +202,160 @@ describe('Who decides', () => {
   })
 })
 
+describe('Nobody signs off their own requests (#28)', () => {
+  test("MW can't approve MW's own request", async () => refused(approve('MW', await request('MW', 'call', '2027-04-20')), /can't decide/))
+  test("MW can't approve, deny or release MW's own call, no call or vacation", async () => {
+    for (const [type, day] of [['call', '2027-04-20'], ['no_call', '2027-04-21'], ['vacation', '2027-08-03']]) {
+      const id = await request('MW', type, day)
+      await refused(approve('MW', id), /can't decide/); await refused(deny('MW', id), /can't decide/)
+      await approve('PD', id); await withdraw('MW', id)
+      await refused(approve('MW', id), /can't decide/); await refused(deny('MW', id), /can't decide/)
+    }
+  })
+  test("MW's call and no call go to PC and vacation to PD; PD can decide them all, and PC not the vacation", async () => {
+    const [call, noCall, vacation] = [await request('MW', 'call', '2027-04-20'), await request('MW', 'no_call', '2027-04-21'), await request('MW', 'vacation', '2027-08-03')]
+    assert.deepEqual([await decider(call), await decider(noCall), await decider(vacation)], ['call_scheduler', 'call_scheduler', 'vacation_scheduler'])
+    await refused(approve('PC', vacation), /can't decide/)
+    await approve('PC', call); await approve('PD', noCall); await approve('PD', vacation)
+    assert.equal(await onCall('2027-04-20'), 'MW')
+  })
+  test("MW can still decide everyone else's, PC's and PD's included", async () => {
+    for (const who of ['JG', 'PC', 'PD']) for (const type of ['call', 'no_call', 'vacation']) {
+      await db.exec('savepoint one')
+      assert.equal(await approve('MW', await request(who, type, '2027-04-20')), 'approved')
+      await db.exec('rollback to savepoint one')
+    }
+  })
+  test('nobody can overrule a decision on their own request', async () => {
+    for (const [who, by] of [['MW', 'PC'], ['PD', 'PC'], ['PC', 'PD']]) {
+      const [yes, no] = [await request(who, 'call', '2027-04-20'), await request(who, 'call', '2027-04-21')]
+      await approve(by, yes); await deny(by, no)
+      await refused(overrule(who, yes, 'denied'), /your own request|Only PD or an admin/); await refused(overrule(who, no, 'approved'), /your own request|Only PD or an admin/)
+      await overrule(by === 'PD' ? 'PD' : who === 'PD' ? 'MW' : 'PD', yes, 'denied')
+    }
+  })
+})
+
+describe("Overruling a decision that's already made (#23)", () => {
+  const decided = async (who, type, day, yes = true, by = 'PC', end) => { const id = await request(who, type, day, end); await (yes ? approve : deny)(by, id); return id }
+  const status = async (id) => (await rows('select status from requests where id = $1', [id]))[0].status
+  const WEEKEND = ['2027-04-19', '2027-04-23', '2027-04-24', '2027-04-25', '2027-04-29']
+
+  test("PD can overrule PC's decision after it's made", async () => {
+    const id = await decided('JG', 'call', '2027-04-20'); await overrule('PD', id, 'denied'); assert.equal(await onCall('2027-04-20'), null)
+  })
+  test("PD and MW can reverse PC's approval and PC's denial, of call and no call, and the days follow", async () => {
+    for (const by of ['PD', 'MW']) {
+      await db.exec('savepoint one')
+      const [yes, no] = [await decided('JG', 'call', '2027-04-24'), await decided('SC', 'call', '2027-04-20', false)]
+      assert.equal(await overrule(by, yes, 'denied'), 'denied'); for (const d of WEEKEND) assert.equal(await onCall(d), null)
+      assert.equal(await overrule(by, no, 'approved'), 'approved'); assert.equal(await onCall('2027-04-20'), 'SC')
+      const [off, notOff] = [await decided('TC', 'no_call', '2027-04-21'), await decided('TC', 'no_call', '2027-04-22', false)]
+      await overrule(by, off, 'denied'); await overrule(by, notOff, 'approved')
+      assert.deepEqual(await daysOff('TC', 'no_call'), ['2027-04-22'])
+      await db.exec('rollback to savepoint one')
+    }
+  })
+  test('the counts follow straight away', async () => {
+    const before = await counts('JG'); const id = await decided('JG', 'call', '2027-04-24')
+    assert.equal((await counts('JG')).total, before.total + 5)
+    await overrule('PD', id, 'denied'); assert.deepEqual(await counts('JG'), before)
+    await overrule('PD', id, 'approved'); assert.equal((await counts('JG')).total, before.total + 5)
+  })
+  test("PD's decisions are final; MW can overrule PC and change MW's own, and PD can overrule MW", async () => {
+    for (const yes of [true, false]) {
+      const id = await decided('JG', 'call', yes ? '2027-04-20' : '2027-04-21', yes, 'PD')
+      await refused(overrule('MW', id, yes ? 'denied' : 'approved'), /PD's decisions are final/)
+      await overrule('PD', id, yes ? 'denied' : 'approved') // PD can change PD's own mind
+    }
+    const mw = await decided('SC', 'call', '2027-04-22', true, 'MW')
+    await overrule('MW', mw, 'denied'); await overrule('PD', mw, 'approved'); await refused(overrule('MW', mw, 'denied'), /final/)
+  })
+  test("PC and call takers can't overrule, not even PC's own decision", async () => {
+    const [yes, no] = [await decided('JG', 'call', '2027-04-20'), await decided('JG', 'call', '2027-04-21', false)]
+    for (const who of ['PC', 'SC', 'JG']) { await refused(overrule(who, yes, 'denied'), /Only PD or an admin/); await refused(overrule(who, no, 'approved'), /Only PD or an admin/) }
+  })
+  test("nobody can reverse someone else's approved vacation, even once its owner asks to withdraw it", async () => {
+    const id = await decided('JG', 'vacation', '2027-04-12', true, 'MW', '2027-04-16')
+    for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /Only JG can give up an approved vacation/)
+    await withdraw('JG', id); for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /Only JG can give up/)
+    await approve('PD', id); assert.deepEqual(await daysOff('JG', 'vacation'), [])
+  })
+  test('a denied vacation can be approved after all: by PD, and by MW unless PD denied it', async () => {
+    const pd = await decided('JG', 'vacation', '2027-04-12', false, 'PD', '2027-04-16')
+    await refused(overrule('MW', pd, 'approved'), /final/); await overrule('PD', pd, 'approved')
+    assert.equal((await daysOff('JG', 'blackout')).length, 5)
+    const pds = await decided('PD', 'vacation', '2027-08-03', false, 'PC'); await overrule('MW', pds, 'approved'); assert.deepEqual(await daysOff('PD', 'vacation'), ['2027-08-03'])
+  })
+  test('Approve and Deny never overrule, so a page that is out of date is safe', async () => {
+    const id = await decided('JG', 'call', '2027-04-20')
+    for (const who of ['PD', 'MW']) { await refused(deny(who, id), /already been decided/); await refused(approve(who, id), /already been decided/) }
+    await refused(overrule('PD', id, 'approved'), /changed since you opened it/)
+    await overrule('PD', id, 'denied'); await refused(overrule('MW', id, 'denied'), /final/); await refused(overrule('PD', id, 'denied'), /changed since/)
+    await refused(overrule('PD', await request('SC', 'call', '2027-04-21'), 'approved'), /changed since/) // still waiting
+    const taken = await decided('TC', 'no_call', '2027-04-22'); await withdraw('TC', taken); await approve('PC', taken)
+    await refused(overrule('PD', taken, 'approved'), /changed since/) // a finished withdrawal stays final
+  })
+  test('days on a finished schedule and days swapped to someone else stay put', async () => {
+    const id = await decided('JG', 'call', '2027-04-24')
+    await swap('JG', 'SC', ['2027-04-24']); await enter('PC', { '2027-04-19': 'JG' })
+    await overrule('PD', id, 'denied')
+    assert.deepEqual(await Promise.all(WEEKEND.map(onCall)), ['JG', null, 'SC', null, null])
+  })
+  test('with nothing left to open up, the approval stands and it says why', async () => {
+    const id = await decided('JG', 'call', '2027-04-20'); await enter('PC', { '2027-04-20': 'JG' })
+    await refused(overrule('PD', id, 'denied'), /no days left to open up/); assert.equal(await status(id), 'approved')
+  })
+  test('undoing a request leaves the days they already had, whether overruled or withdrawn', async () => {
+    const monday = await decided('SC', 'call', '2027-04-19'); await swap('SC', 'JG', ['2027-04-19'])
+    const id = await decided('JG', 'call', '2027-04-24')
+    await overrule('PD', id, 'denied'); assert.deepEqual(await Promise.all(WEEKEND.map(onCall)), ['JG', null, null, null, null])
+    await overrule('PD', id, 'approved'); assert.equal(await onCall('2027-04-24'), 'JG')
+    await withdraw('JG', id); await approve('PC', id)
+    assert.deepEqual(await Promise.all(WEEKEND.map(onCall)), ['JG', null, null, null, null])
+    await refused(overrule('PD', monday, 'denied'), /no days left/) // SC's old request can't take it from JG
+    const signedUp = await decided('TC', 'call', '2027-05-29'); await withdraw('TC', signedUp); await approve('PC', signedUp)
+    assert.equal(await onCall('2027-05-31'), 'TC')
+  })
+  test("what's past is past: only today and later open up, and a denial can't be reversed once a day has passed", async () => {
+    const [yes, no, off] = [await decided('JG', 'call', '2027-04-24'), await decided('SC', 'call', '2027-04-20', false), await decided('TC', 'no_call', '2027-04-24')]
+    await itIs('2027-04-21'); await refused(overrule('PD', no, 'approved'), /Tue Apr 20 already passed/)
+    await itIs('2027-04-24'); await overrule('PD', yes, 'denied'); await overrule('PD', off, 'denied')
+    assert.deepEqual(await Promise.all(WEEKEND.map(onCall)), ['JG', 'JG', null, null, null])
+    assert.deepEqual(await daysOff('TC', 'no_call'), ['2027-04-23'])
+    await itIs('2027-04-20'); const today = await decided('SC', 'no_call', '2027-06-01', false); await itIs('2027-06-01'); await overrule('PD', today, 'approved')
+  })
+  test('works after the deadline', async () => {
+    const [yes, no] = [await decided('JG', 'call', '2027-04-20'), await decided('JG', 'call', '2027-04-21', false)]
+    await itIs('2027-04-01'); await overrule('PD', yes, 'denied'); await overrule('PD', no, 'approved'); assert.equal(await onCall('2027-04-21'), 'JG')
+  })
+  test("reversing a denial runs the normal checks: days off, swap first, a day someone has, and a Monday someone keeps", async () => {
+    const call = await decided('JG', 'call', '2027-04-14', false); const vacation = await decided('JG', 'vacation', '2027-04-12', true, 'PD', '2027-04-16')
+    await refused(overrule('PD', call, 'approved'), /JG has another request that includes Wed Apr 14/); await withdraw('JG', vacation); await approve('PD', vacation)
+    const off = await decided('SC', 'no_call', '2027-04-21', false); await enter('PC', { '2027-04-21': 'SC', '2027-04-28': 'SC' })
+    await refused(overrule('PD', off, 'approved'), /SC is on call Wed Apr 21\. They have to swap/)
+    await refused(overrule('PD', await decided('TC', 'call', '2027-04-28', false), 'approved'), /Wed Apr 28 is already held by SC/)
+    const weekend = await decided('JG', 'call', '2027-04-24', false); await enter('PC', { '2027-04-19': 'SC' })
+    await overrule('PD', weekend, 'approved'); assert.deepEqual(await Promise.all(WEEKEND.map(onCall)), ['SC', 'JG', 'JG', 'JG', 'JG'])
+  })
+  test("a denial can't be reversed once they've asked again for the same days", async () => {
+    const id = await decided('JG', 'call', '2027-04-20', false); const again = await request('JG', 'no_call', '2027-04-20')
+    await refused(overrule('PD', id, 'approved'), /JG has another request that includes Tue Apr 20/)
+    await withdraw('JG', again); await overrule('PD', id, 'approved')
+    const short = await decided('SC', 'vacation', '2027-08-03', false, 'PD'); await request('SC', 'vacation', '2027-08-02', '2027-08-05')
+    await refused(overrule('PD', short, 'approved'), /SC has another request/)
+  })
+  test('it never leaves a request waiting, so a month can still be entered', async () => {
+    const id = await decided('JG', 'call', '2027-04-20'); await overrule('PD', id, 'denied'); await enter('PC', { '2027-04-20': 'SC' })
+  })
+  test('the log shows who changed what, and when', async () => {
+    const id = await decided('JG', 'call', '2027-04-20'); await overrule('PD', id, 'denied'); await overrule('PD', id, 'approved')
+    assert.deepEqual(await rows("select actor, old_row->>'status' as was, new_row->>'status' as now, at is not null as dated from audit_log where table_name = 'requests' and action = 'UPDATE' and row_key = $1 order by id", [id]),
+      [[user.PC, 'pending', 'approved'], [user.PD, 'approved', 'denied'], [user.PD, 'denied', 'approved']].map(([actor, was, now]) => ({ actor, was, now, dated: true })))
+    assert.deepEqual(await rows("select actor, old_row->>'day' as day from audit_log where table_name = 'assignments' and action = 'DELETE'"), [{ actor: user.PD, day: '2027-04-20' }])
+  })
+})
+
 describe('Weekends blocked by vacation', () => {
   const blockedBy = async (start, end) => { await approve('PD', await request('JG', 'vacation', start, end)); return daysOff('JG', 'blackout') }
   test('a full week blocks the Fri–Sun before and the Sat–Sun after', async () =>
@@ -304,12 +459,18 @@ describe('Counts', () => {
 
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
-    for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['import_confirmed', { p_rows: [] }]]) {
+    for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['import_confirmed', { p_rows: [] }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
       await refused(callAs(db, null, fn, args), /permission denied/)
     }
   })
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
+  test("the functions that skip the checks can't be called from the website", async () => {
+    for (const fn of ['grant_request', 'release_request']) {
+      const [{ open }] = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
+      assert.equal(open, false, fn)
+    }
+  })
   test("a signed-in call taker can't change the schedule directly", async () => {
     await db.exec('savepoint direct')
     await db.query("select set_config('request.jwt.claim.sub', $1, true)", [user.JG]); await db.exec('set local role authenticated')
@@ -352,10 +513,6 @@ const knownBug = (issue, name, check) => test(`${issue}, not fixed yet: ${name}`
   assert.ok(!fixed, `${issue} looks fixed. In tests/rules.test.js, change knownBug('${issue}', ...) to test(...) so this rule is checked from now on.`)
 })
 describe('Known bugs', () => {
-  knownBug('#23', "PD can overrule PC's decision after it's made", async () => {
-    const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id); await deny('PD', id); assert.equal(await onCall('2027-04-20'), null)
-  })
-  knownBug('#28', "MW can't approve MW's own request", async () => refused(approve('MW', await request('MW', 'call', '2027-04-20')), /can't decide/))
   knownBug('#27', 'a vacation week entered as two requests still blocks its weekends', async () => {
     for (const [a, b] of [['2027-04-12', '2027-04-14'], ['2027-04-15', '2027-04-16']]) await approve('PD', await request('JG', 'vacation', a, b))
     assert.equal((await daysOff('JG', 'blackout')).length, 5)

@@ -21,6 +21,7 @@ export default function CalendarPage({ data, reload, openCounts, openApprovals }
   const [view, setView] = useState({ y: init.y + Math.floor(init.m / 12), m: init.m % 12 })
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor }
   const [scope, setScope] = useState('anticipated')
+  const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
   const close = useCallback(() => setOpen(null), [])
 
@@ -80,7 +81,7 @@ export default function CalendarPage({ data, reload, openCounts, openApprovals }
               const hol = data.holidays[d]
               const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d) && !daysGivenUp(data, r).includes(d))
               const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))]
-              const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (d === todayIso() ? ' today' : '')
+              const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (preview.includes(d) ? ' preview' : '') + (d === todayIso() ? ' today' : '')
               return (
                 <button key={d} className={cls} onClick={(e) => setOpen(open?.day === d ? null : { day: d, anchor: e.currentTarget })}
                   aria-haspopup="dialog" aria-expanded={open?.day === d}
@@ -121,7 +122,7 @@ export default function CalendarPage({ data, reload, openCounts, openApprovals }
 
       {open && (
         <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
-          <DayPanel key={open.day} data={data} day={open.day} reload={reload} onClose={() => { close(); open.anchor.focus() }} />
+          <DayPanel key={open.day} data={data} day={open.day} reload={reload} preview={setPreview} onClose={() => { close(); open.anchor.focus() }} />
         </DayPopup>
       )}
     </div>
