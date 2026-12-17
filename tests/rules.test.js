@@ -47,8 +47,24 @@ describe('Weekend and holiday packages', () => {
   })
   test('no call on a weekend covers just Fri–Sun', async () => assert.deepEqual(await pkg('2027-04-24', 'no_call'), ['2027-04-23', '2027-04-24', '2027-04-25']))
   test('a Tuesday is just that Tuesday', async () => assert.deepEqual(await pkg('2027-04-20'), ['2027-04-20']))
-  test('Monday holiday (Labor Day): adds the Monday, drops the Monday before', async () =>
-    assert.deepEqual(await pkg('2027-09-06'), ['2027-09-03', '2027-09-04', '2027-09-05', '2027-09-06', '2027-09-09']))
+  test('Monday holiday (Labor Day): six days, with the Monday before and the holiday itself, whichever day you click (#45)', async () => {
+    for (const d of ['2027-09-03', '2027-09-04', '2027-09-05', '2027-09-06']) {
+      assert.deepEqual(await pkg(d), ['2027-08-30', '2027-09-03', '2027-09-04', '2027-09-05', '2027-09-06', '2027-09-09'])
+    }
+  })
+  test('the same for all six Monday holidays of 2027, and no call still covers only Fri–Mon (#45)', async () => {
+    const holidays = (await rows("select observed_date::text as d from holidays where rule = 'monday' order by 1")).map((h) => h.d)
+    assert.equal(holidays.length, 6)
+    for (const h of holidays) {
+      const [{ call, block }] = await rows('select array(select ($1::date + x)::text from unnest(array[-7, -3, -2, -1, 0, 3]) x) as call, array(select ($1::date + x)::text from unnest(array[-3, -2, -1, 0]) x) as block', [h])
+      assert.deepEqual(await pkg(h), call); assert.deepEqual(await pkg(h, 'no_call'), block)
+    }
+  })
+  test('someone who already has the Monday before a holiday weekend keeps it, and the other five days are approved (#45)', async () => {
+    await db.exec("delete from assignments where day between '2027-08-30' and '2027-09-09'"); await enter('PC', { '2027-08-30': 'SC' })
+    const id = await request('JG', 'call', '2027-09-06'); assert.equal((await covers(id)).length, 5); await approve('PC', id)
+    assert.deepEqual([await onCall('2027-08-30'), await onCall('2027-09-03'), await onCall('2027-09-06'), await onCall('2027-09-09')], ['SC', 'JG', 'JG', 'JG'])
+  })
   test('the weekend after a Monday holiday gets no Monday', async () =>
     assert.deepEqual(await pkg('2027-09-10'), ['2027-09-10', '2027-09-11', '2027-09-12', '2027-09-16']))
   test('Friday holiday (Juneteenth, observed): a normal package', async () =>
@@ -438,8 +454,11 @@ describe('Swaps', () => {
 })
 
 describe('Counts', () => {
-  test('start from the 40 days on the holiday sign-up sheet', async () => {
-    assert.deepEqual(await counts('SC'), { weekdays: 2, weekends: 2, holidays: 3, total: 11 })
+  test('start from the holiday sign-up sheet, with the Monday before each Monday holiday: 46 days (#45)', async () => {
+    assert.deepEqual(await counts('SC'), { weekdays: 4, weekends: 2, holidays: 3, total: 13 })
+    const totals = Object.fromEntries(await Promise.all(['JG', 'MW', 'PC', 'PD', 'SC', 'TC'].map(async (p) => [p, (await counts(p)).total])))
+    assert.deepEqual(totals, { JG: 4, MW: 6, PC: 0, PD: 11, SC: 13, TC: 12 })
+    assert.deepEqual(await Promise.all(['2027-01-11', '2027-02-08', '2027-05-24', '2027-06-28', '2027-08-30', '2027-10-04'].map(onCall)), ['SC', 'SC', 'TC', 'MW', 'TC', 'PD'])
     assert.deepEqual(await counts('PC'), { weekdays: 0, weekends: 0, holidays: 0, total: 0 })
   })
   test('a split weekend is shared by days worked: 0.67 and 0.33', async () => {

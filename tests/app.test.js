@@ -285,6 +285,12 @@ test("MW's own request waits for PC, and an approved vacation has no way to take
   assert.equal(await button(mw, 'Take back approval').count(), 0)
 })
 
+test('a Monday-holiday weekend shows the Monday before it, on the calendar and in the pop-up (#45)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'June 2027'); assert.match(await day(jg, 'Jun 28').getAttribute('aria-label'), /on call MW/)
+  await month(jg, 'July 2027'); await day(jg, 'Jul 3').click()
+  await see(jg, 'A call request here covers Fri Jul 2 – Mon Jul 5, Thu Jul 8. MW already has Mon Jun 28 and keeps it.')
+})
+
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
   const jg = await signIn('JG')
   for (const name of ['Approvals', 'Enter schedule']) assert.equal(await jg.locator(`.nav-link:has-text("${name}")`).count(), 0)
