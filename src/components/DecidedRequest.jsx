@@ -8,8 +8,9 @@ import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 // Someone else's request that was already approved or denied, in the day pop-up for PD and MW. They can overrule it
 // there, with the calendar in view: before they confirm, it says what changes and what stays, and `preview(days)`
 // outlines the days that would change. public.overrule_request in the database enforces the rules.
-export default function DecidedRequest({ request: r, data, run, busy, preview }) {
-  const [asking, setAsking] = useState(false)
+// `startAsking` opens it straight at the question, when it was opened from its tag on the calendar (#44).
+export default function DecidedRequest({ request: r, data, run, busy, preview, startAsking = false }) {
+  const [asking, setAsking] = useState(startAsking)
   const [note, setNote] = useState('')
   const ini = (id) => data.peopleById[id]?.initials ?? '?'
   const who = ini(r.person_id)

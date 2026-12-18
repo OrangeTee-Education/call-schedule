@@ -5,7 +5,7 @@ import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
 import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
-import Approvals, { canDecide } from './components/Approvals.jsx'
+import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
 import ImportSchedule from './components/ImportSchedule.jsx'
 import Settings from './components/Settings.jsx'
 import { isWaiting } from './timeOff.js'
@@ -62,6 +62,9 @@ export default function App() {
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
+  const [focus, setFocus] = useState(null) // a request to open on the calendar: { id }
+  // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use. Read once, then dropped.
+  const [linked, setLinked] = useState(() => window.location.hash.match(/^#request=([\w-]+)$/)?.[1] ?? null)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -120,6 +123,18 @@ export default function App() {
     }
   }, [userId, load])
 
+  // Show a request on the calendar: opens its day at that request (#44). A new object each time, so asking twice works.
+  const openRequest = useCallback((id) => {
+    setTab('calendar')
+    setFocus({ id })
+  }, [])
+  useEffect(() => {
+    if (!linked || !data?.me) return
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    setLinked(null)
+    if (data.requests.some((r) => r.id === linked)) openRequest(linked)
+  }, [linked, data, openRequest])
+
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
     return data.requests.filter((r) => isWaiting(r) && canDecide(r, data)).length
@@ -146,7 +161,7 @@ export default function App() {
   if (!data) return <div className="page-msg">Loading…</div>
   if (!data.me) return <AccountStatus request={data.accountRequest} email={session.user.email} onRefresh={reload} />
 
-  const isScheduler = ['call_scheduler', 'vacation_scheduler', 'admin'].some((r) => data.myRoles.has(r))
+  const isScheduler = schedulerIn(data)
   const canImport = data.myRoles.has('admin') || data.myRoles.has('call_scheduler')
   const roleLabel = data.myRoles.has('vacation_scheduler') ? ' · vacation scheduler'
     : data.myRoles.has('call_scheduler') ? ' · call scheduler' : ''
@@ -182,11 +197,11 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          openApprovals={isScheduler ? () => setTab('approvals') : null} />}
+          isScheduler={isScheduler} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
-        {tab === 'approvals' && <Approvals data={data} reload={reload} />}
-        {tab === 'import' && <ImportSchedule data={data} reload={reload} openApprovals={() => setTab('approvals')} />}
+        {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
+        {tab === 'import' && <ImportSchedule data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
     </div>

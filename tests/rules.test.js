@@ -35,7 +35,6 @@ const itIs = (day) => db.query("select set_config('test.today', $1, true)", [day
 const rows = async (sql, args) => (await db.query(sql, args)).rows
 const onCall = async (day) => (await rows('select initials from assignments a join people p on p.id = person_id where day = $1', [day]))[0]?.initials ?? null
 const daysOff = async (who, reason) => (await rows('select day::text from unavailable_days where person_id = $1 and reason = $2 order by day', [person[who], reason])).map((r) => r.day)
-const decider = async (id) => (await rows('select approver_role from requests where id = $1', [id]))[0].approver_role
 const counts = async (who) => (await rows("select weekdays::int, weekend_blocks::float as weekends, holidays::int, total::int from counts where initials = $1 and year = 2027 and scope = 'anticipated'", [who]))[0]
 const nobodyOnCallWhileOff = async () => assert.equal((await rows('select 1 from assignments join unavailable_days using (day, person_id)')).length, 0)
 const pkg = async (day, kind = 'call') => (await rows('select array(select unnest(package_days($1, $2))::text) as days', [day, kind]))[0].days
@@ -176,7 +175,7 @@ describe("Weekends at a month's edge (#24)", () => {
   })
   test('a waiting request for an early-April weekend holds up its Monday in March', async () => {
     const id = await request('JG', 'call', '2027-04-02')
-    await refused(enter('PC', { [MONDAY]: 'SC' }), /JG: call Mon Mar 29, Fri Apr 2 – Sun Apr 4, Thu Apr 8 \(PC decides\)/)
+    await refused(enter('PC', { [MONDAY]: 'SC' }), /JG: call Mon Mar 29, Fri Apr 2 – Sun Apr 4, Thu Apr 8$/m)
     await approve('PC', id); await enter('PC', { [MONDAY]: 'JG' })
   })
   test("withdrawing follows the Friday's deadline too", async () => {
@@ -201,19 +200,24 @@ describe("Weekends at a month's edge (#24)", () => {
 })
 
 describe('Who decides', () => {
-  test("call goes to PC and vacation to PD; a scheduler's own request goes to the other one", async () => {
-    assert.equal(await decider(await request('JG', 'call', '2027-04-20')), 'call_scheduler')
-    assert.equal(await decider(await request('JG', 'vacation', '2027-05-04')), 'vacation_scheduler')
-    assert.equal(await decider(await request('PC', 'call', '2027-04-20')), 'vacation_scheduler')
-    assert.equal(await decider(await request('PD', 'vacation', '2027-05-04')), 'call_scheduler')
+  test('PC, PD and MW can each decide any request but their own: call, no call and vacation (#44)', async () => {
+    for (const by of ['PC', 'PD', 'MW']) for (const who of ['JG', 'PC', 'PD', 'MW']) for (const type of ['call', 'no_call', 'vacation']) {
+      await db.exec('savepoint one')
+      const id = await request(who, type, '2027-04-20')
+      if (who === by) await refused(approve(by, id), /can't decide/)
+      else assert.equal(await approve(by, id), 'approved', `${by} approving ${who}'s ${type}`)
+      await db.exec('rollback to savepoint one')
+    }
   })
-  test('call takers decide nothing, PC and PD not their own, and PC not vacation', async () => {
+  test('any scheduler can deny, and release or keep a withdrawal (#44)', async () => {
+    assert.equal(await deny('PC', await request('JG', 'vacation', '2027-05-04')), 'denied')
+    const id = await request('JG', 'vacation', '2027-05-05'); await approve('PC', id); await withdraw('JG', id)
+    assert.equal(await approve('MW', id), 'withdrawn')
+  })
+  test('call takers decide nothing', async () => {
     const jg = await request('JG', 'call', '2027-04-20')
-    for (const who of ['SC', 'JG']) await refused(approve(who, jg), /can't decide/)
-    await refused(approve('PC', await request('PC', 'call', '2027-04-21')), /can't decide/)
-    await refused(approve('PC', await request('JG', 'vacation', '2027-05-04')), /can't decide/)
+    for (const who of ['SC', 'JG', 'TC']) { await refused(approve(who, jg), /can't decide/); await refused(deny(who, jg), /can't decide/) }
   })
-  test('PD can decide a waiting call request', async () => assert.equal(await approve('PD', await request('JG', 'call', '2027-04-20')), 'approved'))
   test('only PC or an admin can enter the schedule', async () => {
     for (const who of ['JG', 'PD']) await refused(enter(who, { '2027-04-20': 'SC' }), /Only the call scheduler or an admin/)
     await enter('PC', { '2027-04-20': 'SC' }); await enter('MW', { '2027-04-21': 'SC' })
@@ -234,11 +238,9 @@ describe('Nobody signs off their own requests (#28)', () => {
       await refused(approve('MW', id), /can't decide/); await refused(deny('MW', id), /can't decide/)
     }
   })
-  test("MW's call and no call go to PC and vacation to PD; PD can decide them all, and PC not the vacation", async () => {
+  test("MW's own requests are decided by PC or PD, vacation included (#44)", async () => {
     const [call, noCall, vacation] = [await request('MW', 'call', '2027-04-20'), await request('MW', 'no_call', '2027-04-21'), await request('MW', 'vacation', '2027-08-03')]
-    assert.deepEqual([await decider(call), await decider(noCall), await decider(vacation)], ['call_scheduler', 'call_scheduler', 'vacation_scheduler'])
-    await refused(approve('PC', vacation), /can't decide/)
-    await approve('PC', call); await approve('PD', noCall); await approve('PD', vacation)
+    await approve('PC', call); await approve('PD', noCall); await approve('PC', vacation)
     assert.equal(await onCall('2027-04-20'), 'MW')
   })
   test("MW can still decide everyone else's, PC's and PD's included", async () => {
@@ -419,18 +421,18 @@ describe('No call on a day off (#22)', () => {
 })
 
 describe('Waiting requests come first (#22)', () => {
-  test("days can't be entered while a request that touches them is waiting, and the message says who decides", async () => {
+  test("days can't be entered while a request that touches them is waiting, and the message lists each one", async () => {
     const vac = await request('JG', 'vacation', '2027-04-12', '2027-04-16')
     const call = await request('PC', 'call', '2027-04-28')
     await refused(enter('PC', { '2027-04-14': 'SC', '2027-04-28': 'SC' }),
-      /JG: vacation Mon Apr 12 – Fri Apr 16 \(PD decides\)\n• PC: call Wed Apr 28 \(PD decides\)/)
+      /JG: vacation Mon Apr 12 – Fri Apr 16\n• PC: call Wed Apr 28$/m)
     await refused(enter('MW', { '2027-04-10': 'SC' }), /JG: vacation/) // a weekend it would block
     await enter('PC', { '2027-04-20': 'SC' }) // days it doesn't touch
     await deny('PD', vac); await deny('PD', call); await enter('PC', { '2027-04-14': 'SC', '2027-04-28': 'SC' })
   })
   test('a withdrawal nobody has answered counts as waiting', async () => {
     const id = await request('JG', 'no_call', '2027-04-20'); await approve('PC', id); await withdraw('JG', id)
-    await refused(enter('PC', { '2027-04-20': 'SC' }), /JG: withdraw no call Tue Apr 20 \(PC decides\)/)
+    await refused(enter('PC', { '2027-04-20': 'SC' }), /JG: withdraw no call Tue Apr 20$/m)
     await approve('PC', id); await enter('PC', { '2027-04-20': 'JG' })
   })
 })

@@ -66,10 +66,6 @@ export function takingBack(data, r) {
   return out
 }
 
-// Who can normally decide a request: "PC" or "PD".
-export const decider = (data, r) =>
-  data.people.filter((p) => data.rolesOf(p.id).has(r.approver_role)).map((p) => p.initials).join(' or ')
-
 // Days of an approved request that aren't theirs any more: a call that someone else has now, or time off they gave up
 // by taking a call in a swap. The request stays on record with all its days, so this is what keeps its tag off them.
 export function daysGivenUp(data, r) {

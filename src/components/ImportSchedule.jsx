@@ -23,7 +23,7 @@ function parseLines(text, year) {
   return { rows, problems }
 }
 
-export default function ImportSchedule({ data, reload, openApprovals }) {
+export default function ImportSchedule({ data, reload, openRequest }) {
   const [year, setYear] = useState(2027)
   const [text, setText] = useState('')
   const [result, setResult] = useState(null)
@@ -63,7 +63,7 @@ export default function ImportSchedule({ data, reload, openApprovals }) {
         <section className="todo" aria-label="Requests to decide first">
           <h2>{rows.length > 0 ? 'Decide these before you can save' : 'Decide these first'}</h2>
           <p>{rows.length > 0 ? 'These requests touch the days you entered.' : 'A month can’t be saved while a request that touches it is waiting.'}</p>
-          <WaitingList requests={waiting} data={data} openApprovals={openApprovals} />
+          <WaitingList requests={waiting} data={data} openRequest={openRequest} />
         </section>
       )}
       <div className="card">

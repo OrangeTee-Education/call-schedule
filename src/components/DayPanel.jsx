@@ -5,19 +5,27 @@ import { daysGivenUp, daysOff, daysOffText, daysOnCall, requestClash } from '../
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
 import DecidedRequest from './DecidedRequest.jsx'
-import { isOverruler } from './Approvals.jsx'
+import DecideRequest from './DecideRequest.jsx'
+import { isOverruler, opensFor } from './Approvals.jsx'
+import { typeLabel } from './Chip.jsx'
 
 const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend blocked by vacation' }
 
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
-export default function DayPanel({ data, day, reload, onClose, preview }) {
+// `requestId` is the request whose tag was clicked (#44): a waiting one to decide, or a decided one to overrule, shown
+// first. `onPick(id)` opens another request on this day, `next` is the next request waiting for you, `onOpen(id)` opens
+// any request on the calendar, and `shown` is the days on the calendar page.
+export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, onPick, next, onOpen, shown = [] }) {
   const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const [swapTo, setSwapTo] = useState('')
   const [swapScope, setSwapScope] = useState('day')
+  const [decided, setDecided] = useState(false) // the clicked request was just decided here
   const doneRef = useRef(null)
+  const focused = requestId ? data.requests.find((r) => r.id === requestId) : null
+  const mode = decided ? null : opensFor(focused, data)
 
   // The whole package this day goes with, and what a request from you would cover (public.request_covers: the same
   // rule that saves it). Asked again when the schedule changes, because who has which day decides it.
@@ -47,10 +55,12 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
   const myRequests = me ? data.activeRequests.filter((r) => r.person_id === me.id) : []
   const mineHere = myRequests.filter((r) => r.days.includes(day))
   // Decided requests, denied ones too, for the people who can overrule them.
-  const decided = isOverruler(data) ? data.requests.filter((r) =>
+  const overrulable = isOverruler(data) ? data.requests.filter((r) =>
     ['approved', 'denied'].includes(r.status) && r.person_id !== me.id && r.days.includes(day)) : []
-  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !decided.includes(r) && !daysGivenUp(data, r).includes(day))
-  const canRequest = me && open && mineHere.length === 0
+  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !overrulable.includes(r) && !daysGivenUp(data, r).includes(day))
+  const alreadyDecided = overrulable.filter((r) => !(mode === 'overrule' && r.id === requestId))
+  // While a request is open to decide or overrule, your own request buttons stay out of the way (#44).
+  const canRequest = me && open && mineHere.length === 0 && !requestId
   const covers = (type) => pkg[type]
   // A Monday before that someone else has: they keep it, and a call request covers the other days.
   const kept = pkg.call.length > 1 ? pkg.whole.filter((d) => !pkg.call.includes(d) && data.assignments[d]) : []
@@ -71,16 +81,19 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
   // The button just used is often gone by now, so hand keyboard users the Done button.
   useEffect(() => { if (msg?.ok) doneRef.current?.focus({ preventScroll: true }) }, [msg])
 
-  async function act(fn, okText) {
+  // `decision` is true for deciding or overruling the clicked request: its result then shows at the top.
+  async function act(fn, okText, decision = false) {
     setBusy(true)
     setMsg(null)
     try {
       await fn()
       setNote('')
+      if (decision) setDecided(true)
       await reload()
-      setMsg({ ok: true, text: okText })
+      setMsg({ ok: true, text: okText, top: decision })
     } catch (e) {
-      setMsg({ ok: false, text: e.message })
+      setMsg({ ok: false, text: e.message, top: decision })
+      await reload().catch(() => {}) // someone else may have decided it in the meantime
     }
     setBusy(false)
   }
@@ -101,6 +114,22 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
     </label>
   )
 
+  const nextUp = next && next.id !== requestId ? next : null
+  const result = msg && (
+    <div className={msg.top ? 'result top' : 'result'}>
+      <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>
+      {msg.ok && (
+        <div className="btn-row">
+          {msg.top && nextUp && (
+            <button ref={doneRef} className="btn primary" onClick={() => onOpen(nextUp.id)}>
+              Next: {initials(nextUp.person_id)} {nextUp.status === 'withdrawal_pending' ? 'withdraw ' : ''}{typeLabel(nextUp.type)} {short(nextUp.days[0])} →</button>
+          )}
+          <button ref={msg.top && nextUp ? undefined : doneRef} className="btn" onClick={onClose}>Done</button>
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className="day-panel">
       <div className="card-head">
@@ -108,12 +137,24 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
         <button className="close-btn" onClick={onClose}><span aria-hidden="true">✕</span> Close</button>
       </div>
       {hol && <p className="hol-line">{hol.name}</p>}
+      {msg?.top && result}
+      {mode === 'decide' && <DecideRequest key={focused.id + focused.status} request={focused} data={data} run={act} busy={busy} preview={preview} shown={shown} />}
+      {mode === 'overrule' && (
+        <section className="decide" aria-label={`${initials(focused.person_id)} ${typeLabel(focused.type)} request`}>
+          <ul className="plain">
+            <DecidedRequest key={focused.id + focused.status} request={focused} data={data} run={(fn, text) => act(fn, text, true)} busy={busy} preview={preview} startAsking />
+          </ul>
+        </section>
+      )}
       <div className="facts">
         <div><span className="muted">On call:</span> {a ? <b>{initials(a.person_id)}</b> : <i className="muted">Open</i>}
           {a && <span className="muted small"> ({a.source === 'confirmed' ? 'confirmed' : 'committed'})</span>}</div>
         {othersHere.length > 0 && (
           <div className="row-wrap"><span className="muted">Requests:</span>
-            {othersHere.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} />)}</div>
+            {othersHere.map((r) => (opensFor(r, data) && r.id !== requestId
+              ? <button key={r.id} className="chip-btn" onClick={() => onPick(r.id)} aria-label={`Open ${initials(r.person_id)} ${typeLabel(r.type)} request`}>
+                  <RequestChip request={r} initials={initials(r.person_id)} /></button>
+              : <RequestChip key={r.id} request={r} initials={initials(r.person_id)} />))}</div>
         )}
         {off.length > 0 && (
           <div><span className="muted">Off:</span> {off.map((u) => `${initials(u.person_id)} (${REASON[u.reason]})`).join(', ')}</div>
@@ -124,11 +165,11 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
         {canRequest && pkg.whole.length > 1 && <div className="muted small">A no-call request covers {dayList(covers('no_call'))}.</div>}
       </div>
 
-      {decided.length > 0 && (
+      {alreadyDecided.length > 0 && (
         <div className="mine-box">
           <h3>Already decided</h3>
           <ul className="plain">
-            {decided.map((r) => <DecidedRequest key={r.id + r.status} request={r} data={data} run={act} busy={busy} preview={preview} />)}
+            {alreadyDecided.map((r) => <DecidedRequest key={r.id + r.status} request={r} data={data} run={act} busy={busy} preview={preview} />)}
           </ul>
         </div>
       )}
@@ -159,7 +200,7 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
       {passed && <p className="muted small">This day has passed, so nothing on it can change. What's past is past.</p>}
       {me && !open && !mine && !passed && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes now happen through swaps.</p>}
 
-      {mine && !passed && (
+      {mine && !passed && !requestId && (
         <div className="swap-box">
           <h3>Swap this call</h3>
           <label className="small">Swap with
@@ -183,12 +224,7 @@ export default function DayPanel({ data, day, reload, onClose, preview }) {
         </div>
       )}
 
-      {msg && (
-        <div className="result">
-          <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>
-          {msg.ok && <button ref={doneRef} className="btn" onClick={onClose}>Done</button>}
-        </div>
-      )}
+      {msg && !msg.top && result}
     </div>
   )
 }
