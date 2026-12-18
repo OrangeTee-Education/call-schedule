@@ -3,10 +3,10 @@
 // The icon, the words and the hidden text say the same thing, so it never depends on colour alone.
 const LABEL = { call: 'call', no_call: 'no call', vacation: 'vacation' }
 
-export function StatusChip({ status, type, children }) {
+export function StatusChip({ status, type, request, children }) {
   const pending = status !== 'approved'
   return (
-    <span className={pending ? 'chip pending' : `chip approved ${type ?? ''}`}>
+    <span className={(pending ? 'chip pending' : `chip approved ${type ?? ''}`) + (request ? ' opens' : '')} data-request={request}>
       {pending ? (
         <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
           <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
@@ -23,8 +23,9 @@ export function StatusChip({ status, type, children }) {
   )
 }
 
-export function RequestChip({ request, initials }) {
-  return <StatusChip status={request.status} type={request.type}>{initials} {LABEL[request.type]}</StatusChip>
+// `opens` marks a tag that opens its request when clicked on the calendar (#44): to decide it, or to overrule it.
+export function RequestChip({ request, initials, opens = false }) {
+  return <StatusChip status={request.status} type={request.type} request={opens ? request.id : undefined}>{initials} {LABEL[request.type]}</StatusChip>
 }
 
 export const typeLabel = (t) => LABEL[t]

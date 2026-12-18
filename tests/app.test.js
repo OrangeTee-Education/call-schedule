@@ -53,7 +53,7 @@ async function itIs(day) {
   now = new Date(`${day}T12:00:00`)
   await db.query("select set_config('test.today', $1, false)", [day])
 }
-async function openApp(who, width = 1360) {
+async function openApp(who, width = 1360, path = '') {
   const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
   page.setDefaultTimeout(10_000)
   await page.clock.setFixedTime(now)
@@ -61,7 +61,7 @@ async function openApp(who, width = 1360) {
   // The real project must never be touched from here.
   await page.route(/supabase\.co/, (r) => { problems.push(`tried to reach ${r.request().url()}`); return r.abort() })
   pages[who] = page
-  await page.goto(address)
+  await page.goto(address + path)
   return page
 }
 async function enterPassword(page, who) {
@@ -98,9 +98,21 @@ async function askVacation(page, from, to) {
   await pickVacation(page, from, to)
   await button(page, 'Send request').click(); await see(page, 'Vacation request sent.')
 }
+// Requests are decided on the calendar (#44): each one on the Approvals page opens its tag there.
+const shows = (page) => page.getByRole('button', { name: /^Show .+ on the calendar$/ })
+const deciding = (page) => page.locator('.day-popup .decide')
+const pill = (page, label, text) => day(page, label).locator('.chip.opens', { hasText: text })
+const outcome = (page) => page.locator('.day-popup .result.top')
+async function openFirst(page) {
+  await refresh(page); await tab(page, 'Approvals'); await shows(page).first().click(); await deciding(page).waitFor()
+}
 async function approveAll(page) {
   await refresh(page); await tab(page, 'Approvals')
-  await button(page, 'Approve').click(); await see(page, 'Nothing is waiting for you.')
+  while (await shows(page).count()) {
+    await shows(page).first().click(); await button(deciding(page), 'Approve').click(); await outcome(page).locator('.ok').waitFor()
+    await tab(page, 'Approvals')
+  }
+  await see(page, 'Nothing is waiting for you.')
 }
 const type = async (page, lines) => { await tab(page, 'Enter schedule'); await page.fill('textarea', lines) }
 const save = (page) => page.getByRole('button', { name: /^Save \d+ days/ })
@@ -119,8 +131,8 @@ test("a waiting request holds up the month, then the approved vacation keeps tha
   const jg = await signIn('JG'); await askVacation(jg, '2027-04-12', '2027-04-16')
   const pc = await signIn('PC'); await month(pc, 'April 2027')
   await see(pc, '1 request to decide before April can be entered')
-  assert.match(await pc.innerText('.todo'), /JG vacation · Mon Apr 12 – Fri Apr 16 · PD decides/)
-  assert.equal(await pc.locator('.todo button').count(), 0, 'no Approvals button when PC can decide none of them')
+  assert.match(await pc.innerText('.todo'), /JG vacation · Mon Apr 12 – Fri Apr 16/)
+  assert.equal(await shows(pc).count(), 1, 'any scheduler can decide it (#44)')
   await month(jg, 'April 2027'); assert.equal(await jg.locator('.todo').count(), 0, 'call takers get no notice')
 
   await type(pc, 'Apr 14 (Wed): SC'); await see(pc, 'Decide these before you can save'); assert.ok(await save(pc).isDisabled())
@@ -223,9 +235,9 @@ test('a Monday before that is already taken: the pop-up and Approvals say who ke
   // now asks for its whole weekend, so TC's Monday goes straight onto the schedule here.)
   await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   await db.query("insert into assignments (day, person_id, source) select '2027-04-19', id, 'confirmed' from people where initials = 'TC'")
-  const pc2 = pages.PC; await refresh(pc2); await tab(pc2, 'Approvals')
+  const pc2 = pages.PC; await openFirst(pc2)
   await see(pc2, 'Weekend package: TC already has Mon Apr 19 and keeps it; approving gives JG the other days')
-  await button(pc2, 'Approve').click(); await see(pc2, 'Nothing is waiting for you.')
+  await button(deciding(pc2), 'Approve').click(); await see(pc2, 'Approved. JG is on call Fri Apr 23 – Sun Apr 25, Thu Apr 29.')
   await month(pc2, 'April 2027'); assert.match(await day(pc2, 'Apr 19').getAttribute('aria-label'), /on call TC/)
 })
 
@@ -237,8 +249,9 @@ test('withdrawing a weekend whose Monday is already on a finished schedule (#24)
   await refresh(jg); await tab(jg, 'My requests'); await button(jg, 'Ask to withdraw').click()
   await see(jg, "You keep Mon Mar 29, because that's already on the finished schedule.")
   await jg.locator('.confirm .danger').click(); await see(jg, 'Withdrawal pending')
-  await refresh(pc); await tab(pc, 'Approvals'); await see(pc, "Approving releases them, except Mon Mar 29: that's already on the finished schedule, so JG keeps it.")
-  await button(pc, 'Release days').click(); await see(pc, 'Nothing is waiting for you.')
+  await openFirst(pc); await see(pc, 'JG · withdraw call')
+  await see(pc, 'Releasing them opens Fri Apr 2 – Sun Apr 4, Thu Apr 8. JG keeps Mon Mar 29, which is on the finished schedule.')
+  await button(deciding(pc), 'Release days').click(); await see(pc, 'Released. Fri Apr 2 – Sun Apr 4, Thu Apr 8 are open again.')
   await month(pc, 'March 2027'); assert.match(await day(pc, 'Mar 29').getAttribute('aria-label'), /on call JG/)
   await month(pc, 'April 2027'); assert.doesNotMatch(await day(pc, 'Apr 3').getAttribute('aria-label'), /JG/)
 })
@@ -249,7 +262,7 @@ test('PD overrules a call PC approved, from the calendar: shows what changes fir
   const total = (page) => page.locator('.side .t tr', { hasText: 'JG' }).locator('td').last().innerText()
   const mw = await signIn('MW'); const pd = await signIn('PD'); await month(pd, 'April 2027'); assert.equal(await total(pd), '9')
 
-  await day(pd, 'Apr 24').click(); await see(pd, 'Approved by PC'); await button(pd, 'Take back approval').click()
+  await day(pd, 'Apr 24').locator('.dn').click(); await see(pd, 'Approved by PC'); await button(pd, 'Take back approval').click() // the date, not the tag
   await see(pd, 'Opens up Fri Apr 23 – Sun Apr 25, Thu Apr 29. Nobody will be on call then.')
   await see(pd, "Mon Apr 19 won't change: on the finished schedule, so JG keeps it.")
   await see(pd, 'JG goes from 9 to 5 call days in 2027.')
@@ -266,7 +279,7 @@ test('PD overrules a call PC approved, from the calendar: shows what changes fir
 
 test('a denied request can be found on its day and approved after all, unless something is in the way (#23)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
-  const pc = await signIn('PC'); await tab(pc, 'Approvals'); await button(pc, 'Deny').click(); await see(pc, 'Nothing is waiting for you.')
+  const pc = await signIn('PC'); await openFirst(pc); await button(deciding(pc), 'Deny').click(); await see(pc, "Denied. JG's call request is off the calendar.")
   const mw = await signIn('MW'); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await see(mw, 'Denied by PC')
   await button(mw, 'Approve after all').click(); await see(mw, 'Puts JG on call Tue Apr 20.'); await button(mw, 'Approve').click(); await see(mw, "Approved. JG's request was denied before.")
   assert.match(await day(mw, 'Apr 20').getAttribute('aria-label'), /on call JG/)
@@ -279,7 +292,7 @@ test('a denied request can be found on its day and approved after all, unless so
 test("MW's own request waits for PC, and an approved vacation has no way to take it back (#23, #28)", async () => {
   const mw = await signIn('MW'); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await button(mw, 'Request call').click(); await see(mw, 'Call request sent')
   await tab(mw, 'Approvals'); await see(mw, 'Nothing is waiting for you.'); await tab(mw, 'Calendar'); await month(mw, 'April 2027')
-  assert.match(await mw.innerText('.todo'), /MW call · Tue Apr 20 · PC decides/); assert.equal(await mw.locator('.todo button').count(), 0)
+  assert.match(await mw.innerText('.todo'), /MW call · Tue Apr 20 · your own, another scheduler decides/); assert.equal(await mw.locator('.todo button').count(), 0)
   await askVacation(await signIn('JG'), '2027-05-05', '2027-05-05'); await approveAll(mw)
   const pd = await signIn('PD'); await month(pd, 'May 2027'); await day(pd, 'May 5').click()
   await see(pd, 'Only JG can give up an approved vacation.'); assert.equal(await button(pd, 'Take back approval').count(), 0)
@@ -353,19 +366,28 @@ test('a weekend day shows what each kind of request covers, and those are the da
   await month(jg, 'March 2027'); await day(jg, 'Mar 9').click(); await see(jg, 'Tuesday, Mar 9'); assert.equal(await jg.locator('.day-popup').getByText('request covers').count(), 0, 'a plain weekday needs neither line')
 })
 
-test('the approval card names the rule behind each note, and says when a request fits the rules (#48)', async () => {
+test('two requests for the same day are two decisions, each with its rule notes and who asked first (#48, #44)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027')
   await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   const sc = await signIn('SC'); await month(sc, 'April 2027'); await day(sc, 'Apr 21').click(); await button(sc, 'Request call').click(); await see(sc, 'Call request sent')
   await button(sc, 'Done').click(); await day(sc, 'Apr 20').click(); await button(sc, 'Request call').click(); await see(sc, 'Call request sent')
-  const pc = await signIn('PC'); await tab(pc, 'Approvals')
-  const card = (who, d) => pc.locator('.card', { hasText: `${who} · call` }).filter({ hasText: d })
-  await card('SC', 'Wed Apr 21').getByText('Fits the rules.').waitFor()
-  await card('JG', 'Tue Apr 20').getByText('Others asked too: SC also asked for Tue Apr 20.').waitFor()
-  await card('JG', 'Tue Apr 20').getByRole('button', { name: 'Approve' }).click(); await card('JG', 'Tue Apr 20').waitFor({ state: 'detached' })
-  await card('SC', 'Tue Apr 20').getByText('One person per day: Tue Apr 20 is already held by JG.').waitFor()
-  assert.ok(await card('SC', 'Tue Apr 20').getByRole('button', { name: 'Approve' }).isDisabled(), 'a block keeps Approve off')
-  assert.ok(await card('SC', 'Tue Apr 20').getByRole('button', { name: 'Deny' }).isEnabled())
+  const pc = await signIn('PC'); await month(pc, 'April 2027')
+  await pill(pc, 'Apr 21', 'SC call').click(); await deciding(pc).getByText('Fits the rules.').waitFor()
+  await button(pc, 'Close').click()
+
+  await pill(pc, 'Apr 20', 'JG call').click(); await see(pc, 'JG · call')
+  await deciding(pc).getByText('came in first').waitFor()
+  await deciding(pc).getByText(/SC call also waiting for Tue Apr 20, sent .+, after this one\./).waitFor()
+  await deciding(pc).getByText('Others asked too: SC also asked for Tue Apr 20.').waitFor()
+  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call Tue Apr 20.')
+  assert.match(await day(pc, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+  await day(pc, 'Apr 20').locator('.chip.approved.call', { hasText: 'JG call' }).waitFor()
+
+  await pill(pc, 'Apr 20', 'SC call').click(); await see(pc, 'SC · call')
+  await deciding(pc).getByText('One person per day: Tue Apr 20 is already held by JG.').waitFor()
+  assert.ok(await button(deciding(pc), 'Approve').isDisabled(), 'a block keeps Approve off')
+  await button(deciding(pc), 'Deny').click(); await see(pc, "Denied. SC's call request is off the calendar.")
+  assert.equal(await day(pc, 'Apr 20').locator('.chip', { hasText: 'SC call' }).count(), 0, 'gone from the calendar')
 })
 
 test('a call request on the Monday before or the Thursday after asks for the whole weekend', async () => {
@@ -397,6 +419,117 @@ test('the vacation form says when you already have a request on those days (#48)
   await pickVacation(jg, '2027-04-12', '2027-04-16')
   await see(jg, 'You already have a request that includes Wed Apr 14. Delete or withdraw that one first')
   assert.ok(await button(jg, 'Send request').isDisabled())
+})
+
+// ---------- Deciding on the calendar (#44) ----------
+const total = (page, who) => page.locator('.side .t tr', { hasText: who }).locator('td').last().innerText()
+
+test('a red tag opens its request on the calendar: days outlined, sent time, rule notes, counts before and after; approving turns it green (#44)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC'); await month(pc, 'April 2027'); const before = Number(await total(pc, 'JG'))
+  await pill(pc, 'Apr 24', 'JG call').click()
+  await see(pc, 'JG · call'); await deciding(pc).getByText('Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29', { exact: true }).waitFor()
+  await deciding(pc).getByText(/^Sent \w{3} \w{3} \d+, \d+:\d\d [AP]M$/).waitFor()
+  await deciding(pc).getByText('Fits the rules.').waitFor()
+  assert.equal(await pc.locator('.day.preview').count(), 5, "all the request's days are outlined")
+  assert.match(await pc.innerText('.side tr.hl-row'), /^JG/, "JG's row stands out in the counts")
+  assert.match(await deciding(pc).innerText(), new RegExp(`total\\s+${before} → ${before + 5}`))
+  const [, weekendsAfter] = (await deciding(pc).innerText()).match(/weekends\s+\S+ → (\S+)/)
+  const [, weekdaysAfter] = (await deciding(pc).innerText()).match(/weekdays\s+\S+ → (\S+)/)
+
+  await deciding(pc).getByLabel('Note to JG (optional)').fill('Thanks')
+  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29.')
+  await day(pc, 'Apr 24').locator('.chip.approved.call', { hasText: 'JG call' }).waitFor()
+  assert.equal(await pc.locator('.day .chip.pending').count(), 0, 'no red left')
+  assert.equal(await pc.locator('.day.preview').count(), 0, 'the outline goes once it is decided')
+  assert.equal(await total(pc, 'JG'), String(before + 5), 'the counts panel matches what the request said')
+  const cells = await pc.locator('.side .t tr', { hasText: 'JG' }).locator('td').allInnerTexts()
+  assert.deepEqual([cells[0], cells[1]], [weekdaysAfter, weekendsAfter], 'weekdays and weekends too')
+  assert.equal(await pc.locator('.day-popup').getByRole('button', { name: /^Next/ }).count(), 0, 'nothing else waiting')
+  await button(pc, 'Done').click(); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  await refresh(jg); await tab(jg, 'My requests'); await see(jg, 'Approved by PC'); await see(jg, 'Thanks')
+})
+
+test('no call turns purple, a denied request disappears, and Next opens the following request (#44)', async () => {
+  const tc = await signIn('TC'); await month(tc, 'April 2027'); await day(tc, 'Apr 20').click(); await button(tc, 'Request no call').click(); await see(tc, 'No-call request sent')
+  const sc = await signIn('SC'); await month(sc, 'April 2027'); await day(sc, 'Apr 21').click(); await button(sc, 'Request call').click(); await see(sc, 'Call request sent')
+  const pc = await signIn('PC'); await month(pc, 'April 2027')
+  await pill(pc, 'Apr 20', 'TC no call').click(); await see(pc, 'TC · no call')
+  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. TC is off call Tue Apr 20.')
+  await day(pc, 'Apr 20').locator('.chip.approved.no_call', { hasText: 'TC no call' }).waitFor()
+  await pc.locator('.day-popup').getByRole('button', { name: 'Next: SC call Wed Apr 21 →' }).click()
+  await see(pc, 'SC · call'); assert.match(await pc.locator('.day.sel').getAttribute('aria-label'), /Apr 21/)
+  await button(deciding(pc), 'Deny').click(); await see(pc, "Denied. SC's call request is off the calendar.")
+  assert.equal(await day(pc, 'Apr 21').locator('.chip').count(), 0)
+  await refresh(pc); await tab(pc, 'Approvals'); await see(pc, 'Nothing is waiting for you.')
+})
+
+test('a request to withdraw opens from its tag, and can be kept as is (#44)', async () => {
+  const tc = await signIn('TC'); await month(tc, 'April 2027'); await day(tc, 'Apr 20').click(); await button(tc, 'Request no call').click(); await see(tc, 'No-call request sent')
+  const pc = await signIn('PC'); await approveAll(pc)
+  await refresh(tc); await tab(tc, 'My requests'); await button(tc, 'Ask to withdraw').click(); await see(tc, 'Withdrawal pending')
+  await refresh(pc); await month(pc, 'April 2027'); await pill(pc, 'Apr 20', 'TC no call').click()
+  await see(pc, 'TC · withdraw no call'); await see(pc, 'Releasing them opens Tue Apr 20.')
+  await button(deciding(pc), 'Keep as is').click(); await see(pc, 'Kept as is. TC still has Tue Apr 20.')
+  await day(pc, 'Apr 20').locator('.chip.approved.no_call').waitFor()
+})
+
+test('PD opens a green tag to overrule it; PC and call takers clicking a tag just get the day (#44)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const sc = await signIn('SC'); await month(sc, 'April 2027'); await day(sc, 'Apr 21').click(); await button(sc, 'Request call').click(); await see(sc, 'Call request sent')
+  await approveAll(await signIn('PC')) // approves both
+
+  const pd = await signIn('PD'); await month(pd, 'April 2027'); await pill(pd, 'Apr 20', 'JG call').click()
+  await see(pd, 'Opens up Tue Apr 20. Nobody will be on call then.'); assert.equal(await pd.locator('.day.preview').count(), 1)
+  await button(pd, 'Leave as is').click(); assert.match(await day(pd, 'Apr 20').getAttribute('aria-label'), /on call JG/)
+
+  const pc = pages.PC; await refresh(pc); await month(pc, 'April 2027')
+  assert.equal(await pill(pc, 'Apr 20', 'JG call').count(), 0, "PC can't overrule, so the tag doesn't open anything")
+  await day(pc, 'Apr 20').locator('.chip').click(); await see(pc, 'Tuesday, Apr 20'); assert.equal(await pc.locator('.decide').count(), 0)
+
+  const tc = await signIn('TC'); await month(tc, 'April 2027'); await tc.locator('.day .chip').first().waitFor()
+  assert.equal(await tc.locator('.chip.opens').count(), 0, 'a call taker has no tags that open requests')
+})
+
+test('the Approvals page lists waiting requests with when they were sent; each opens on the calendar, in its own month, and so does a link (#44)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'May 2027'); await day(jg, 'May 4').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const id = (await db.query("select r.id from requests r join people p on p.id = r.person_id where p.initials = 'JG'")).rows[0].id
+  const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, '1 request to decide')
+  assert.match(await pc.innerText('.card:has(.req-line)'), /JG call · Tue May 4\s*Sent \w{3} \w{3} \d+, /)
+  await shows(pc).click(); assert.equal(await pc.innerText('h1'), 'May 2027'); await see(pc, 'JG · call')
+  assert.match(await pc.locator('.day.sel').getAttribute('aria-label'), /May 4/)
+
+  await button(pc, 'Close').click(); await month(pc, 'January 2027'); await see(pc, 'January 2027')
+  await month(pc, 'May 2027'); assert.match(await pc.innerText('.todo'), /JG call · Tue May 4/)
+  await pc.locator('.todo').getByRole('button', { name: /^Show .+ on the calendar$/ }).click(); await see(pc, 'JG · call')
+
+  const pd = await openApp('PD', 1360, `/#request=${id}`); await enterPassword(pd, 'PD')
+  await deciding(pd).waitFor(); assert.equal(await pd.innerText('h1'), 'May 2027'); await see(pd, 'JG · call')
+  assert.equal(await pd.evaluate(() => window.location.hash), '', 'the link is used once')
+})
+
+test('deciding with the keyboard alone (#44)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC'); await month(pc, 'April 2027')
+  const focused = () => pc.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent)
+  await day(pc, 'Apr 20').focus(); await pc.keyboard.press('Enter'); await see(pc, 'Tuesday, Apr 20')
+  for (let i = 0; i < 4 && (await focused()) !== 'Open JG call request'; i++) await pc.keyboard.press('Tab')
+  assert.equal(await focused(), 'Open JG call request')
+  await pc.keyboard.press('Enter'); await deciding(pc).getByText('Fits the rules.').waitFor()
+  for (let i = 0; i < 4 && (await focused()) !== 'Approve'; i++) await pc.keyboard.press('Tab')
+  assert.equal(await focused(), 'Approve')
+  await pc.keyboard.press('Enter'); await see(pc, 'Approved. JG is on call Tue Apr 20.')
+  assert.equal(await focused(), 'Done', 'focus lands on Done')
+  await pc.keyboard.press('Enter'); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+})
+
+test('deciding on a phone-sized screen (#44)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC', 390); await month(pc, 'April 2027')
+  await pill(pc, 'Apr 24', 'JG call').click(); await deciding(pc).getByText('Fits the rules.').waitFor()
+  const sheet = await pc.locator('.day-popup').boundingBox(); assert.ok(sheet.width >= 389, 'a sheet across the bottom')
+  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call')
+  assert.ok(await pc.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways scrolling')
 })
 
 test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {

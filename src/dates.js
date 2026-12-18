@@ -97,3 +97,23 @@ export function blockedWeekendDays(list) {
   }
   return [...out].sort()
 }
+
+// When something was sent, to the minute: "Wed Dec 2, 2:14 PM".
+export const sentAt = (ts) => new Date(ts).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  .replace(/^(\w+), /, '$1 ')
+
+// What one day on call adds to someone's counts. Mirrors public.day_credits in the database:
+// weekday = a non-holiday Mon–Thu; holiday = an observed holiday; weekend = 1/3 for each Fri–Sun day, when its whole
+// block lies in one year.
+export function dayCredit(s, holidays) {
+  const d = dow(s)
+  const holiday = Boolean(holidays[s])
+  const weekendDay = d === 5 || d === 6 || d === 0
+  const friday = weekendDay ? addDays(s, d === 0 ? -2 : 5 - d) : null
+  return {
+    weekdays: d >= 1 && d <= 4 && !holiday ? 1 : 0,
+    weekend_blocks: friday && friday.slice(0, 4) === addDays(friday, 2).slice(0, 4) ? 1 / 3 : 0,
+    holidays: holiday ? 1 : 0,
+    total: 1,
+  }
+}
