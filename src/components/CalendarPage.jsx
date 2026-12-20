@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
-import { monthGrid, monthName, todayIso, requestDeadline, long, parse } from '../dates.js'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { rpc } from '../supabase.js'
+import { monthGrid, monthName, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
 import { daysGivenUp, waitingInMonth } from '../timeOff.js'
+import { countChanges, holderOf, monthDays, place, placedText, problemsIn, tidy, waitingOn } from '../build.js'
 import { RequestChip, StatusChip } from './Chip.jsx'
 import CountsTable from './CountsTable.jsx'
 import DayPanel from './DayPanel.jsx'
 import DayPopup from './DayPopup.jsx'
+import BuildBar from './BuildBar.jsx'
+import BuildPanel from './BuildPanel.jsx'
 import WaitingList from './WaitingList.jsx'
 import { opensFor, toDecide } from './Approvals.jsx'
 
@@ -23,9 +27,11 @@ function dayToOpen(data, r) {
 
 // `month` is the month someone moved to ({ y, m }), or null to show the current one. App.jsx keeps it, so it's still
 // there after a look at another page. `isScheduler` also shows the notice about requests to decide.
-// `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, Enter schedule, a link, or
+// `building` is true while a scheduler builds the month on screen (#32): clicking a day puts someone on it in a draft
+// only they can see, and Save shows the month to everyone.
+// `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`).
-export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, focus, focusDone, openRequest }) {
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
   const [pending, setPending] = useState(null) // a request to open once its month is on screen: { day, requestId }
@@ -33,6 +39,57 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
   const close = useCallback(() => setOpen(null), [])
+  const ym = `${view.y}-${String(view.m + 1).padStart(2, '0')}`
+
+  // ---------- Building the month (#32) ----------
+  const [draft, setDraft] = useState({})
+  const [undo, setUndo] = useState([])
+  const [last, setLast] = useState('')
+  const [draftState, setDraftState] = useState('')
+  const [buildMsg, setBuildMsg] = useState(null) // { ok, text }
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(Promise.resolve())
+  const buildDays = useMemo(() => monthDays(ym, data), [ym, data.holidays, data.settings]) // eslint-disable-line react-hooks/exhaustive-deps
+  const inBuild = useMemo(() => new Set(buildDays), [buildDays])
+
+  // Start from the draft kept in the database, when building starts or moves to another month.
+  useEffect(() => {
+    if (!building) return
+    setDraft(tidy(data, data.drafts[ym]?.days ?? {}))
+    setUndo([]); setLast(''); setDraftState(data.drafts[ym] ? 'Picked up where you left off.' : '')
+  }, [building, ym]) // eslint-disable-line react-hooks/exhaustive-deps -- not on every reload, or it would undo your clicks
+  // When the schedule changes underneath (someone approves the same thing), drop what the draft no longer changes.
+  useEffect(() => { if (building) setDraft((d) => tidy(data, d)) }, [data, building])
+
+  // Keep the draft in the database after every change, one save at a time, so nothing is lost if the page closes.
+  const keep = useCallback((next) => {
+    const month = `${ym}-01`
+    setDraftState('Saving your draft…')
+    saving.current = saving.current.then(() => rpc('save_draft', { p_month: month, p_days: next }))
+      .then(() => setDraftState('Draft saved.'), (e) => setDraftState(`Couldn't save your draft: ${e.message}`))
+  }, [ym])
+  const change = useCallback((next, message) => {
+    setUndo((u) => [...u, { draft, last }])
+    setDraft(next); setLast(message); setBuildMsg(null)
+    keep(next)
+  }, [draft, last, keep])
+
+  const startBuilding = () => { close(); setBuildMsg(null); setBuilding(true) }
+  const stopBuilding = () => { close(); setBuilding(false) }
+
+  async function saveMonth() {
+    setBusy(true); setBuildMsg(null)
+    try {
+      await saving.current
+      const result = await rpc('save_month', { p_month: `${ym}-01`, p_days: draft })
+      setBuilding(false); setDraft({}); setUndo([]); setLast('')
+      setBuildMsg({ ok: true, text: `${monthName(view.y, view.m)} is saved. Everyone can see it now.${result.emailed.length ? ` Emailed ${result.emailed.join(', ')} about the days they lost.` : ''}` })
+    } catch (e) {
+      setBuildMsg({ ok: false, text: e.message })
+    }
+    await reload()
+    setBusy(false)
+  }
 
   // Go to the request's month, then open its day once that month is on screen.
   useEffect(() => {
@@ -55,6 +112,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
 
   const move = (k) => {
     close()
+    setBuildMsg(null)
     setMonth((was) => {
       const { y, m } = was ?? currentMonth()
       const d = new Date(y, m + k, 1)
@@ -68,11 +126,17 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const deadline = requestDeadline(firstOfMonth, deadlineDay)
   const accepting = todayIso() <= deadline
   const initials = (id) => data.peopleById[id]?.initials ?? '?'
-  const waiting = isScheduler ? waitingInMonth(data, firstOfMonth.slice(0, 7)) : []
+  const waiting = !isScheduler ? [] : building ? waitingOn(data, buildDays) : waitingInMonth(data, firstOfMonth.slice(0, 7))
   const focused = open?.requestId ? data.requests.find((r) => r.id === open.requestId) : null
   const month = monthName(view.y, view.m).split(' ')[0]
-  const entered = days.filter((d) => d.startsWith(firstOfMonth.slice(0, 7))).every((d) => data.assignments[d]?.source === 'confirmed')
+  const entered = buildDays.length > 0 && buildDays.every((d) => data.assignments[d]?.source === 'confirmed')
   const countYear = data.counts.some((c) => c.year === view.y) ? view.y : 2027
+  const changes = building && scope === 'anticipated' ? countChanges(data, draft, countYear) : null
+  const problemDays = building ? new Set(problemsIn(data, draft).map((p) => p.day)) : new Set()
+  const myDraft = data.drafts[ym]
+  const lastSave = data.monthSaves.filter((x) => x.month.startsWith(ym)).at(-1)
+  const staleBy = building && myDraft && lastSave && lastSave.saved_by !== data.me.id && lastSave.saved_at > myDraft.started_at ? lastSave : null
+  const buildLabel = myDraft ? `Continue building ${month}` : entered ? `Change ${month}` : `Build ${month}`
 
   return (
     <div className="stack">
@@ -84,6 +148,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           <span className={accepting ? 'deadline open' : 'deadline closed'}>
             {accepting ? `Requests for ${monthName(view.y, view.m).split(' ')[0]} close ${long(deadline)}` : 'Requests closed · changes are swaps'}
           </span>
+          {isScheduler && !building && <button className="btn primary" onClick={startBuilding}>{buildLabel}</button>}
         </div>
         <div className="key">
           <span className="key-title">Key</span>
@@ -94,9 +159,19 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
         </div>
       </div>
 
-      {waiting.length > 0 && (
+      {buildMsg && !building && <p className={buildMsg.ok ? 'ok banner' : 'error lines'} role="status">{buildMsg.text}</p>}
+      {building && (
+        <BuildBar data={data} draft={draft} days={buildDays} waiting={waiting} monthLabel={monthName(view.y, view.m)} last={last}
+          canUndo={undo.length > 0} busy={busy} error={buildMsg && !buildMsg.ok ? buildMsg.text : ''} draftState={draftState}
+          openRequest={openRequest} staleBy={staleBy}
+          onUndo={() => { const u = undo.at(-1); setUndo(undo.slice(0, -1)); setDraft(u.draft); setLast(u.last ? `Undone. ${u.last}` : 'Undone.'); keep(u.draft) }}
+          onStartOver={() => change({}, 'Started over.')}
+          onSave={saveMonth} onStop={stopBuilding} />
+      )}
+
+      {!building && waiting.length > 0 && (
         <section className="todo" aria-label={`Requests to decide for ${month}`}>
-          <h2>{waiting.length} {waiting.length === 1 ? 'request' : 'requests'} to decide {entered ? `in ${month}` : `before ${month} can be entered`}</h2>
+          <h2>{waiting.length} {waiting.length === 1 ? 'request' : 'requests'} to decide {entered ? `in ${month}` : `before ${month} can be saved`}</h2>
           <WaitingList requests={waiting} data={data} openRequest={openRequest} />
         </section>
       )}
@@ -108,10 +183,16 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             {days.map((d) => {
               const out = parse(d).getMonth() !== view.m
               const a = data.assignments[d]
+              const holder = building ? holderOf(data, draft, d) : a?.person_id
+              const changed = building && draft[d] !== undefined
+              const built = building && inBuild.has(d)
               const hol = data.holidays[d]
-              const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d) && !daysGivenUp(data, r).includes(d))
+              const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d) && !daysGivenUp(data, r).includes(d)
+                // While building, an approved call the draft gives to someone else stops showing there, as it will once saved.
+                && !(changed && r.status === 'approved' && r.type === 'call' && r.person_id !== draft[d]))
               const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))]
               const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (preview.includes(d) ? ' preview' : '') + (d === todayIso() ? ' today' : '')
+                + (building ? (built ? ' in-build' : ' not-build') : '') + (problemDays.has(d) ? ' problem' : '')
               // Clicking a tag that opens its request (#44) opens the day at that request; anywhere else, just the day.
               const click = (e) => {
                 const requestId = e.target.closest('[data-request]')?.dataset.request ?? null
@@ -121,10 +202,15 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               return (
                 <button key={d} className={cls} onClick={click} data-day={d}
                   aria-haspopup="dialog" aria-expanded={open?.day === d}
-                  aria-label={`${long(d)}${a ? `, on call ${initials(a.person_id)}` : ', open'}`}>
+                  aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}`}>
                   <span className="dn"><span>{parse(d).getDate()}</span>{hol && <span className="hol">{hol.name.replace(' (observed)', '')}</span>}</span>
-                  {a ? <span className={'who' + (a.source === 'committed' ? ' committed' : '')}>{initials(a.person_id)}</span>
-                    : !out && <span className="open-slot">Open</span>}
+                  {holder ? (
+                    <span className={'who' + (changed ? ' draft' : a?.source === 'committed' ? ' committed' : '')}>
+                      {initials(holder)}
+                      {changed && a && <span className="was"> was {initials(a.person_id)}</span>}
+                    </span>
+                  ) : (built || (!building && !out)) && <span className={'open-slot' + (built ? ' to-fill' : '')}>Open</span>}
+                  {building && !built && !out && <span className="built-with">with {monthName(Number(scheduleMonth(d, data.holidays).slice(0, 4)), Number(scheduleMonth(d, data.holidays).slice(5)) - 1).split(' ')[0]}</span>}
                   {reqs.length > 0 && (
                     <span className="chips">
                       {reqs.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} opens={Boolean(opensFor(r, data))} />)}
@@ -135,7 +221,9 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               )
             })}
           </div>
-          <p className="muted small">Click any day to request call or no call, or to delete a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>
+          {building ? (
+            <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day. Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
+          ) : <p className="muted small">Click any day to request call or no call, or to delete a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
         </section>
 
         <aside className="side">
@@ -147,16 +235,30 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                 <button className={scope === 'actual' ? 'on' : ''} aria-pressed={scope === 'actual'} onClick={() => setScope('actual')}>Actual</button>
               </div>
             </div>
-            <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} />
+            <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} />
             <p className="muted small">
-              {scope === 'anticipated' ? 'Confirmed days plus approved commitments.' : 'Confirmed days only.'} Weekend target: four people at 9, two at 8.
+              {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? ', plus your draft: the small numbers show what it changes' : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
             </p>
             <button className="link-btn strong" onClick={openCounts}>Full day-of-week breakdown →</button>
           </div>
         </aside>
       </div>
 
-      {open && (
+      {open && building && !open.requestId && (
+        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
+          <BuildPanel key={`${open.day} ${JSON.stringify(draft)}`} data={data} draft={draft} day={open.day} inMonth={inBuild.has(open.day)}
+            buildingYm={ym} year={countYear} preview={setPreview}
+            onPick={(requestId) => setOpen({ ...open, requestId })}
+            onClose={() => { close(); open.anchor.focus() }}
+            onPlace={(fill, personId, kept) => {
+              change(place(data, draft, fill, personId), personId
+                ? `${placedText(data, personId, fill)}.${kept.filter((k) => k.who).map((k) => ` ${initials(k.who)} keeps ${dayList([k.day])}.`).join('')}`
+                : `${dayList(fill)}: back as ${data.assignments[fill[0]] ? `${initials(data.assignments[fill[0]].person_id)} had it` : 'open'}.`)
+              close(); open.anchor.focus()
+            }} />
+        </DayPopup>
+      )}
+      {open && !(building && !open.requestId) && (
         <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
           <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId}

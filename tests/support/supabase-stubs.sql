@@ -13,13 +13,14 @@ create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant execute on function auth.uid() to anon, authenticated;
 
--- Email: nothing is ever sent from a test.
+-- Email: nothing is ever sent from a test. Each one is kept in net.sent instead, so a check can read it.
 create table vault.secrets (name text, secret text, description text);
 create view vault.decrypted_secrets as select name, secret as decrypted_secret from vault.secrets;
 create function vault.create_secret(a text, b text, c text) returns uuid language sql as
   $$ insert into vault.secrets values ($2, $1, $3); select gen_random_uuid() $$;
+create table net.sent (id bigint generated always as identity, body jsonb);
 create function net.http_post(url text, body jsonb, headers jsonb, timeout_milliseconds int) returns bigint language sql as
-  $$ select 1::bigint $$;
+  $$ insert into net.sent (body) values (body) returning id $$;
 
 -- Supabase opens every new table and function to these roles, so a migration that forgets to close one is caught.
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
