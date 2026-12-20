@@ -1,5 +1,6 @@
 # Checks that the scheduling rules still hold, on every pull request and after every merge to main.
 # Uses a throwaway database: no passwords or keys, and nothing here can reach the real schedule or Netlify.
+# The jobs run side by side: the rules, the build, and the app in Chrome, Firefox, WebKit and as an iPhone (#53).
 name: Rule checks
 
 on:
@@ -12,7 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  rules:
+    name: rules
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -33,16 +35,59 @@ jobs:
         run: npm run test:rules
         env:
           TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
-      - name: The app, in Chrome
-        if: ${{ !cancelled() }}
-        run: npm run test:app
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - name: The site still builds
-        if: ${{ !cancelled() }}
         run: npm run build
-      - name: Keep the screenshots if a Chrome check failed
+
+  app:
+    name: app in ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one browser failing doesn't stop the others, so each shows its own result
+      matrix:
+        include:
+          - browser: chrome # the runner's own Chrome; it covers Edge too
+          - browser: firefox
+            install: firefox
+          - browser: webkit
+            install: webkit
+          - browser: iphone # WebKit as an iPhone 13, only the checks with (phone) in their name
+            install: webkit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright's ${{ matrix.install }}
+        if: ${{ matrix.install }}
+        run: npx playwright-core install --with-deps ${{ matrix.install }}
+      - name: The app, in ${{ matrix.browser }}
+        run: npm run test:${{ matrix.browser == 'chrome' && 'app' || matrix.browser }}
+      - name: Keep the screenshot tour
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tour-${{ matrix.browser }}
+          path: tests/screenshots/tour/${{ matrix.browser }}
+          if-no-files-found: ignore
+      - name: Keep the screenshots if a check failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
-          path: tests/screenshots
+          name: screenshots-${{ matrix.browser }}
+          path: tests/screenshots/${{ matrix.browser }}
           if-no-files-found: ignore

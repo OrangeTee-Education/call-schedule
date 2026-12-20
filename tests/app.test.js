@@ -1,29 +1,46 @@
-// The same rules, seen the way people see them: signs in to the app in Chrome and clicks through it.
-// Run with: npm run test:app  (it needs Chrome or Edge on the computer)
+// The same rules, seen the way people see them: signs in to the app in a browser and clicks (or taps) through it.
+// BROWSER picks the browser (#53): chrome (the default: Chrome, or Edge if there's no Chrome), firefox, webkit (Safari's
+// engine), or iphone (WebKit as an iPhone 13: 390 px wide, touch, mobile). The iphone run is only the checks with (phone)
+// in their name, and those tap instead of clicking there. Run with npm run test:app, test:firefox, test:webkit, test:iphone,
+// or test:browsers for all four. Firefox and WebKit need `npx playwright-core install firefox webkit` once.
 // Everything happens in a throwaway database. If a check fails, tests/screenshots shows every open page.
 import { after, afterEach, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright-core'
+import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
 import { dayList } from '../src/dates.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
-const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url))
 delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
+const BROWSER = process.env.BROWSER || 'chrome'
+// Each browser keeps its own pictures, so running all four doesn't wipe the ones from before.
+const SHOTS = fileURLToPath(new URL(`./screenshots/${BROWSER}/`, import.meta.url))
+const TOUR = fileURLToPath(new URL(`./screenshots/tour/${BROWSER}/`, import.meta.url))
+const PHONE = 390 // px: a phone-sized screen, as wide as an iPhone 13. In the iphone run, these pages are an iPhone 13.
+const touch = new WeakSet() // pages on a touch screen, where tap() taps
 
 let db, supabase, site, browser, address, problems, pages, now
-before(async () => { rmSync(SHOTS, { recursive: true, force: true }); browser = await openBrowser() })
+before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); browser = await openBrowser() })
 after(() => browser?.close())
 
 async function openBrowser() {
-  for (const channel of ['chrome', 'msedge']) {
-    try { return await chromium.launch({ channel, headless: !process.env.SHOW_BROWSER, slowMo: process.env.SHOW_BROWSER ? 600 : 0 }) } catch { /* try the next one */ }
+  const options = { headless: !process.env.SHOW_BROWSER, slowMo: process.env.SHOW_BROWSER ? 600 : 0 }
+  if (BROWSER === 'chrome') {
+    for (const channel of ['chrome', 'msedge']) {
+      try { return await chromium.launch({ channel, ...options }) } catch { /* try the next one */ }
+    }
+    throw new Error('These checks need Chrome or Edge installed.')
   }
-  throw new Error('These checks need Chrome or Edge installed.')
+  const engine = { firefox, webkit, iphone: webkit }[BROWSER]
+  if (!engine) throw new Error(`BROWSER=${BROWSER}: it can be chrome, firefox, webkit or iphone.`)
+  try { return await engine.launch(options) } catch (e) {
+    if (/Executable doesn't exist/.test(e.message)) throw new Error(`Playwright's ${engine.name()} isn't installed. Run this once: npx playwright-core install firefox webkit`)
+    throw e
+  }
 }
 
 // Each check gets a new database with the 2027 starting schedule.
@@ -54,7 +71,9 @@ async function itIs(day) {
   await db.query("select set_config('test.today', $1, false)", [day])
 }
 async function openApp(who, width = 1360, path = '') {
-  const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
+  const iphone = BROWSER === 'iphone' && width === PHONE
+  const page = await (await browser.newContext(iphone ? devices['iPhone 13'] : { viewport: { width, height: 900 } })).newPage()
+  if (iphone) touch.add(page)
   page.setDefaultTimeout(10_000)
   await page.clock.setFixedTime(now)
   page.on('pageerror', (e) => problems.push(`${who}: ${e.message}`))
@@ -75,7 +94,9 @@ async function signIn(who, width) {
   await page.waitForSelector('.topbar')
   return page
 }
-const tab = (page, name) => page.click(`.nav-link:has-text("${name}")`)
+// A tap on a touch screen, a click everywhere else.
+const tap = (locator) => touch.has(locator.page()) ? locator.tap() : locator.click()
+const tab = (page, name) => tap(page.locator(`.nav-link:has-text("${name}")`))
 const refresh = async (page) => { await page.reload(); await page.waitForSelector('.topbar') }
 const see = (page, text) => page.getByText(text).first().waitFor()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -85,7 +106,7 @@ async function month(page, name) {
   for (let i = 0; i < 15; i++) {
     const shown = await page.innerText('h1')
     if (shown === name) return
-    await page.click(`[aria-label="${new Date(`1 ${shown}`) < new Date(`1 ${name}`) ? 'Next' : 'Previous'} month"]`)
+    await tap(page.locator(`[aria-label="${new Date(`1 ${shown}`) < new Date(`1 ${name}`) ? 'Next' : 'Previous'} month"]`))
   }
   throw new Error(`Couldn't find ${name}`)
 }
@@ -120,15 +141,15 @@ const confirmDays = (days) => Promise.all(Object.entries(days).map(([d, who]) =>
 // Building a month on the calendar (#32)
 async function build(page, name) {
   await month(page, name)
-  await page.getByRole('button', { name: new RegExp(`^(Build|Continue building|Change) ${name.split(' ')[0]}$`) }).click()
+  await tap(page.getByRole('button', { name: new RegExp(`^(Build|Continue building|Change) ${name.split(' ')[0]}$`) }))
   await page.locator('.build-bar').waitFor()
 }
 const cell = (page, iso) => page.locator(`.day[data-day="${iso}"]`)
 const pick = (page, who) => page.locator('.day-popup .pick', { has: page.locator('b', { hasText: new RegExp(`^${who}$`) }) })
 async function put(page, iso, who, { just = false } = {}) {
-  await cell(page, iso).locator('.dn').click() // the date, not a tag
-  if (just) await page.locator('.day-popup .radios label', { hasText: /^ ?Just / }).click()
-  await pick(page, who).click(); await page.locator('.day-popup').waitFor({ state: 'detached' })
+  await tap(cell(page, iso).locator('.dn')) // the date, not a tag
+  if (just) await tap(page.locator('.day-popup .radios label', { hasText: /^ ?Just / }))
+  await tap(pick(page, who)); await page.locator('.day-popup').waitFor({ state: 'detached' })
 }
 // Finish a draft the quick way: every open day of the month to someone who isn't off then, as a scheduler would.
 async function finishDraft(who, monthIso) {
@@ -144,6 +165,7 @@ async function finishDraft(who, monthIso) {
   await db.query("insert into month_drafts (person_id, month, days) values ($1, $2, $3) on conflict (person_id, month) do update set days = excluded.days", [me.id, monthIso, JSON.stringify(days)])
 }
 const saveButton = (page) => page.locator('.build-bar .btn.primary', { hasText: /^Save / })
+const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) // 0: no sideways scrolling
 
 test('asking for time off while on call: told to swap first', async () => {
   const mw = await signIn('MW')
@@ -177,7 +199,8 @@ test("a waiting request holds up the month, then the approved vacation keeps tha
 
 test('a page that is out of date is still refused when saving, and shows why (#32)', async () => {
   await finishDraft('PC', '2027-05-01')
-  const pc = await signIn('PC'); await build(pc, 'May 2027'); assert.ok(await saveButton(pc).isEnabled())
+  const pc = await signIn('PC'); await build(pc, 'May 2027')
+  await see(pc, 'ready to save'); assert.ok(await saveButton(pc).isEnabled()) // the draft shows a moment after the bar does
   await askVacation(await signIn('TC'), '2027-05-05', '2027-05-05')
   await saveButton(pc).click(); await button(pc, 'Save and show everyone').click()
   await see(pc, "Nothing was saved. May 2027 isn't ready yet."); await see(pc, 'TC: vacation Wed May 5')
@@ -558,13 +581,13 @@ test('deciding with the keyboard alone (#44)', async () => {
   await pc.keyboard.press('Enter'); await pc.locator('.day-popup').waitFor({ state: 'detached' })
 })
 
-test('deciding on a phone-sized screen (#44)', async () => {
+test('deciding on a phone-sized screen (#44) (phone)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
-  const pc = await signIn('PC', 390); await month(pc, 'April 2027')
-  await pill(pc, 'Apr 24', 'JG call').click(); await deciding(pc).getByText('Fits the rules.').waitFor()
-  const sheet = await pc.locator('.day-popup').boundingBox(); assert.ok(sheet.width >= 389, 'a sheet across the bottom')
-  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call')
-  assert.ok(await pc.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no sideways scrolling')
+  const pc = await signIn('PC', PHONE); await month(pc, 'April 2027')
+  await tap(pill(pc, 'Apr 24', 'JG call')); await deciding(pc).getByText('Fits the rules.').waitFor()
+  const sheet = await pc.locator('.day-popup').boundingBox(); assert.ok(sheet.width >= PHONE - 1, 'a sheet across the bottom')
+  await tap(button(deciding(pc), 'Approve')); await see(pc, 'Approved. JG is on call')
+  assert.equal(await sideways(pc), 0, 'no sideways scrolling')
 })
 
 // ---------- Building the month on the calendar (#32) ----------
@@ -652,18 +675,86 @@ test("waiting requests are listed in the bar, open on the calendar, and Save wai
   await cell(pd, '2027-02-10').locator('.dn').click(); await see(pd, 'JG has this day from a swap, so it stays with them.')
 })
 
-test('a phone screen can build a month without sideways scrolling, and call takers have no Build button (#32)', async () => {
+test('a phone screen can build a month without sideways scrolling, and call takers have no Build button (#32) (phone)', async () => {
   const jg = await signIn('JG'); await month(jg, 'February 2027')
   assert.equal(await jg.getByRole('button', { name: /^Build / }).count(), 0)
-  const pc = await signIn('PC', 390); await build(pc, 'February 2027')
+  const pc = await signIn('PC', PHONE); await build(pc, 'February 2027')
   assert.equal(await pc.locator('.nav-link:has-text("Enter schedule")').count(), 0, 'Enter schedule is gone')
   await put(pc, '2027-02-02', 'TC')
-  assert.ok(await pc.evaluate(() => document.documentElement.scrollWidth) <= 390)
+  assert.equal(await sideways(pc), 0)
 })
 
-test('call takers see no scheduler pages, and a phone screen has no sideways scrolling', async () => {
+test('call takers see no scheduler pages, and a phone screen has no sideways scrolling (phone)', async () => {
   const jg = await signIn('JG')
   for (const name of ['Approvals', 'Enter schedule']) assert.equal(await jg.locator(`.nav-link:has-text("${name}")`).count(), 0)
-  const phone = await signIn('SC', 390)
-  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth) <= 390)
+  const phone = await signIn('SC', PHONE)
+  assert.equal(await sideways(phone), 0)
+})
+
+// ---------- On a phone (#53) ----------
+// The checks with (phone) in their name are the iphone run (npm run test:iphone): there they tap on an iPhone 13's screen.
+// Every other run clicks through them on a window as wide as one.
+async function onScreen(page) { // where the pop-up and the chosen day are, once the sheet has slid up and the page has scrolled
+  const where = () => page.evaluate(() => Object.fromEntries(['.day-popup', '.day.sel'].map((s) => [s, document.querySelector(s)?.getBoundingClientRect().toJSON()])))
+  for (let was = await where(), i = 0; i < 30; i++) {
+    await page.waitForTimeout(150)
+    const now = await where(); if (JSON.stringify(now) === JSON.stringify(was)) return { sheet: now['.day-popup'], day: now['.day.sel'] }
+    was = now
+  }
+  throw new Error('The pop-up never stopped moving')
+}
+
+test('signing in on a phone (phone)', async () => {
+  const page = await openApp('JG', PHONE); assert.equal(await sideways(page), 0)
+  await tap(page.getByLabel('Email', { exact: true })); await page.getByLabel('Email', { exact: true }).fill('jg@test')
+  await tap(page.getByLabel('Password')); await page.getByLabel('Password').fill('not-a-real-one')
+  await tap(button(page, 'Sign in')); await page.waitForSelector('.topbar')
+  assert.match(await page.innerText('.whoami'), /JG/); assert.equal(await page.innerText('h1'), 'December 2026')
+})
+
+test('the calendar on a phone: opens on this month, goes to the next and the one before, and never scrolls sideways (phone)', async () => {
+  const jg = await signIn('JG', PHONE)
+  assert.equal(await jg.innerText('h1'), 'December 2026'); assert.equal(await jg.locator('.day.today:not(.out)').count(), 1)
+  await tap(button(jg, 'Next month')); await jg.locator('h1', { hasText: 'January 2027' }).waitFor(); assert.equal(await sideways(jg), 0)
+  await tap(button(jg, 'Previous month')); await tap(button(jg, 'Previous month')); await jg.locator('h1', { hasText: 'November 2026' }).waitFor()
+  assert.equal(await sideways(jg), 0) // the page; the month itself still scrolls inside its box until #11
+})
+
+test('the day pop-up on a phone is a sheet across the bottom that keeps the day in view, and closes (phone)', async () => {
+  const jg = await signIn('JG', PHONE); const { width, height } = jg.viewportSize()
+  await tap(day(jg, 'Dec 30')); await see(jg, 'Wednesday, Dec 30') // the last week, which the sheet would cover
+  const { sheet, day: box } = await onScreen(jg)
+  assert.deepEqual([Math.round(sheet.left), Math.round(sheet.right), Math.round(sheet.bottom)], [0, width, height], 'across the bottom of the screen')
+  assert.ok(box.top >= 0 && box.bottom <= sheet.top, `the day shows above it (day ${box.top}–${box.bottom}, sheet from ${sheet.top})`)
+  await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
+  assert.equal(await sideways(jg), 0)
+})
+
+test('a call request sent from a phone shows red on its day (phone)', async () => {
+  const jg = await signIn('JG', PHONE); await month(jg, 'April 2027')
+  await tap(day(jg, 'Apr 20')); await tap(button(jg, 'Request call')); await see(jg, 'Call request sent')
+  await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
+  const tag = day(jg, 'Apr 20').locator('.chip.pending', { hasText: 'JG call' }); await tag.waitFor()
+  assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+})
+
+// ---------- Screenshot tour (#53) ----------
+// Not a check of the rules: pictures of the app in this browser, saved on every run to tests/screenshots/tour/<browser>/
+// so it can be looked at before merging. On GitHub, each browser's are on the run's Summary page. In the iphone run
+// they're an iPhone's screen: the calendar, the bottom sheet and the build bar.
+test('a screenshot tour of the app in this browser (#53) (phone)', async () => {
+  const iphone = BROWSER === 'iphone'; let n = 0
+  mkdirSync(TOUR, { recursive: true })
+  const snap = (page, name, { whole = true } = {}) => page.screenshot({ path: `${TOUR}${++n} ${name}.png`, fullPage: whole, animations: 'disabled' })
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC', iphone ? PHONE : undefined); await month(pc, 'April 2027')
+  await snap(pc, 'calendar')
+  if (!iphone) {
+    await tap(cell(pc, '2027-04-20').locator('.dn')); await see(pc, 'Tuesday, Apr 20'); await onScreen(pc); await snap(pc, 'day pop-up', { whole: false })
+    await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  }
+  await tap(pill(pc, 'Apr 24', 'JG call')); await deciding(pc).getByText('Fits the rules.').waitFor(); await onScreen(pc)
+  await snap(pc, iphone ? 'bottom sheet with the approval card' : 'approval card on a red tag', { whole: false })
+  await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  await build(pc, 'April 2027'); await see(pc, 'Decide this request before you can save'); await snap(pc, 'build bar')
 })
