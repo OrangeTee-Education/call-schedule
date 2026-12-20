@@ -496,7 +496,8 @@ test('the Approvals page lists waiting requests with when they were sent; each o
   const id = (await db.query("select r.id from requests r join people p on p.id = r.person_id where p.initials = 'JG'")).rows[0].id
   const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, '1 request to decide')
   assert.match(await pc.innerText('.card:has(.req-line)'), /JG call · Tue May 4\s*Sent \w{3} \w{3} \d+, /)
-  await shows(pc).click(); assert.equal(await pc.innerText('h1'), 'May 2027'); await see(pc, 'JG · call')
+  await shows(pc).click(); await deciding(pc).waitFor() // the calendar shows today's month for a moment before it moves
+  assert.equal(await pc.innerText('h1'), 'May 2027'); await see(pc, 'JG · call')
   assert.match(await pc.locator('.day.sel').getAttribute('aria-label'), /May 4/)
 
   await button(pc, 'Close').click(); await month(pc, 'January 2027'); await see(pc, 'January 2027')
