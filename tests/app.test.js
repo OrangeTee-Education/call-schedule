@@ -689,3 +689,50 @@ test('call takers see no scheduler pages, and a phone screen has no sideways scr
   const phone = await signIn('SC', PHONE)
   assert.equal(await sideways(phone), 0)
 })
+
+// ---------- On a phone (#53) ----------
+// The checks with (phone) in their name are the iphone run (npm run test:iphone): there they tap on an iPhone 13's screen.
+// Every other run clicks through them on a window as wide as one.
+async function onScreen(page) { // where the pop-up and the chosen day are, once the sheet has slid up and the page has scrolled
+  const where = () => page.evaluate(() => Object.fromEntries(['.day-popup', '.day.sel'].map((s) => [s, document.querySelector(s)?.getBoundingClientRect().toJSON()])))
+  for (let was = await where(), i = 0; i < 30; i++) {
+    await page.waitForTimeout(150)
+    const now = await where(); if (JSON.stringify(now) === JSON.stringify(was)) return { sheet: now['.day-popup'], day: now['.day.sel'] }
+    was = now
+  }
+  throw new Error('The pop-up never stopped moving')
+}
+
+test('signing in on a phone (phone)', async () => {
+  const page = await openApp('JG', PHONE); assert.equal(await sideways(page), 0)
+  await tap(page.getByLabel('Email', { exact: true })); await page.getByLabel('Email', { exact: true }).fill('jg@test')
+  await tap(page.getByLabel('Password')); await page.getByLabel('Password').fill('not-a-real-one')
+  await tap(button(page, 'Sign in')); await page.waitForSelector('.topbar')
+  assert.match(await page.innerText('.whoami'), /JG/); assert.equal(await page.innerText('h1'), 'December 2026')
+})
+
+test('the calendar on a phone: opens on this month, goes to the next and the one before, and never scrolls sideways (phone)', async () => {
+  const jg = await signIn('JG', PHONE)
+  assert.equal(await jg.innerText('h1'), 'December 2026'); assert.equal(await jg.locator('.day.today:not(.out)').count(), 1)
+  await tap(button(jg, 'Next month')); await jg.locator('h1', { hasText: 'January 2027' }).waitFor(); assert.equal(await sideways(jg), 0)
+  await tap(button(jg, 'Previous month')); await tap(button(jg, 'Previous month')); await jg.locator('h1', { hasText: 'November 2026' }).waitFor()
+  assert.equal(await sideways(jg), 0) // the page; the month itself still scrolls inside its box until #11
+})
+
+test('the day pop-up on a phone is a sheet across the bottom that keeps the day in view, and closes (phone)', async () => {
+  const jg = await signIn('JG', PHONE); const { width, height } = jg.viewportSize()
+  await tap(day(jg, 'Dec 30')); await see(jg, 'Wednesday, Dec 30') // the last week, which the sheet would cover
+  const { sheet, day: box } = await onScreen(jg)
+  assert.deepEqual([Math.round(sheet.left), Math.round(sheet.right), Math.round(sheet.bottom)], [0, width, height], 'across the bottom of the screen')
+  assert.ok(box.top >= 0 && box.bottom <= sheet.top, `the day shows above it (day ${box.top}–${box.bottom}, sheet from ${sheet.top})`)
+  await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
+  assert.equal(await sideways(jg), 0)
+})
+
+test('a call request sent from a phone shows red on its day (phone)', async () => {
+  const jg = await signIn('JG', PHONE); await month(jg, 'April 2027')
+  await tap(day(jg, 'Apr 20')); await tap(button(jg, 'Request call')); await see(jg, 'Call request sent')
+  await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
+  const tag = day(jg, 'Apr 20').locator('.chip.pending', { hasText: 'JG call' }); await tag.waitFor()
+  assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+})
