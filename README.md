@@ -150,27 +150,48 @@ Opens the app on a throwaway copy of the schedule, with a purple bar that signs 
 
 ## Checks that the rules still hold
 
-`tests/` holds automatic checks of the rules above. GitHub runs them on every pull request and after every merge to `main`, and shows a green check or a red X. To run them yourself:
+`tests/` holds automatic checks of the rules above. GitHub runs them on every pull request and after every merge to `main`, and shows a green check or a red X for each part: **rules**, **build**, and **app in chrome / firefox / webkit / iphone**.
+
+People use the schedule at work, at home and on their phones, so the app is checked in three browser engines, not just Chrome: **Chrome** (which also covers Edge, since Edge is Chrome underneath), **Firefox**, and **WebKit**, the engine inside Safari and every iPhone browser. The **iphone** run is WebKit as an iPhone 13 (390 px wide, touch, mobile), and it runs only the checks with `(phone)` in their name; those tap instead of clicking there. WebKit on Linux is close to Safari but not the same, so the app still gets a look on a real iPhone before launch (#2).
+
+Once, in the repo folder (Windows PowerShell or any terminal):
 
 ```bash
-npm test             # everything, about half a minute
-npm run test:rules   # just the rules, in the database
-npm run test:app     # just the app, in Chrome or Edge
+npm install                                  # the packages in package.json
+npx playwright-core install firefox webkit   # Playwright's own Firefox and WebKit, a few hundred MB; doesn't touch your own Firefox
 ```
 
-They build a throwaway database from `supabase/migrations/`, so they never touch the real schedule, and they use no Netlify credits. There's nothing to install beyond `npm install` and a browser. They pretend today is Dec 16, 2026, so they mean the same thing whenever they run.
+Then:
+
+```bash
+npm test               # the rules, then the app in Chrome
+npm run test:rules     # just the rules, in the database
+npm run test:firefox   # the app in Firefox: the everyday run
+npm run test:app       # the app in Chrome (or Edge, if there's no Chrome)
+npm run test:webkit    # the app in WebKit (Safari's engine)
+npm run test:iphone    # the (phone) checks, as an iPhone, in WebKit
+npm run test:browsers  # all four, one after another, with a summary of which passed
+```
+
+Run `npm run test:browsers` before pushing anything that touches pop-ups, layout or forms. To run only some checks, add a part of their name: `npm run test:firefox -- --test-name-pattern="keyboard"`.
+
+They build a throwaway database from `supabase/migrations/`, so they never touch the real schedule, and they use no Netlify credits. They pretend today is Dec 16, 2026, so they mean the same thing whenever they run.
 
 | What's checked | Where |
 | --- | --- |
 | Weekend and holiday packages, a Monday or Thursday bringing its weekend, deadlines, weekends at a month's edge, any scheduler deciding, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, what's past is past, each note for the scheduler, one request per day, counts, building and saving a month (which days it covers, the app and database agreeing on every package of 2027, private drafts, every day filled, giving away an approved day and the emails it sends, days from a swap, saving again), who can get in | `tests/rules.test.js` |
-| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, deciding from a tag on the calendar (outline, sent time, counts before and after, green, purple or gone, Next, withdrawals, the Approvals list and links, keyboard and phone), overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers, the notes on an approval card, a Monday or Thursday bringing its weekend, past days, one request per day on the vacation form, building a month (a package from one click, counts after each click, Undo, just one day, greyed-out people, approved days kept, the draft private and kept, Save and its refusals, phone) | `tests/app.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, deciding from a tag on the calendar (outline, sent time, counts before and after, green, purple or gone, Next, withdrawals, the Approvals list and links, keyboard and phone), overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers, the notes on an approval card, a Monday or Thursday bringing its weekend, past days, one request per day on the vacation form, building a month (a package from one click, counts after each click, Undo, just one day, greyed-out people, approved days kept, the draft private and kept, Save and its refusals, phone). In Chrome, Firefox and WebKit | `tests/app.test.js` |
+| On a phone, by tapping: signing in, the calendar (this month, next and previous, no sideways scrolling), the day pop-up as a sheet that keeps the day in view, sending a request, deciding, building a month. In the iphone run | `tests/app.test.js`, the checks named `(phone)` |
+| A screenshot tour in each browser: the calendar, an open day pop-up, the approval card on a red tag, the build bar (on the iPhone: the calendar, the bottom sheet and the build bar) | `tests/app.test.js`, saved to `tests/screenshots/tour/<browser>/` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
 **When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.
 
 - **Known bugs** are listed too, each with its issue number. They stay green until the bug is fixed. Then the check turns red and tells you how to make it guard the fix.
-- If a Chrome check fails, `tests/screenshots/` shows every open page. On GitHub, download them from the run's **Summary** page.
-- To watch Chrome do it, set `SHOW_BROWSER=1` first (PowerShell: `$env:SHOW_BROWSER=1`).
+- If an app check fails, `tests/screenshots/<browser>/` (e.g. `tests/screenshots/firefox/`) shows every open page.
+- Every run also saves the screenshot tour to `tests/screenshots/tour/<browser>/`, to see the app in each browser before merging.
+- On GitHub, open the pull request's **Checks** tab (or a run under **Actions**), click **Summary**, and scroll to **Artifacts**: `tour-chrome`, `tour-firefox`, `tour-webkit` and `tour-iphone` are there on every run, and `screenshots-<browser>` when a check failed in that browser. Each downloads as a zip.
+- To watch the browser do it, set `SHOW_BROWSER=1` first (PowerShell: `$env:SHOW_BROWSER=1`).
 - The check that two things can't go through at the same moment needs a real Postgres server, so it's skipped on your computer and runs on GitHub.
 
 ## Deploying
