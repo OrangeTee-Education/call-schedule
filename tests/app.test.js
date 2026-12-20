@@ -19,11 +19,12 @@ delete process.env.TEST_DATABASE_URL // the app checks always use the built-in d
 const BROWSER = process.env.BROWSER || 'chrome'
 // Each browser keeps its own pictures, so running all four doesn't wipe the ones from before.
 const SHOTS = fileURLToPath(new URL(`./screenshots/${BROWSER}/`, import.meta.url))
+const TOUR = fileURLToPath(new URL(`./screenshots/tour/${BROWSER}/`, import.meta.url))
 const PHONE = 390 // px: a phone-sized screen, as wide as an iPhone 13. In the iphone run, these pages are an iPhone 13.
 const touch = new WeakSet() // pages on a touch screen, where tap() taps
 
 let db, supabase, site, browser, address, problems, pages, now
-before(async () => { rmSync(SHOTS, { recursive: true, force: true }); browser = await openBrowser() })
+before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); browser = await openBrowser() })
 after(() => browser?.close())
 
 async function openBrowser() {
@@ -735,4 +736,25 @@ test('a call request sent from a phone shows red on its day (phone)', async () =
   await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
   const tag = day(jg, 'Apr 20').locator('.chip.pending', { hasText: 'JG call' }); await tag.waitFor()
   assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+})
+
+// ---------- Screenshot tour (#53) ----------
+// Not a check of the rules: pictures of the app in this browser, saved on every run to tests/screenshots/tour/<browser>/
+// so it can be looked at before merging. On GitHub, each browser's are on the run's Summary page. In the iphone run
+// they're an iPhone's screen: the calendar, the bottom sheet and the build bar.
+test('a screenshot tour of the app in this browser (#53) (phone)', async () => {
+  const iphone = BROWSER === 'iphone'; let n = 0
+  mkdirSync(TOUR, { recursive: true })
+  const snap = (page, name, { whole = true } = {}) => page.screenshot({ path: `${TOUR}${++n} ${name}.png`, fullPage: whole, animations: 'disabled' })
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const pc = await signIn('PC', iphone ? PHONE : undefined); await month(pc, 'April 2027')
+  await snap(pc, 'calendar')
+  if (!iphone) {
+    await tap(cell(pc, '2027-04-20').locator('.dn')); await see(pc, 'Tuesday, Apr 20'); await onScreen(pc); await snap(pc, 'day pop-up', { whole: false })
+    await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  }
+  await tap(pill(pc, 'Apr 24', 'JG call')); await deciding(pc).getByText('Fits the rules.').waitFor(); await onScreen(pc)
+  await snap(pc, iphone ? 'bottom sheet with the approval card' : 'approval card on a red tag', { whole: false })
+  await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  await build(pc, 'April 2027'); await see(pc, 'Decide this request before you can save'); await snap(pc, 'build bar')
 })
