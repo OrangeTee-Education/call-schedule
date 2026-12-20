@@ -56,6 +56,27 @@ export function packageFriday(s, holidays) {
   return null
 }
 
+// The days a call on day `s` covers: the whole weekend package (the Monday before, Fri–Sun and the Thursday after,
+// with the holiday variations) from any day in it, or just the day. `kind` 'no_call' gives just the block.
+// Mirrors public.package_days in the database; tests/rules.test.js checks the two agree on every day of 2027.
+export function packageDays(s, holidays, kind = 'call') {
+  const f = kind === 'call' ? packageFriday(s, holidays) : blockFriday(s, holidays)
+  if (!f) return [s]
+  const rule = (d) => holidays[d]?.rule ?? null
+  const out = [f, addDays(f, 1), addDays(f, 2)]
+  if (rule(addDays(f, 3)) === 'monday') out.push(addDays(f, 3))
+  if (rule(addDays(f, -1)) === 'thanksgiving') out.push(addDays(f, -1))
+  if (kind === 'call') {
+    if (rule(addDays(f, -4)) !== 'monday') out.push(addDays(f, -4)) // the Monday before, unless it's the weekend before's holiday
+    if (rule(addDays(f, 6)) === null) out.push(addDays(f, 6)) // the Thursday after, unless it's a holiday of its own
+  }
+  return [...new Set(out)].sort()
+}
+
+// The first of the month a day's schedule is built in ('YYYY-MM'): its weekend package's Friday's month, or its own.
+// Mirrors public.schedule_month.
+export const scheduleMonth = (s, holidays) => (packageFriday(s, holidays) ?? s).slice(0, 7)
+
 // Last day to ask for these days. Every day of a weekend package follows its Friday's deadline, even if it crosses
 // into another month; other days follow their own month's. Mirrors public.days_deadline in the database.
 export function daysDeadline(days, { holidays, settings }) {

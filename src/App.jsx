@@ -6,7 +6,6 @@ import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
-import ImportSchedule from './components/ImportSchedule.jsx'
 import Settings from './components/Settings.jsx'
 import { isWaiting } from './timeOff.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
@@ -21,7 +20,7 @@ async function fetchAll() {
   })
   const myId = await q(supabase.rpc('my_person_id'))
   if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests] = await Promise.all([
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves] = await Promise.all([
     q(supabase.from('people').select('*').order('initials')),
     q(supabase.from('user_roles').select('*')),
     q(supabase.from('holidays').select('*')),
@@ -32,6 +31,8 @@ async function fetchAll() {
     q(supabase.from('swaps').select('*').order('created_at', { ascending: false })),
     q(supabase.from('counts').select('*')),
     q(supabase.from('account_requests').select('*').eq('status', 'pending').order('created_at')), // empty unless a scheduler
+    q(supabase.from('month_drafts').select('*')), // only your own: a month you're building (#32)
+    q(supabase.from('month_saves').select('*').order('saved_at')),
   ])
   const peopleById = Object.fromEntries(people.map((p) => [p.id, p]))
   const rolesOf = (id) => new Set(roles.filter((r) => r.person_id === id).map((r) => r.role))
@@ -50,6 +51,8 @@ async function fetchAll() {
     swaps,
     counts,
     accountRequests,
+    drafts: Object.fromEntries(drafts.map((d) => [d.month.slice(0, 7), d])),
+    monthSaves,
   }
 }
 
@@ -59,6 +62,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
+  const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
@@ -100,6 +104,7 @@ export default function App() {
     loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
     setData(null)
     setMonth(null)
+    setBuilding(false)
     if (userId) reload()
   }, [userId, reload])
 
@@ -162,7 +167,6 @@ export default function App() {
   if (!data.me) return <AccountStatus request={data.accountRequest} email={session.user.email} onRefresh={reload} />
 
   const isScheduler = schedulerIn(data)
-  const canImport = data.myRoles.has('admin') || data.myRoles.has('call_scheduler')
   const roleLabel = data.myRoles.has('vacation_scheduler') ? ' · vacation scheduler'
     : data.myRoles.has('call_scheduler') ? ' · call scheduler' : ''
 
@@ -171,7 +175,6 @@ export default function App() {
     ['counts', 'Counts'],
     ['mine', 'My requests'],
     ...(isScheduler ? [['approvals', 'Approvals']] : []),
-    ...(canImport ? [['import', 'Enter schedule']] : []),
     ['settings', 'Settings'],
   ]
 
@@ -197,11 +200,10 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          isScheduler={isScheduler} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
+          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
-        {tab === 'import' && <ImportSchedule data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
     </div>

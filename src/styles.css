@@ -190,3 +190,33 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .side .t thead th { font-size: 11px; padding: 8px 4px; }
 .login-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .login p { margin: 0; }
+
+/* building a month (#32) */
+.build-bar { background: #eef4fc; border: 1px solid #b7cbe6; border-left: 5px solid var(--accent); border-radius: 10px; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.build-bar p { margin: 0; }
+.build-bar .todo { padding: 10px 14px; }
+.build-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+.build-head h2 { font-size: 18px; }
+.progress { font-size: 14px; }
+.last-pick { color: var(--accent-dark); font-weight: 600; }
+.banner { background: #e6f4ea; border: 1px solid #1e7a45; border-radius: 10px; padding: 10px 14px; }
+.who.draft { color: #1554b8; text-decoration: underline dashed 1px; text-underline-offset: 4px; }
+.who .was { font-size: 11px; font-weight: 500; color: var(--muted); text-decoration: line-through; letter-spacing: 0; }
+.open-slot.to-fill { color: #8a4b00; font-weight: 600; font-style: normal; background: #fff4e0; border: 1px dashed #c77700; border-radius: 6px; padding: 1px 6px; align-self: flex-start; }
+.day.out.in-build { background: #fff; }
+.day.out.in-build .dn { color: var(--muted); }
+.day.out.in-build .who.draft { color: #1554b8; }
+.day.not-build:not(.out) { background: #f1f2f4; }
+.day.not-build .who, .day.not-build .dn { color: #5f6672; }
+.built-with { font-size: 11px; color: var(--muted); font-style: italic; }
+.day.problem { box-shadow: inset 0 0 0 3px #b42318; }
+.t td.changed { background: #eef4fc; }
+.t .delta { display: block; font-size: 10.5px; font-weight: 700; color: #1554b8; line-height: 1.1; }
+.kept { gap: 2px; color: var(--muted); }
+.pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pick { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; text-align: left; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; padding: 6px 10px; cursor: pointer; color: var(--ink); }
+.pick b { min-width: 2.2em; font-size: 15px; }
+.pick:hover:not(:disabled) { border-color: var(--accent); background: #f3f7fd; }
+.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pick:disabled { cursor: not-allowed; background: #f1f2f4; color: #5f6672; border-style: dashed; }
+.pick .tag { margin-left: 6px; font-size: 11px; font-weight: 600; color: #8a1c12; background: #fdecec; border: 1px dashed #b42318; border-radius: 999px; padding: 0 6px; }
