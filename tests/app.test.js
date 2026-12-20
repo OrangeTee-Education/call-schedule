@@ -177,7 +177,8 @@ test("a waiting request holds up the month, then the approved vacation keeps tha
 
 test('a page that is out of date is still refused when saving, and shows why (#32)', async () => {
   await finishDraft('PC', '2027-05-01')
-  const pc = await signIn('PC'); await build(pc, 'May 2027'); assert.ok(await saveButton(pc).isEnabled())
+  const pc = await signIn('PC'); await build(pc, 'May 2027')
+  await see(pc, 'ready to save'); assert.ok(await saveButton(pc).isEnabled()) // the draft shows a moment after the bar does
   await askVacation(await signIn('TC'), '2027-05-05', '2027-05-05')
   await saveButton(pc).click(); await button(pc, 'Save and show everyone').click()
   await see(pc, "Nothing was saved. May 2027 isn't ready yet."); await see(pc, 'TC: vacation Wed May 5')
