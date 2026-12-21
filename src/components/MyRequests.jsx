@@ -62,8 +62,10 @@ function IncomingSwap({ swap: s, data, run, busy }) {
   }))
   return (
     <li>
-      {data.peopleById[s.from_person]?.initials} asks you to take {dayList(s.give_days)}
-      {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}
+      {s.give_days.length > 0
+        ? <>{data.peopleById[s.from_person]?.initials} asks you to take {dayList(s.give_days)}
+            {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}</>
+        : <>{data.peopleById[s.from_person]?.initials} asks you for {dayList(s.take_days)}</>}
       {s.note && <span className="muted"> · “{s.note}”</span>}
       {passed.length > 0 && <p className="heads-up">{dayList(passed)} already passed, so this swap can't go through. Decline it.</p>}
       {off.length > 0 && passed.length === 0 && (
@@ -106,7 +108,7 @@ export default function MyRequests({ data, reload }) {
             {incoming.map((s) => <IncomingSwap key={s.id} swap={s} data={data} run={run} busy={busy} />)}
             {outgoing.map((s) => (
               <li key={s.id}>
-                Waiting for {ini(s.to_person)} to confirm taking {dayList(s.give_days)}
+                Waiting for {ini(s.to_person)} to confirm {s.give_days.length > 0 ? `taking ${dayList(s.give_days)}` : `giving you ${dayList(s.take_days)}`}
                 <button className="link-btn" onClick={() => run(() => rpc('cancel_swap', { p_id: s.id }))}>Cancel</button>
               </li>
             ))}
