@@ -887,6 +887,44 @@ describe("Someone else's day is a swap, not a request (#35)", () => {
   async function swap2(from, to, take) { return confirm(to, await ask(from, to, take)) }
 })
 
+describe('Trades: one offer, both ways (#36)', () => {
+  test('nothing moves until they confirm, then both sides move together, and one record shows both', async () => {
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC', '2027-04-28': 'TC' })
+    const id = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27', '2027-04-28']) // one day for two is up to them
+    assert.deepEqual(await Promise.all(['2027-04-20', '2027-04-27', '2027-04-28'].map(onCall)), ['JG', 'TC', 'TC'])
+    await confirm('TC', id)
+    assert.deepEqual(await Promise.all(['2027-04-20', '2027-04-27', '2027-04-28'].map(onCall)), ['TC', 'JG', 'JG'])
+    assert.deepEqual(await rows('select status, give_days::text[] as give, take_days::text[] as take from swaps where id = $1', [id]),
+      [{ status: 'confirmed', give: ['2027-04-20'], take: ['2027-04-27', '2027-04-28'] }])
+  })
+  test('declined, or one side changed hands since: neither side moves', async () => {
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC' })
+    const no = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27']); await as('TC', 'respond_swap', { p_id: no, p_accept: false })
+    assert.deepEqual(await Promise.all(['2027-04-20', '2027-04-27'].map(onCall)), ['JG', 'TC'])
+    const late = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27']); await swap('TC', 'SC', ['2027-04-27'])
+    await db.exec('savepoint s'); await refused(confirm('TC', late), /The schedule changed since this swap was proposed/); await db.exec('rollback to s')
+    assert.deepEqual(await Promise.all(['2027-04-20', '2027-04-27'].map(onCall)), ['JG', 'SC'])
+  })
+  test('both are off on the day they take: only those days come off their time off', async () => {
+    await approve('PC', await request('JG', 'no_call', '2027-04-27')); await approve('PC', await request('TC', 'no_call', '2027-04-20'))
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC' })
+    const id = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27'])
+    await db.exec('savepoint s'); await refused(confirm('TC', id), /You're approved for no call Tue Apr 20/); await db.exec('rollback to s')
+    await confirm('TC', id, ['2027-04-20'])
+    assert.deepEqual(await Promise.all(['2027-04-20', '2027-04-27'].map(onCall)), ['TC', 'JG'])
+    assert.deepEqual([await daysOff('JG', 'no_call'), await daysOff('TC', 'no_call')], [[], []])
+  })
+  test('trading days inside a weekend a vacation blocks: the day given up is blocked again, the day taken opens', async () => {
+    await approve('PD', await request('TC', 'vacation', '2027-04-12', '2027-04-16'))
+    await confirmDays({ '2027-04-11': 'JG' }); await swap2('JG', 'TC', ['2027-04-11']) // TC took Sun Apr 11 on a blocked weekend
+    await confirmDays({ '2027-04-10': 'JG' })
+    const id = await offer('TC', 'JG', ['2027-04-11'], ['2027-04-10']); await confirm('JG', id)
+    assert.deepEqual(await Promise.all(['2027-04-10', '2027-04-11'].map(onCall)), ['TC', 'JG'])
+    const blocked = await daysOff('TC', 'blackout'); assert.ok(blocked.includes('2027-04-11')); assert.ok(!blocked.includes('2027-04-10'))
+  })
+  async function swap2(from, to, days) { return confirm(to, await offer(from, to, days), days) }
+})
+
 describe('Emails (#6)', () => {
   // Every email the action queued, oldest first, with the extras send-email uses.
   const mail = async () => rows("select body->>'to' as to, body->>'subject' as subject, body->>'text' as text, body->>'link' as link, body->>'reply_to' as reply_to, body->>'contact' as contact from net.sent order by id")
@@ -950,7 +988,7 @@ describe('Emails (#6)', () => {
   test('swaps: offered and cancelled to the other person, confirmed or declined to whoever offered it, confirmed to the schedulers not in it', async () => {
     await confirmDays({ '2027-04-20': 'JG', '2027-04-21': 'JG', '2027-04-27': 'TC' })
     const one = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27'])
-    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.reply_to]), [['tc@test', 'Call schedule: JG asks you to take Tue Apr 20', 'jg@test']])
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.reply_to]), [['tc@test', 'Call schedule: JG offers you a trade: Tue Apr 20 for your Tue Apr 27', 'jg@test']])
     assert.match((await mail())[0].text, /^JG asks you to take Tue Apr 20, and give JG Tue Apr 27 in return\./)
     await fresh(); await confirm('TC', one)
     assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['jg@test', 'Call schedule: TC confirmed your swap'], ['mw@test', 'Call schedule: JG and TC swapped'], ['pc@test', 'Call schedule: JG and TC swapped'], ['pd@test', 'Call schedule: JG and TC swapped']])

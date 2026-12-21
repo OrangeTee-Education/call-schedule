@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, daysBetween, todayIso } from '../dates.js'
 import { daysOff, daysOffText, daysOnCall, newlyBlocked, requestClash } from '../timeOff.js'
+import { SWAP_NAMES, swapKind, swapMoves } from '../swaps.js'
 import OwnRequest from './OwnRequest.jsx'
 
 function VacationForm({ data, reload }) {
@@ -52,27 +53,35 @@ function VacationForm({ data, reload }) {
   )
 }
 
+// Which of the three kinds of swap this is, and who ends up with what (#36).
+const SwapName = ({ swap: s }) => <span className="status">{SWAP_NAMES[swapKind(s.give_days, s.take_days)]}</span>
+const movesOf = (data, s) => swapMoves(data, { from: s.from_person, to: s.to_person, give: s.give_days, take: s.take_days })
+
 // A swap someone offered you. If you're off on one of the days, it says what you'd give up, and confirming
 // sends those days along: the database refuses a confirmation that leaves one out.
 function IncomingSwap({ swap: s, data, run, busy }) {
+  const kind = swapKind(s.give_days, s.take_days)
+  const from = data.peopleById[s.from_person]?.initials
   const off = daysOff(data, data.me.id, s.give_days)
   const passed = [...s.give_days, ...s.take_days].filter((d) => d < todayIso()) // what's past is past (#41)
   const answer = (accept) => run(() => rpc('respond_swap', {
     p_id: s.id, p_accept: accept, ...(accept && off.length > 0 && { p_give_up: off }),
   }))
   return (
-    <li>
-      {s.give_days.length > 0
-        ? <>{data.peopleById[s.from_person]?.initials} asks you to take {dayList(s.give_days)}
-            {s.take_days.length > 0 && <> and give back {dayList(s.take_days)}</>}</>
-        : <>{data.peopleById[s.from_person]?.initials} asks you for {dayList(s.take_days)}</>}
+    <li className="swap-offer">
+      <SwapName swap={s} />{' '}
+      {{
+        give: <>{from} asks you to take {dayList(s.give_days)}</>,
+        ask: <>{from} asks you for {dayList(s.take_days)}</>,
+        trade: <>{from} offers you a trade. <b>{movesOf(data, s)}</b></>,
+      }[kind]}
       {s.note && <span className="muted"> · “{s.note}”</span>}
       {passed.length > 0 && <p className="heads-up">{dayList(passed)} already passed, so this swap can't go through. Decline it.</p>}
       {off.length > 0 && passed.length === 0 && (
         <p className="heads-up">You're {daysOffText(data, data.me.id, s.give_days)}. If you confirm, you're on call {dayList(off)} and no longer off then. The rest of your time off stays.</p>
       )}
       <div className="btn-row">
-        <button className="btn primary" disabled={busy || passed.length > 0} onClick={() => answer(true)}>{off.length > 0 ? `Give up ${dayList(off)} and confirm` : 'Confirm swap'}</button>
+        <button className="btn primary" disabled={busy || passed.length > 0} onClick={() => answer(true)}>{off.length > 0 ? `Give up ${dayList(off)} and confirm` : kind === 'trade' ? 'Confirm trade' : 'Confirm swap'}</button>
         <button className="btn" disabled={busy} onClick={() => answer(false)}>Decline</button>
       </div>
     </li>
@@ -108,7 +117,7 @@ export default function MyRequests({ data, reload }) {
             {incoming.map((s) => <IncomingSwap key={s.id} swap={s} data={data} run={run} busy={busy} />)}
             {outgoing.map((s) => (
               <li key={s.id}>
-                Waiting for {ini(s.to_person)} to confirm {s.give_days.length > 0 ? `taking ${dayList(s.give_days)}` : `giving you ${dayList(s.take_days)}`}
+                <SwapName swap={s} /> Waiting for {ini(s.to_person)} to confirm. {movesOf(data, s)}
                 <button className="link-btn" onClick={() => run(() => rpc('cancel_swap', { p_id: s.id }))}>Cancel</button>
               </li>
             ))}

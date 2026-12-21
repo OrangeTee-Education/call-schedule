@@ -213,7 +213,7 @@ test('a swap onto a vacation day: both are warned, and only that day comes off',
   const mw = await signIn('MW'); await approveAll(mw)
   await month(mw, 'July 2027'); await day(mw, 'Jul 8').click()
   await mw.selectOption('.swap-box select', { label: 'JG (off)' }); await see(mw, 'JG is on vacation Thu Jul 8')
-  await button(mw, 'Offer swap').click(); await see(mw, 'Swap offered to JG')
+  await button(mw, 'Ask JG to take it').click(); await see(mw, 'Asked JG to take Thu Jul 8.')
   await refresh(jg); await tab(jg, 'My requests'); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call")
   await button(jg, 'Give up Thu Jul 8 and confirm').click(); await see(jg, "You took call Thu Jul 8")
   await month(jg, 'July 2027')
@@ -384,7 +384,7 @@ test("after a swap, the old person's call tag is gone from that day and stays on
   const jg = await signIn('JG'); await month(jg, 'March 2027'); await day(jg, 'Mar 6').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   await approveAll(await signIn('PC')); await refresh(jg); await month(jg, 'March 2027')
   assert.match(await day(jg, 'Mar 6').innerText(), /JG call/)
-  await day(jg, 'Mar 6').click(); await jg.selectOption('.swap-box select', { label: 'TC' }); await button(jg, 'Offer swap').click(); await see(jg, 'Swap offered to TC')
+  await day(jg, 'Mar 6').click(); await jg.selectOption('.swap-box select', { label: 'TC' }); await button(jg, 'Ask TC to take it').click(); await see(jg, 'Asked TC to take Sat Mar 6.')
   assert.match(await day(jg, 'Mar 6').innerText(), /JG call/, 'still there while TC has not answered')
   const tc = await signIn('TC'); await tab(tc, 'My requests'); await button(tc, 'Confirm swap').click(); await button(tc, 'Confirm swap').waitFor({ state: 'detached' })
 
@@ -670,7 +670,7 @@ test("waiting requests are listed in the bar, open on the calendar, and Save wai
   const tc = await signIn('TC'); await month(tc, 'February 2027'); await day(tc, 'Feb 9').click(); await button(tc, 'Request call').click(); await see(tc, 'Call request sent')
   await confirmDays({ '2027-02-10': 'SC' })
   const sc = await signIn('SC'); await month(sc, 'February 2027'); await day(sc, 'Feb 10').click()
-  await sc.locator('.swap-box select').selectOption({ label: 'JG' }); await button(sc, 'Offer swap').click(); await see(sc, 'Swap offered to JG')
+  await sc.locator('.swap-box select').selectOption({ label: 'JG' }); await button(sc, 'Ask JG to take it').click(); await see(sc, 'Asked JG to take Wed Feb 10.')
   const jg = await signIn('JG'); await tab(jg, 'My requests'); await button(jg, 'Confirm swap').click(); await button(jg, 'Confirm swap').waitFor({ state: 'detached' })
 
   const pd = await signIn('PD'); await build(pd, 'February 2027')
@@ -752,7 +752,7 @@ test('the menu counts the swaps waiting for your answer, and the count goes away
   const jg = await signIn('JG')
   for (const d of ['Apr 20', 'Apr 21']) {
     await month(jg, 'April 2027'); await day(jg, d).click(); await jg.selectOption('.swap-box select', { label: 'TC' })
-    await button(jg, 'Offer swap').click(); await see(jg, 'Swap offered to TC'); await refresh(jg)
+    await button(jg, 'Ask TC to take it').click(); await see(jg, 'Asked TC to take'); await refresh(jg)
   }
   assert.equal(await myRequestsTab(jg).innerText(), 'My requests', "JG's own offers wait on TC, so they don't count for JG")
 
@@ -770,15 +770,15 @@ test('the menu counts the swaps waiting for your answer, and the count goes away
 test("a day someone else has: no Request call, who has it, and Ask them to swap; it moves once they confirm (#35)", async () => {
   await confirmDays({ '2027-04-19': 'SC', '2027-04-23': 'SC', '2027-04-24': 'SC', '2027-04-25': 'SC', '2027-04-29': 'SC' })
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click()
-  await see(jg, "SC already has Fri Apr 23 – Sun Apr 25. A day someone already has can't be requested. To get it, ask SC to swap.")
+  await see(jg, "SC already has Fri Apr 23 – Sun Apr 25. A day someone already has can't be requested. To get it, swap with SC.")
   assert.equal(await jg.getByText('A call request here covers').count(), 0)
   assert.equal(await button(jg, 'Request call').count(), 0)
   assert.ok(await button(jg, 'Request no call').isEnabled(), 'no call is still yours to ask for')
   await jg.getByLabel('Just Saturday, Apr 24').check()
   assert.ok(await jg.getByLabel(/All SC's days in this package \(Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\)/).isVisible())
   mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}ask to swap.png`, animations: 'disabled' })
-  await button(jg, 'Ask SC to swap').click(); await see(jg, 'Asked SC for Sat Apr 24. It takes effect when they confirm.')
-  await tab(jg, 'My requests'); await see(jg, 'Waiting for SC to confirm giving you Sat Apr 24')
+  await button(jg, 'Ask SC for it').click(); await see(jg, 'Asked SC for Sat Apr 24. It takes effect when they confirm.')
+  await tab(jg, 'My requests'); await see(jg, 'Waiting for SC to confirm. You take Sat Apr 24.')
 
   const sc = await signIn('SC'); await see(sc, '1 swap waiting for your answer') // #29
   await tab(sc, 'My requests'); await see(sc, 'JG asks you for Sat Apr 24'); await button(sc, 'Confirm swap').click()
@@ -792,7 +792,71 @@ test('after the request deadline, a day someone has can still be asked for, up t
   await confirmDays({ '2027-01-05': 'TC' })
   const jg = await signIn('JG'); await month(jg, 'January 2027'); await day(jg, 'Jan 5').click()
   await see(jg, 'Changes now happen through swaps.')
-  await button(jg, 'Ask TC to swap').click(); await see(jg, 'Asked TC for Tue Jan 5.')
+  await button(jg, 'Ask TC for it').click(); await see(jg, 'Asked TC for Tue Jan 5.')
+})
+
+// ---------- Trades (#36) ----------
+const swapBox = (page) => page.locator('.swap-box')
+const callOn = async (page, days) => { for (const [d, who] of Object.entries(days)) assert.match(await day(page, d).getAttribute('aria-label'), new RegExp(`on call ${who}`), d) }
+
+test('a trade from your own day: pick one of theirs, both sides are spelled out, and both move once they confirm (#36)', async () => {
+  await confirmDays({ '2027-03-06': 'JG', '2027-03-13': 'TC', '2027-03-14': 'TC', '2027-03-16': 'SC' })
+  const jg = await signIn('JG'); await month(jg, 'March 2027'); await day(jg, 'Mar 6').click()
+  assert.equal(await jg.getByLabel(/^Trade for/).count(), 0, 'first choose who')
+  assert.ok(await button(jg, 'Ask someone to take it').isDisabled())
+  await jg.selectOption('.swap-box select', { label: 'TC' })
+  await see(jg, "TC takes Sat Mar 6. You don't take a day back.") // giving it away is still what happens if you change nothing
+  await jg.getByLabel("Trade for one of TC's days").check()
+  assert.ok(await button(jg, 'Offer TC this trade').isDisabled(), 'a trade needs a day back')
+  assert.equal(await swapBox(jg).getByLabel('Tue Mar 16').count(), 0, "only TC's days are listed")
+  await swapBox(jg).getByLabel('Sat Mar 13').check(); await see(jg, 'TC takes Sat Mar 6. You take Sat Mar 13.')
+  mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}trade from your own day.png`, animations: 'disabled' })
+  await button(jg, 'Offer TC this trade').click(); await see(jg, 'Trade offered to TC. TC takes Sat Mar 6. You take Sat Mar 13. Nothing changes until they confirm.')
+  await jg.waitForFunction(() => { const el = document.querySelector('.day-popup .result'); const box = el.closest('.day-popup').getBoundingClientRect(); return el.getBoundingClientRect().bottom <= box.bottom + 1 }) // in view, not below the fold
+  await callOn(jg, { 'Mar 6': 'JG', 'Mar 13': 'TC' })
+  await tab(jg, 'My requests'); await see(jg, 'Waiting for TC to confirm. TC takes Sat Mar 6. You take Sat Mar 13.')
+
+  const tc = await signIn('TC'); await tab(tc, 'My requests')
+  await see(tc, 'JG offers you a trade.'); await see(tc, 'You take Sat Mar 6. JG takes Sat Mar 13.')
+  await tc.screenshot({ path: `${TOUR}trade to confirm.png`, animations: 'disabled' })
+  await button(tc, 'Confirm trade').click(); await button(tc, 'Confirm trade').waitFor({ state: 'detached' })
+  await month(tc, 'March 2027'); await callOn(tc, { 'Mar 6': 'TC', 'Mar 13': 'JG', 'Mar 14': 'TC' })
+  const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'TC took Sat Mar 6 from JG; JG took Sat Mar 13 from TC')
+})
+
+test("a trade from their day: offer yours in return, a whole package for one day too, and going back to just asking (#36)", async () => {
+  await confirmDays({ '2027-04-20': 'SC', '2027-04-19': 'JG', '2027-04-23': 'JG', '2027-04-24': 'JG', '2027-04-25': 'JG', '2027-04-29': 'JG' })
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click()
+  await see(jg, "You take Tue Apr 20. SC doesn't get a day back.")
+  await jg.getByLabel('Trade: offer one of my days in return').check()
+  const pack = swapBox(jg).locator('.day-choices-list > div', { hasText: 'Sat Apr 24' })
+  await pack.getByLabel('All 5 of these days').check()
+  await see(jg, 'SC takes Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29. You take Tue Apr 20.')
+  await pack.getByLabel('Thu Apr 29').uncheck(); assert.equal(await pack.getByLabel('All 5 of these days').isChecked(), false)
+  await see(jg, 'SC takes Mon Apr 19, Fri Apr 23 – Sun Apr 25. You take Tue Apr 20.')
+  await jg.getByLabel('Just ask for it').check(); await see(jg, "You take Tue Apr 20. SC doesn't get a day back.") // the ticked days aren't sent
+  await button(jg, 'Ask SC for it').click(); await see(jg, 'Asked SC for Tue Apr 20.')
+  assert.deepEqual((await db.query('select give_days::text[] as give, take_days::text[] as take from swaps')).rows, [{ give: [], take: ['2027-04-20'] }])
+})
+
+test('a trade warns about time off on either side, and says so when there is nothing to trade (#36)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 27').click(); await button(jg, 'Request no call').click(); await see(jg, 'No-call request sent')
+  await approveAll(await signIn('PC')); await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC' })
+  await refresh(jg); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await jg.selectOption('.swap-box select', { label: 'TC' })
+  await jg.getByLabel("Trade for one of TC's days").check(); await swapBox(jg).getByLabel("Tue Apr 27 (you're off)").check()
+  await see(jg, "You're approved for no call Tue Apr 27. If TC confirms, you're on call and no longer off then.")
+  await jg.selectOption('.swap-box select', { label: 'PC' }); await see(jg, 'PC has no call days coming up to trade.')
+  assert.ok(await button(jg, 'Offer PC this trade').isDisabled())
+})
+
+test('offering a trade from a phone (#36) (phone)', async () => {
+  await confirmDays({ '2027-01-05': 'JG', '2027-01-12': 'TC', '2027-01-13': 'TC' })
+  const jg = await signIn('JG', PHONE); await month(jg, 'January 2027'); await tap(day(jg, 'Jan 5'))
+  await jg.selectOption('.swap-box select', { label: 'TC' }); await tap(jg.getByLabel("Trade for one of TC's days"))
+  await tap(swapBox(jg).getByLabel('Tue Jan 12')); await see(jg, 'TC takes Tue Jan 5. You take Tue Jan 12.')
+  mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}trade on a phone.png`, animations: 'disabled' })
+  await tap(button(jg, 'Offer TC this trade')); await see(jg, 'Trade offered to TC.')
+  assert.equal(await jg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0)
 })
 
 // ---------- Emails (#6) ----------

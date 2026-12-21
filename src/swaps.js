@@ -1,0 +1,24 @@
+// The three kinds of swap, in the same words everywhere (#36). "Swap" is the general word for all of them.
+//   give:  whoever offers gives a day away
+//   ask:   they ask for the other person's day (#35)
+//   trade: each takes a day from the other, in one offer with one answer
+import { dayList, packageFriday, todayIso } from './dates.js'
+
+export const SWAP_NAMES = { give: 'Give away', ask: 'Ask for', trade: 'Trade' }
+export const swapKind = (give, take) => (give.length === 0 ? 'ask' : take.length === 0 ? 'give' : 'trade')
+
+// Who ends up with what: "TC takes Sat Mar 6. You take Sat Mar 13."
+export function swapMoves(data, { from, to, give, take }) {
+  const takes = (id, days) => days.length > 0 &&
+    `${id === data.me?.id ? 'You take' : `${data.peopleById[id]?.initials ?? '?'} takes`} ${dayList(days)}.`
+  return [takes(to, give), takes(from, take)].filter(Boolean).join(' ')
+}
+
+// This person's call days still to come, one list per weekend package (or a day on its own), first day first.
+export function upcomingByPackage(data, personId) {
+  const groups = {}
+  for (const d of Object.keys(data.assignments).sort()) {
+    if (d >= todayIso() && data.assignments[d].person_id === personId) (groups[packageFriday(d, data.holidays) ?? d] ??= []).push(d)
+  }
+  return Object.values(groups).sort((a, b) => a[0].localeCompare(b[0]))
+}
