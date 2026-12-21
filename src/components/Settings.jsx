@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
 
-// Every email is on unless switched off here. Emails start once the email service is connected.
+// Every email is on unless switched off here (a missing key means on). The database checks these before each email
+// (public.email_person), so unticking one stops it straight away.
 const FOR_EVERYONE = [
-  ['decisions', 'When one of my requests is approved or denied'],
+  ['decisions', 'When one of my requests is approved or denied, or a decision on it changes'],
   ['reminder_10th', 'Reminder on the 10th that next month\'s requests are due'],
-  ['swaps', 'Swaps I\'m part of, and swaps confirmed'],
+  ['swaps', 'Swaps I\'m part of'],
 ]
 const FOR_SCHEDULERS = [
   ['new_requests', 'Each new request waiting for me'],
   ['roundup_15th', 'Round-up on the 15th of everything still waiting'],
   ['withdrawals', 'When someone asks to withdraw an approved request'],
+  ['others_swaps', 'Swaps between other people, once confirmed'],
+  ['new_accounts', 'New account requests'],
 ]
 
 export default function Settings({ data, reload }) {
@@ -32,23 +35,36 @@ export default function Settings({ data, reload }) {
       setSaved(e.message)
     }
   }
+  const box = (key, label) => (
+    <label key={key}>
+      <input type="checkbox" checked={notify[key] !== false} onChange={(e) => toggle(key, e.target.checked)} /> {label}
+    </label>
+  )
 
   return (
     <div className="stack narrow">
       <h1 className="month-title">Settings</h1>
       <div className="card">
         <h2>Email notifications</h2>
-        <p className="muted small">Emails go to {me.email ?? 'your address'}. They'll start once email sending is set up; your choices are saved now.</p>
+        <p className="muted small">Emails go to {me.email ?? 'your address'}.</p>
         <fieldset className="checks">
           <legend className="sr">Emails to receive</legend>
-          {options.map(([key, label]) => (
-            <label key={key}>
-              <input type="checkbox" checked={notify[key] !== false} onChange={(e) => toggle(key, e.target.checked)} /> {label}
-            </label>
-          ))}
+          {options.map(([key, label]) => box(key, label))}
         </fieldset>
-        {saved && <p className="muted small" role="status">{saved}</p>}
       </div>
+      <div className="card">
+        <h2>Replies</h2>
+        <fieldset className="checks">
+          <legend className="sr">Replies</legend>
+          {box('replies', 'Let people reply to my emails')}
+        </fieldset>
+        <p className="muted small">
+          {notify.replies !== false
+            ? `When something you do sends someone an email, hitting Reply writes to you. Replies go to ${me.email ?? 'your address'}.`
+            : 'Emails you cause say to contact you, but hitting Reply goes nowhere, and your address isn\'t shared.'}
+        </p>
+      </div>
+      {saved && <p className="muted small" role="status">{saved}</p>}
     </div>
   )
 }
