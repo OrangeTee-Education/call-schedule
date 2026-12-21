@@ -20,8 +20,9 @@ async function fetchAll() {
   })
   const myId = await q(supabase.rpc('my_person_id'))
   if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves] = await Promise.all([
-    q(supabase.from('people').select('*').order('initials')),
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts] = await Promise.all([
+    // Not email or notify: those are private (#6), and come from contact_details below.
+    q(supabase.from('people').select('id, initials, full_name, auth_user_id, active_from, active_to, created_at').order('initials')),
     q(supabase.from('user_roles').select('*')),
     q(supabase.from('holidays').select('*')),
     q(supabase.from('settings').select('*')),
@@ -33,6 +34,7 @@ async function fetchAll() {
     q(supabase.from('account_requests').select('*').eq('status', 'pending').order('created_at')), // empty unless a scheduler
     q(supabase.from('month_drafts').select('*')), // only your own: a month you're building (#32)
     q(supabase.from('month_saves').select('*').order('saved_at')),
+    q(supabase.rpc('contact_details')), // your own email and settings (the schedulers get everyone's)
   ])
   const peopleById = Object.fromEntries(people.map((p) => [p.id, p]))
   const rolesOf = (id) => new Set(roles.filter((r) => r.person_id === id).map((r) => r.role))
@@ -40,7 +42,7 @@ async function fetchAll() {
     people,
     peopleById,
     rolesOf,
-    me: peopleById[myId],
+    me: { ...peopleById[myId], ...contacts.find((c) => c.person_id === myId) },
     myRoles: rolesOf(myId),
     holidays: Object.fromEntries(holidays.map((h) => [h.observed_date, h])),
     settings: Object.fromEntries(settings.map((s) => [s.year, s])),
@@ -69,6 +71,11 @@ export default function App() {
   const [focus, setFocus] = useState(null) // a request to open on the calendar: { id }
   // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use. Read once, then dropped.
   const [linked, setLinked] = useState(() => window.location.hash.match(/^#request=([\w-]+)$/)?.[1] ?? null)
+  useEffect(() => { // and a link followed while the app is open (the practice outbox)
+    const follow = () => { const id = window.location.hash.match(/^#request=([\w-]+)$/)?.[1]; if (id) setLinked(id) }
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))

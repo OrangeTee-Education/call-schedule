@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline } from '../dates.js'
+import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline, sentAt } from '../dates.js'
 import { daysGivenUp, daysOff, daysOffText, daysOnCall, requestClash } from '../timeOff.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
@@ -10,6 +10,19 @@ import { isOverruler, opensFor } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
 
 const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend blocked by vacation' }
+
+// What became of a request opened from an email's link (#6) or the Approvals page, when there's nothing to do with it
+// here: someone else already decided it, or it was taken back. Null for one that's still waiting.
+export function linkedStatus(r, data) {
+  const ini = (id) => data.peopleById[id]?.initials ?? '?'
+  const whose = r.person_id === data.me?.id ? `Your ${typeLabel(r.type)} request` : `${ini(r.person_id)}'s ${typeLabel(r.type)} request`
+  const when = r.decided_at ? ` on ${sentAt(r.decided_at)}` : ''
+  if (r.status === 'withdrawn') {
+    return r.decided_by ? `${whose} was withdrawn: ${ini(r.decided_by)} released the days${when}.` : `${whose} was withdrawn, so there's nothing to decide.`
+  }
+  if (['approved', 'denied'].includes(r.status) && r.decided_by) return `${whose} was ${r.status} by ${ini(r.decided_by)}${when}.`
+  return null
+}
 
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
 // `requestId` is the request whose tag was clicked (#44): a waiting one to decide, or a decided one to overrule, shown
@@ -146,6 +159,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
           </ul>
         </section>
       )}
+      {focused && !mode && !decided && linkedStatus(focused, data) && <p className="linked-status" role="status">{linkedStatus(focused, data)}</p>}
       <div className="facts">
         <div><span className="muted">On call:</span> {a ? <b>{initials(a.person_id)}</b> : <i className="muted">Open</i>}
           {a && <span className="muted small"> ({a.source === 'confirmed' ? 'confirmed' : 'committed'})</span>}</div>

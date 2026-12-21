@@ -25,12 +25,15 @@ A small web app for the department's informal call schedule. Call takers request
 | A month being built (only its owner sees it), and saving it | `month_drafts`, `save_draft` and `save_month` in the database |
 | Requests to decide before a month can be saved, each with a button to show it on the calendar | `WaitingList.jsx` |
 | Who's off, and which requests are waiting: the app's copy of the database checks | `src/timeOff.js` |
-| Email preferences | `Settings.jsx` |
+| Email preferences, and whether people can reply to your emails | `Settings.jsx` |
+| Who gets which email, and what it says | `email_person` and the actions that call it, in `supabase/migrations/20261221000001_emails.sql` |
+| How an email looks: its link and footer | `supabase/functions/send-email/`, mirrored by `src/emailLook.js` for the practice outbox |
+| What a request opened from an email's link says when it's already decided or withdrawn | `linkedStatus` in `DayPanel.jsx` |
 | The page that confirm and reset links open | `EmailLink.jsx` |
 | Wording of the confirm and reset emails | `supabase/templates/` |
 | Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
 | Automatic checks that the rules still hold | `tests/`, run by `.github/workflows/checks.yml` |
-| The practice copy (`npm run practice`) | `scripts/practice.js`, `PracticeBar.jsx` |
+| The practice copy (`npm run practice`), and its Emails outbox | `scripts/practice.js`, `PracticeBar.jsx` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
 **Building the month (#32).** Whoever makes the schedule (PC, PD or MW) builds it on the calendar. **Build February** turns the calendar into a draft of that month, with approved call and holiday sign-ups already on it:
@@ -46,7 +49,7 @@ A small web app for the department's informal call schedule. Call takers request
 - **Save February** works once every day is filled and nothing touching the month is waiting. It asks first, listing any days that go from one person to another. Every day becomes confirmed, and everyone sees it. It can be saved on the deadline day: a request that comes in later for a day someone has can't be approved.
 - **A saved month can be built again** (**Change February**): days still to come can change, and Save runs the same checks. If another scheduler saved the month after you started a draft, the bar says so; your changes are still there.
 
-**Deciding requests (#44).** Every decision happens with the calendar in view. A scheduler clicks a red tag, and that request opens in the day's pop-up: its days outlined, when it was sent (and which came first, if others asked for the same days), the rule notes, the person's counts before and after with their row highlighted in the counts panel, an optional note, then **Approve** or **Deny** (for a request to withdraw: **Release days** or **Keep as is**). The calendar changes at once: green for call, purple for no call, an approved vacation moves to the bottom of the box, a denied request disappears. **Next** opens the next request waiting for you. PD and MW can click a green or purple tag to overrule it. Without a mouse: open the day, and its requests are buttons in the pop-up. A link ending in `#request=<id>` opens a request on the calendar too; the Approvals page and the emails (#6) use it.
+**Deciding requests (#44).** Every decision happens with the calendar in view. A scheduler clicks a red tag, and that request opens in the day's pop-up: its days outlined, when it was sent (and which came first, if others asked for the same days), the rule notes, the person's counts before and after with their row highlighted in the counts panel, an optional note, then **Approve** or **Deny** (for a request to withdraw: **Release days** or **Keep as is**). The calendar changes at once: green for call, purple for no call, an approved vacation moves to the bottom of the box, a denied request disappears. **Next** opens the next request waiting for you. PD and MW can click a green or purple tag to overrule it. Without a mouse: open the day, and its requests are buttons in the pop-up. A link ending in `#request=<id>` opens a request on the calendar too, after signing in if need be; the Approvals page and the emails (#6) use it. If someone else already decided it, or it was withdrawn, the pop-up says so.
 
 The calendar opens on the current month. If you move to another month, it stays there while you look at other pages; a refresh or a new sign-in goes back to the current one.
 
@@ -123,8 +126,37 @@ Their links open a page in the app with a button, and only the button uses up th
 
 **Everything else** goes through the `send-email` Edge Function. In the database, `select public.send_email('someone@example.com', 'Subject', 'Message');` queues one email. Nobody using the website can call it, and the function refuses any call without the secret that the database made for itself.
 - Deploy the function with `verify_jwt` off; it does its own check.
+- It takes three optional extras: `link` (`#request=<id>`: the email's link then says "Open it on the calendar" and opens that request), `reply_to` (one address) and `contact` (initials, for the footer).
 - It needs one Edge Function secret, `RESEND_API_KEY`: a Resend key with **Sending access** only, limited to `mail.orangeteelabs.com`.
 - To see what happened to an email, look at **Emails** in Resend, or the function's logs in Supabase.
+
+### Emails about requests, decisions and swaps (#6)
+
+The heart of the app: someone sends a request on the calendar, and that emails the schedulers. A scheduler taps the link, the request opens on the calendar, and deciding it emails the requester right away. Any later change to that decision emails them too. No daily digest: there are few, and they matter now.
+
+| When | Who is emailed | Setting that switches it off |
+| --- | --- | --- |
+| A request is sent (call, no call, vacation) | PC, PD and MW, except the requester: who, what, the whole package, the note, the rule notes the scheduler will see, and when it was sent | Each new request waiting for me |
+| A request is approved or denied | The requester, with the scheduler's note | When one of my requests is approved or denied |
+| A decision is overruled | The requester (what changed, and who changed it), and the scheduler whose decision it was | the same |
+| Someone asks to withdraw an approved request | The schedulers, except the requester | When someone asks to withdraw an approved request |
+| Its days are released, or kept | The requester | When one of my requests is approved or denied |
+| A swap is offered, or cancelled | The other person | Swaps I'm part of |
+| A swap is confirmed or declined | Whoever offered it | the same |
+| A swap is confirmed | The schedulers who aren't in it | Swaps between other people, once confirmed |
+| Someone signs up and files an account request | The schedulers | New account requests |
+| An account request is approved | The new person, at the address they signed up with | none: it's a one-off |
+| A month is saved that gives away someone's approved days (#32) | That person, and whoever approved the request | When one of my requests is approved or denied |
+
+Not emailed, on purpose: a receipt for your own request (the calendar shows it in red at once); a request still waiting that's taken back; an "already handled" note to the other schedulers (the link shows who decided it); a denied account request. Nobody is emailed about their own action. Subjects start with `Call schedule:`.
+
+- **One helper.** Every app email goes through `public.email_person`, which sends only if the person has an address and hasn't unticked that email in Settings. Each action calls it itself, so fixing data in the SQL editor emails nobody.
+- **A failed email never blocks an action.** If an email can't be put together or queued, the action still goes through, and the problem is kept in `email_problems` (read it in the SQL editor). Whether Resend delivered it shows in Resend's **Emails** page.
+- **Replies.** Hitting Reply writes to whoever caused the email (the scheduler who decided, or the person who asked), if they've left **Let people reply to my emails** on in Settings. It's on unless they untick it. With it off, the email says to contact them, and their address isn't shared.
+- **Email addresses are private.** A person's `email` and `notify` in `people` can be read only by that person and the schedulers (`contact_details()`); everything else in `people` is readable by everyone. The audit log's rows for `people` and `account_requests` are for the schedulers too, since they hold whole rows.
+- **Safety switch, until launch.** While it's on, every app email goes to MW's address instead, with `[for PC]` (whoever it was for) at the start of the subject and no reply-to, so nothing reaches a colleague by accident. The migration turns it **on**. Turning it off is a launch step (#2), in the SQL editor: `update public.email_safety set send_all_to = null;` Supabase's own sign-up and password emails aren't affected.
+- **Trying it without emailing anyone.** `npm run practice` has an **Emails** button in the purple bar: every email the app would have sent, to whom, and how it looks, with links that open the request in the practice copy. The checks read the same outbox (`net.sent`).
+- **Putting it live** (only with Matt's go-ahead): deploy the updated `send-email` first (its extras are optional, so nothing breaks), then apply the migration, which turns the safety switch on before any action can email.
 
 ## Staying up to date
 
@@ -179,10 +211,10 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 
 | What's checked | Where |
 | --- | --- |
-| Weekend and holiday packages, a Monday or Thursday bringing its weekend, deadlines, weekends at a month's edge, any scheduler deciding, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, what's past is past, each note for the scheduler, one request per day, counts, building and saving a month (which days it covers, the app and database agreeing on every package of 2027, private drafts, every day filled, giving away an approved day and the emails it sends, days from a swap, saving again), who can get in | `tests/rules.test.js` |
-| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, deciding from a tag on the calendar (outline, sent time, counts before and after, green, purple or gone, Next, withdrawals, the Approvals list and links, keyboard and phone), overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers, the notes on an approval card, a Monday or Thursday bringing its weekend, past days, one request per day on the vacation form, building a month (a package from one click, counts after each click, Undo, just one day, greyed-out people, approved days kept, the draft private and kept, Save and its refusals, phone). In Chrome, Firefox and WebKit | `tests/app.test.js` |
+| Weekend and holiday packages, a Monday or Thursday bringing its weekend, deadlines, weekends at a month's edge, any scheduler deciding, nobody deciding their own, overruling, blocked weekends, no call on a day off, waiting requests first, swaps, what's past is past, each note for the scheduler, one request per day, counts, building and saving a month (which days it covers, the app and database agreeing on every package of 2027, private drafts, every day filled, giving away an approved day and the emails it sends, days from a swap, saving again), every email (#6: who gets it, what it says, its link and reply-to, Settings switching it off, nothing about your own action, the safety switch, a failed email not blocking anything, addresses kept private), who can get in | `tests/rules.test.js` |
+| The same things as people see them: warnings, buttons that stay off, the calendar, requesting, deciding from a tag on the calendar (outline, sent time, counts before and after, green, purple or gone, Next, withdrawals, the Approvals list and links, keyboard and phone), overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers, the notes on an approval card, a Monday or Thursday bringing its weekend, past days, one request per day on the vacation form, building a month (a package from one click, counts after each click, Undo, just one day, greyed-out people, approved days kept, the draft private and kept, Save and its refusals, phone), emails (#6: a link opening its request after signing in, a link to one already decided or withdrawn, Settings and the reply checkbox, the practice outbox). In Chrome, Firefox and WebKit | `tests/app.test.js` |
 | On a phone, by tapping: signing in, the calendar (this month, next and previous, no sideways scrolling), the day pop-up as a sheet that keeps the day in view, sending a request, deciding, building a month. In the iphone run | `tests/app.test.js`, the checks named `(phone)` |
-| A screenshot tour in each browser: the calendar, an open day pop-up, the approval card on a red tag, the build bar (on the iPhone: the calendar, the bottom sheet and the build bar) | `tests/app.test.js`, saved to `tests/screenshots/tour/<browser>/` |
+| A screenshot tour in each browser: the calendar, an open day pop-up, the approval card on a red tag, the build bar (on the iPhone: the calendar, the bottom sheet and the build bar), and the email pictures (#6): the practice outbox, a link before and after signing in, a link to a request already decided, Settings | `tests/app.test.js`, saved to `tests/screenshots/tour/<browser>/` |
 | The throwaway database and the stand-in for Supabase | `tests/support/` |
 
 **When you change a rule, change its check in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.
@@ -215,5 +247,5 @@ The app is built for its own address (e.g. `call.orangeteelabs.com`). To serve i
 
 ## Not built yet
 
-- Emails about requests and decisions (#6) and the monthly reminders (#7). Sending works and preferences are saved, but nothing triggers these yet.
+- The monthly reminders (#7): the reminder on the 10th and the round-up on the 15th. Their Settings boxes are saved, but nothing sends them yet.
 - Schedule optimizer (Phase 4) and the admin fairness-statistics view.

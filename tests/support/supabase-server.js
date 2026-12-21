@@ -31,12 +31,20 @@ export async function startSupabase(db, now) { // now() is the time the checks p
       return { access_token: `${b64({ alg: 'none' })}.${b64({ sub: u.id, exp })}.test`, token_type: 'bearer', expires_in: 86400, expires_at: exp, refresh_token: 'test', user: { ...u, aud: 'authenticated' } }
     }
     if (url.pathname.includes('/rpc/')) return callAs(db, userId, name, body)
+    // The practice copy's outbox (#6): every email the app would have sent. Nothing is sent from here.
+    if (url.pathname === '/practice/outbox') {
+      const { rows } = await db.query("select id, body from net.sent order by id desc")
+      return rows.map((r) => ({ id: r.id, ...r.body }))
+    }
     if (!/^\w+$/.test(name)) throw new Error(`Unexpected table ${name}`)
     const order = url.searchParams.get('order')?.match(/^(\w+)(\.desc)?/)
     const where = url.searchParams.get('status') === 'eq.pending' ? "where status = 'pending'" : ''
     await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ''])
     await db.exec(`set local role ${userId ? 'authenticated' : 'anon'}`)
-    const { rows } = await db.query(`select coalesce(json_agg(t), '[]')::text as value from (select * from public.${name} ${where} ${order ? `order by ${order[1]} ${order[2] ? 'desc' : ''}` : ''}) t`)
+    // Like Supabase, only the columns asked for, so a column that isn't readable (people.email, #6) is refused.
+    const asked = url.searchParams.get('select') ?? '*'
+    const columns = asked === '*' ? '*' : asked.split(',').map((c) => c.trim()).filter((c) => /^\w+$/.test(c)).join(', ')
+    const { rows } = await db.query(`select coalesce(json_agg(t), '[]')::text as value from (select ${columns} from public.${name} ${where} ${order ? `order by ${order[1]} ${order[2] ? 'desc' : ''}` : ''}) t`)
     return JSON.parse(rows[0].value)
   }
 
