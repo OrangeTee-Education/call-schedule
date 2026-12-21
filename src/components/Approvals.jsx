@@ -145,8 +145,10 @@ export default function Approvals({ data, reload, openRequest }) {
         {recentSwaps.length === 0 ? <p className="muted small">No swaps yet.</p> : (
           <ul className="plain">
             {recentSwaps.map((s) => (
-              <li key={s.id}>{ini(s.to_person)} took {dayList(s.give_days)} from {ini(s.from_person)}
-                {s.take_days.length > 0 && <>; {ini(s.from_person)} took {dayList(s.take_days)} back</>}
+              <li key={s.id}>{[
+                  s.give_days.length > 0 && `${ini(s.to_person)} took ${dayList(s.give_days)} from ${ini(s.from_person)}`,
+                  s.take_days.length > 0 && `${ini(s.from_person)} took ${dayList(s.take_days)} ${s.give_days.length > 0 ? 'back' : `from ${ini(s.to_person)}`}`,
+                ].filter(Boolean).join('; ')}
                 <span className="muted small"> · {new Date(s.responded_at).toLocaleDateString()}</span></li>
             ))}
           </ul>

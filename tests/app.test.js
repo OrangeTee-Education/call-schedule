@@ -357,6 +357,8 @@ test("MW's own request waits for PC, and an approved vacation has no way to take
 })
 
 test('a Monday-holiday weekend shows the Monday before it, on the calendar and in the pop-up (#45)', async () => {
+  // MW signed up for the Fourth of July weekend. Opened up here, all but its Monday before, so JG could ask for it (#35).
+  await db.query("delete from assignments where day between '2027-07-02' and '2027-07-08'")
   const jg = await signIn('JG'); await month(jg, 'June 2027'); assert.match(await day(jg, 'Jun 28').getAttribute('aria-label'), /on call MW/)
   await month(jg, 'July 2027'); await day(jg, 'Jul 3').click()
   await see(jg, 'A call request here covers Fri Jul 2 – Mon Jul 5, Thu Jul 8. MW already has Mon Jun 28 and keeps it.')
@@ -401,6 +403,9 @@ test("after a swap, the old person's call tag is gone from that day and stays on
 })
 
 test('a weekend day shows what each kind of request covers, and those are the days it saves (#37)', async () => {
+  // The holiday weekends here are signed up for. Opened up, all but the Mondays someone keeps, so they can be asked for (#35).
+  await db.query(`delete from assignments where day between '2027-06-18' and '2027-06-24' or day between '2027-09-03' and '2027-09-09'
+    or day between '2027-11-22' and '2027-12-02'`)
   const jg = await signIn('JG'); const pc = await signIn('PC')
   const saved = async (who, type, date) => dayList((await db.query(
     'select days::text[] as days from requests r join people p on p.id = r.person_id where p.initials = $1 and r.type = $2 and $3 = any (r.days)', [who, type, date])).rows[0].days)
@@ -759,6 +764,35 @@ test('the menu counts the swaps waiting for your answer, and the count goes away
   await button(tc, 'Decline').click()
   await myRequestsTab(tc).locator('.badge').waitFor({ state: 'detached' })
   assert.equal(await myRequestsTab(tc).innerText(), 'My requests')
+})
+
+// ---------- Someone else's day is a swap, not a request (#35) ----------
+test("a day someone else has: no Request call, who has it, and Ask them to swap; it moves once they confirm (#35)", async () => {
+  await confirmDays({ '2027-04-19': 'SC', '2027-04-23': 'SC', '2027-04-24': 'SC', '2027-04-25': 'SC', '2027-04-29': 'SC' })
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 24').click()
+  await see(jg, "SC already has Fri Apr 23 – Sun Apr 25. A day someone already has can't be requested. To get it, ask SC to swap.")
+  assert.equal(await jg.getByText('A call request here covers').count(), 0)
+  assert.equal(await button(jg, 'Request call').count(), 0)
+  assert.ok(await button(jg, 'Request no call').isEnabled(), 'no call is still yours to ask for')
+  await jg.getByLabel('Just Saturday, Apr 24').check()
+  assert.ok(await jg.getByLabel(/All SC's days in this package \(Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\)/).isVisible())
+  mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}ask to swap.png`, animations: 'disabled' })
+  await button(jg, 'Ask SC to swap').click(); await see(jg, 'Asked SC for Sat Apr 24. It takes effect when they confirm.')
+  await tab(jg, 'My requests'); await see(jg, 'Waiting for SC to confirm giving you Sat Apr 24')
+
+  const sc = await signIn('SC'); await see(sc, '1 swap waiting for your answer') // #29
+  await tab(sc, 'My requests'); await see(sc, 'JG asks you for Sat Apr 24'); await button(sc, 'Confirm swap').click()
+  await button(sc, 'Confirm swap').waitFor({ state: 'detached' })
+  await refresh(jg); await month(jg, 'April 2027')
+  for (const [d, who] of [['Apr 23', 'SC'], ['Apr 24', 'JG'], ['Apr 25', 'SC']]) assert.match(await day(jg, d).getAttribute('aria-label'), new RegExp(`on call ${who}`), d)
+  const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'JG took Sat Apr 24 from SC')
+})
+
+test('after the request deadline, a day someone has can still be asked for, up to the day itself (#35)', async () => {
+  await confirmDays({ '2027-01-05': 'TC' })
+  const jg = await signIn('JG'); await month(jg, 'January 2027'); await day(jg, 'Jan 5').click()
+  await see(jg, 'Changes now happen through swaps.')
+  await button(jg, 'Ask TC to swap').click(); await see(jg, 'Asked TC for Tue Jan 5.')
 })
 
 // ---------- Emails (#6) ----------

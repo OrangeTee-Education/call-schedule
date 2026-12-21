@@ -35,6 +35,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const [busy, setBusy] = useState(false)
   const [swapTo, setSwapTo] = useState('')
   const [swapScope, setSwapScope] = useState('day')
+  const [askScope, setAskScope] = useState('day')
   const [decided, setDecided] = useState(false) // the clicked request was just decided here
   const doneRef = useRef(null)
   const focused = requestId ? data.requests.find((r) => r.id === requestId) : null
@@ -89,6 +90,16 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const myPackageDays = pkg.whole.filter((d) => data.assignments[d]?.person_id === me?.id && d >= todayIso())
 
   const swapDays = swapScope === 'day' ? [day] : myPackageDays
+
+  // #35: a day someone else holds is theirs. A call request can't include it: getting it is a swap with them.
+  const heldByOthers = me ? covers('call').filter((d) => data.assignments[d] && data.assignments[d].person_id !== me.id) : []
+  const holders = [...new Set(heldByOthers.map((d) => data.assignments[d].person_id))] // not Object.groupBy: older iPhones lack it
+  const heldText = holders.map((id) => `${initials(id)} already has ${dayList(heldByOthers.filter((d) => data.assignments[d].person_id === id))}`).join('; ')
+  // Whoever has this day, if it isn't you: you can ask them for it, up to the day itself, after the deadline too.
+  const holder = me && a && a.person_id !== me.id && !passed && !requestId ? a.person_id : null
+  const holderDays = holder ? pkg.whole.filter((d) => data.assignments[d]?.person_id === holder && d >= todayIso()) : []
+  const askDays = askScope === 'day' || holderDays.length < 2 ? [day] : holderDays
+  const askOff = holder ? daysOffText(data, me.id, askDays) : ''
   const swapOff = swapTo ? daysOffText(data, swapTo, swapDays) : ''
 
   // The button just used is often gone by now, so hand keyboard users the Done button.
@@ -120,6 +131,13 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
     p_take: [],
     p_note: note || null,
   }), `Swap offered to ${initials(swapTo)}. It takes effect when they confirm.`)
+
+  const ask = () => act(() => rpc('propose_swap', {
+    p_to: holder,
+    p_give: [],
+    p_take: askDays,
+    p_note: note || null,
+  }), `Asked ${initials(holder)} for ${dayList(askDays)}. It takes effect when they confirm.`)
 
   const noteField = (
     <label className="small">Note (optional)
@@ -173,7 +191,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
         {off.length > 0 && (
           <div><span className="muted">Off:</span> {off.map((u) => `${initials(u.person_id)} (${REASON[u.reason]})`).join(', ')}</div>
         )}
-        {canRequest && pkg.whole.length > 1 && (leftover
+        {canRequest && heldByOthers.length === 0 && pkg.whole.length > 1 && (leftover
           ? <div className="muted small">{weekendHas} {weekendHas.includes(' and ') ? 'have' : 'has'} the weekend of {short(friday)}, so a call request here is just {short(day)}.</div>
           : <div className="muted small">A call request here covers {dayList(covers('call'))}.{kept.map((d) => ` ${initials(data.assignments[d].person_id)} already has ${short(d)} and keeps it.`)}</div>)}
         {canRequest && pkg.whole.length > 1 && <div className="muted small">A no-call request covers {dayList(covers('no_call'))}.</div>}
@@ -202,10 +220,14 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
         <>
           {noteField}
           <div className="btn-row">
-            <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>
+            {heldByOthers.length === 0 && <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>}
             <button className="btn" disabled={busy || noCallClash.length > 0 || onCallThen.length > 0} onClick={() => request('no_call')}>Request no call</button>
           </div>
-          {callClash.length > 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
+          {heldByOthers.length > 0 && (
+            <p className="small held">{heldText}. A day someone already has can't be requested.
+              {holder ? ` To get it, ask ${initials(holder)} to swap.` : ' To get one, click it and ask whoever has it to swap.'}</p>
+          )}
+          {callClash.length > 0 && heldByOthers.length === 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
           {noCallClash.length > 0 && <p className="small">You can't request no call here because it would include {dayList(noCallClash)}, which you already have a request for.</p>}
           {onCallThen.length > 0 && <p className="small">To request no call here, swap your call on {dayList(onCallThen)} with someone first.</p>}
           <p className="muted small">Requests for {closing} close {long(deadline)}.</p>
@@ -235,6 +257,23 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
           {swapOff && <p className="heads-up">{initials(swapTo)} is {swapOff}. You can still ask. If they confirm, they're on call and no longer off then.</p>}
           {!canRequest && noteField}
           <button className="btn" disabled={busy || !swapTo} onClick={swap}>Offer swap</button>
+        </div>
+      )}
+
+      {holder && (
+        <div className="swap-box">
+          <h3>Ask {initials(holder)} to swap</h3>
+          {holderDays.length > 1 && (
+            <fieldset className="radios">
+              <legend className="small">Days</legend>
+              <label><input type="radio" checked={askScope === 'day'} onChange={() => setAskScope('day')} /> Just {long(day)}</label>
+              <label><input type="radio" checked={askScope === 'all'} onChange={() => setAskScope('all')} /> All {initials(holder)}'s days in this package ({dayList(holderDays)})</label>
+            </fieldset>
+          )}
+          <p className="muted small">{initials(holder)} gets an email and confirms or declines. Nothing changes until they confirm.</p>
+          {askOff && <p className="heads-up">You're {askOff}. If {initials(holder)} confirms, you're on call and no longer off then.</p>}
+          {!canRequest && noteField}
+          <button className="btn" disabled={busy} onClick={ask}>Ask {initials(holder)} to swap</button>
         </div>
       )}
 
