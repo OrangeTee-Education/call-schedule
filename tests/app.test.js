@@ -738,6 +738,29 @@ test('a call request sent from a phone shows red on its day (phone)', async () =
   assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
 })
 
+// ---------- A swap waiting for you (#29) ----------
+const myRequestsTab = (page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^My requests/ })
+
+test('the menu counts the swaps waiting for your answer, and the count goes away once you answer (#29)', async () => {
+  await confirmDays({ '2027-04-20': 'JG', '2027-04-21': 'JG' })
+  const tc = await signIn('TC'); assert.equal(await myRequestsTab(tc).innerText(), 'My requests', 'nothing waiting yet')
+  const jg = await signIn('JG')
+  for (const d of ['Apr 20', 'Apr 21']) {
+    await month(jg, 'April 2027'); await day(jg, d).click(); await jg.selectOption('.swap-box select', { label: 'TC' })
+    await button(jg, 'Offer swap').click(); await see(jg, 'Swap offered to TC'); await refresh(jg)
+  }
+  assert.equal(await myRequestsTab(jg).innerText(), 'My requests', "JG's own offers wait on TC, so they don't count for JG")
+
+  await refresh(tc)
+  assert.match(await myRequestsTab(tc).innerText(), /^My requests\s*2/); await see(tc, '2 swaps waiting for your answer')
+  mkdirSync(TOUR, { recursive: true }); await tc.screenshot({ path: `${TOUR}swaps waiting in the menu.png`, animations: 'disabled' })
+  await tab(tc, 'My requests'); await button(tc, 'Confirm swap').first().click()
+  await myRequestsTab(tc).getByText('1 swap waiting for your answer').waitFor()
+  await button(tc, 'Decline').click()
+  await myRequestsTab(tc).locator('.badge').waitFor({ state: 'detached' })
+  assert.equal(await myRequestsTab(tc).innerText(), 'My requests')
+})
+
 // ---------- Emails (#6) ----------
 const userOf = async (who) => (await db.query('select auth_user_id from people where initials = $1', [who])).rows[0].auth_user_id
 const snapEmail = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}email - ${name}.png`, fullPage: true, animations: 'disabled' }) }

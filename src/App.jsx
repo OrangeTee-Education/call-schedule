@@ -152,6 +152,8 @@ export default function App() {
     return data.requests.filter((r) => isWaiting(r) && canDecide(r, data)).length
       + data.accountRequests.length
   }, [data])
+  // Swaps someone offered you, waiting for your answer (#29). One whose days have passed still needs you to decline it.
+  const swapsCount = data?.me ? data.swaps.filter((s) => s.to_person === data.me.id && s.status === 'proposed').length : 0
 
   // Drop the one-time link from the address bar, so a refresh or bookmark doesn't bring it back.
   function closeEmailLink() {
@@ -196,6 +198,11 @@ export default function App() {
                 aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
                 {label}
                 {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
+                {key === 'mine' && swapsCount > 0 && (
+                  <span className="badge" title={`${swapsCount} swap${swapsCount > 1 ? 's' : ''} waiting for your answer`}>
+                    {swapsCount}<span className="sr"> swap{swapsCount > 1 ? 's' : ''} waiting for your answer</span>
+                  </span>
+                )}
               </button>
             ))}
           </nav>
