@@ -1,4 +1,6 @@
 // Sends one email through Resend. Only the database calls this (public.send_email in supabase/migrations/).
+// Optional extras (#6): link ('#request=<id>', so the email's link opens that request on the calendar), reply_to (one
+// address: Reply then reaches the person who caused the email) and contact (their initials, for the footer).
 //
 // Closed to the public: every call must carry the secret that the database made for itself and keeps in its Vault.
 // The function asks the database whether the secret matches, so nobody ever has to copy it anywhere.
@@ -10,6 +12,7 @@ const FROM = 'Anesthesia Schedule <anesthesia-schedule@mail.orangeteelabs.com>'
 const APP_URL = 'https://call.orangeteelabs.com/'
 
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status })
+const isAddress = (s: unknown) => typeof s === 'string' && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -30,17 +33,26 @@ Deno.serve(async (req: Request) => {
   try {
     if (!(await callerIsDatabase(req.headers.get('x-send-email-secret')))) return reply(401, { error: 'Not allowed' })
 
-    const { to, subject, text } = await req.json().catch(() => ({}))
-    if (typeof to !== 'string' || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to)) return reply(400, { error: 'to must be one email address' })
+    const { to, subject, text, link, reply_to, contact } = await req.json().catch(() => ({}))
+    if (!isAddress(to)) return reply(400, { error: 'to must be one email address' })
     if (typeof subject !== 'string' || !subject.trim() || /[\r\n]/.test(subject)) return reply(400, { error: 'subject must be one line of text' })
     if (typeof text !== 'string' || !text.trim()) return reply(400, { error: 'text is missing' })
+    // The extras are optional (#6), so callers that send only to, subject and text keep working.
+    if (link != null && (typeof link !== 'string' || !/^#request=[0-9a-f-]{36}$/.test(link))) return reply(400, { error: 'link must be #request=<id>' })
+    if (reply_to != null && !isAddress(reply_to)) return reply(400, { error: 'reply_to must be one email address' })
+    if (contact != null && (typeof contact !== 'string' || !/^[A-Z]{2,3}$/.test(contact))) return reply(400, { error: 'contact must be initials' })
 
     const apiKey = Deno.env.get('RESEND_API_KEY')
     if (!apiKey) return reply(500, { error: 'RESEND_API_KEY is not set' })
 
-    // Plain text in, plain text and simple HTML out. A blank line starts a new paragraph.
+    // Plain text in, plain text and simple HTML out. A blank line starts a new paragraph. No colors, logos or tables,
+    // so it gets past workplace filters and reads well on a phone. src/emailLook.js shows the same in the practice outbox.
     const paragraphs = text.trim().split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('\n')
-    const noReply = "This address only sends email, so please don't reply."
+    const url = APP_URL + (link ?? '')
+    const linkText = link ? 'Open it on the calendar' : 'Open the Call Schedule'
+    const footer = reply_to ? `Reply to this email to reach ${contact ?? 'them'}.`
+      : contact ? `This address only sends email. To talk it over, contact ${contact}.`
+      : "This address only sends email, so please don't reply."
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -48,8 +60,9 @@ Deno.serve(async (req: Request) => {
         from: FROM,
         to: [to],
         subject: subject.trim(),
-        text: `${text.trim()}\n\nOpen the Call Schedule: ${APP_URL}\n\n${noReply}`,
-        html: `${paragraphs}\n<p><a href="${APP_URL}">Open the Call Schedule</a></p>\n<p>${noReply}</p>`,
+        ...(reply_to && { reply_to }),
+        text: `${text.trim()}\n\n${linkText}: ${url}\n\n${footer}`,
+        html: `${paragraphs}\n<p><a href="${url}">${linkText}</a></p>\n<p>${escapeHtml(footer)}</p>`,
       }),
     })
     const result = await res.json().catch(() => ({}))
