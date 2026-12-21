@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { long, short, dayList, monthName, todayIso } from '../dates.js'
 import { daysOff, daysOffText } from '../timeOff.js'
+import { postCallAfter, postCallText } from '../postCall.js'
 import { swapKind, swapMoves, upcomingByPackage } from '../swaps.js'
+
+const lower = (s) => s[0].toLowerCase() + s.slice(1)
 
 // Swapping from the day pop-up (#36). On your own day: give it away, or trade it for one of theirs. On someone else's
 // day: just ask for it, or offer one of yours in return. `holder` is whoever has the day, and `pkg` its whole package.
@@ -31,6 +34,9 @@ export default function SwapBox({ data, day, holder, pkg, note, noteField, busy,
   // Taking a call ends time off on that day, whichever of you it is.
   const theyreOff = other ? daysOffText(data, other, give) : ''
   const imOff = daysOffText(data, me.id, take)
+  // Post-call (#60), judged on who has what after the swap. A warning: the two of you decide.
+  const theyrePostCall = other ? postCallText(postCallAfter(data, other, give, take), ini) : ''
+  const imPostCall = postCallText(postCallAfter(data, me.id, take, give))
 
   const send = () => act(() => rpc('propose_swap', { p_to: other, p_give: give, p_take: take, p_note: note || null }),
     `${{
@@ -74,6 +80,8 @@ export default function SwapBox({ data, day, holder, pkg, note, noteField, busy,
       )}
       {theyreOff && <p className="heads-up">{ini} is {theyreOff}. You can still ask. If they confirm, they're on call and no longer off then.</p>}
       {imOff && <p className="heads-up">You're {imOff}. If {ini} confirms, you're on call and no longer off then.</p>}
+      {theyrePostCall && <p className="heads-up">After this swap: {theyrePostCall}. You can still ask, and {ini} decides.</p>}
+      {imPostCall && <p className="heads-up">After this swap: {lower(imPostCall)}. You can still ask.</p>}
       {ready && (
         <p className="moves"><b>{swapMoves(data, { from: me.id, to: other, give, take })}</b>
           {kind === 'give' && " You don't take a day back."}{kind === 'ask' && ` ${ini} doesn't get a day back.`}</p>

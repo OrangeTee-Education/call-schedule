@@ -4,8 +4,10 @@
 import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
+import { fillMonth } from './support/fill.js'
 import { packageDays, scheduleMonth } from '../src/dates.js'
 import { monthDays } from '../src/build.js'
+import { postCallAfter } from '../src/postCall.js'
 
 let db, user, person
 before(async () => {
@@ -29,17 +31,10 @@ const withdraw = (who, id) => as(who, 'withdraw_request', { p_id: id })
 // Straight onto the schedule as confirmed days, without any checks: for setting up a check.
 const confirmDays = (days) => Promise.all(Object.entries(days).map(([d, who]) => db.query("insert into assignments (day, person_id, source) values ($1, $2, 'confirmed') on conflict (day) do update set person_id = excluded.person_id, source = 'confirmed', updated_at = now()", [d, person[who]])))
 // Save a month the way the calendar does (#32). `days` are the days changed ({ day: initials }); with `fill`, every
-// other open day gets someone who isn't off then, the way a scheduler would finish the month.
-const FILLERS = ['TC', 'SC', 'PD', 'MW', 'PC', 'JG']
+// other open day gets someone who isn't off or post-call then, the way a scheduler would finish the month.
 async function saveMonth(who, month, days = {}, { fill = true } = {}) {
-  const draft = Object.fromEntries(Object.entries(days).map(([d, w]) => [d, person[w]]))
-  if (fill) {
-    const open = await rows('select x::text as day from unnest(month_days($1)) x where not exists (select 1 from assignments where day = x)', [`${month}-01`])
-    for (const { day } of open.filter((o) => !draft[o.day])) {
-      const off = new Set((await rows('select person_id from unavailable_days where day = $1', [day])).map((r) => r.person_id))
-      draft[day] = person[FILLERS.find((f) => !off.has(person[f]))]
-    }
-  }
+  const picked = Object.fromEntries(Object.entries(days).map(([d, w]) => [d, person[w]]))
+  const draft = fill ? await fillMonth(db, `${month}-01`, picked) : picked
   return as(who, 'save_month', { p_month: `${month}-01`, p_days: draft })
 }
 const sent = async () => (await rows("select body->>'to' as to, body->>'subject' as subject, body->>'text' as text from net.sent order by id"))
@@ -824,6 +819,94 @@ describe('Building a month on the calendar (#32)', () => {
   test("a day that isn't part of the month, or someone who isn't on the schedule, is refused", async () => {
     await refused(saveMonth('PC', '2027-03', { '2027-03-29': 'SC' }), /2027-03-29 isn't part of March 2027/)
     await refused(as('PC', 'save_month', { p_month: '2027-03-01', p_days: { '2027-03-02': '00000000-0000-0000-0000-000000000000' } }), /Nobody has the id/)
+  })
+})
+
+describe('Post-call: on call Thursday, off the weekend after (#60)', () => {
+  const THU = '2027-04-15', WEEKEND = ['2027-04-16', '2027-04-17', '2027-04-18']
+  const each = (days, who) => Object.fromEntries(days.map((d) => [d, who]))
+  const save = (days) => saveMonth('PC', '2027-04', days)
+  const texts = async (id) => (await notes(id)).filter((n) => n.rule === 'Post-call').map((n) => `${n.level}: ${n.note}`)
+
+  test('saving a month refuses it for every scheduler, names the Thursday, and saves nothing', async () => {
+    for (const who of ['PC', 'PD', 'MW']) {
+      await refused(saveMonth(who, '2027-04', { [THU]: 'JG', ...each(WEEKEND, 'JG') }),
+        /These people would be on call while they're post-call:\n• JG: on call Thu Apr 15, then Fri Apr 16 – Sun Apr 18$/)
+    }
+    assert.equal(await onCall(THU), null)
+  })
+  test('any one day of the Fri–Sun counts, whichever of the two is already on the schedule', async () => {
+    await confirmDays({ [THU]: 'JG' })
+    for (const d of WEEKEND) await refused(save({ [d]: 'JG' }), /• JG: on call Thu Apr 15, then /)
+    await confirmDays({ [THU]: 'SC', '2027-04-18': 'JG' })
+    await refused(save({ [THU]: 'JG' }), /• JG: on call Thu Apr 15, then Sun Apr 18$/)
+  })
+  test('the Monday after is free, and so is the weekend before the Thursday', async () => {
+    await save({ [THU]: 'JG', '2027-04-19': 'JG', ...each(['2027-04-09', '2027-04-10', '2027-04-11'], 'JG'), ...each(WEEKEND, 'SC') })
+    assert.equal(await onCall(THU), 'JG')
+  })
+  test('moving the Thursday moves the block, in the same save or in a swap', async () => {
+    await confirmDays({ [THU]: 'JG' })
+    await refused(save({ [THU]: 'SC', ...each(WEEKEND, 'SC') }), /• SC: on call Thu Apr 15/)
+    await swap('JG', 'SC', [THU])
+    await refused(save(each(WEEKEND, 'SC')), /• SC: on call Thu Apr 15/)
+    await save(each(WEEKEND, 'JG')); assert.equal(await onCall('2027-04-17'), 'JG')
+  })
+  test('across months: Thu Mar 4 is built with February and its weekend with March', async () => {
+    await confirmDays(each(['2027-03-05', '2027-03-06', '2027-03-07'], 'JG'))
+    await refused(saveMonth('PC', '2027-02', { '2027-03-04': 'JG' }), /• JG: on call Thu Mar 4, then Fri Mar 5 – Sun Mar 7$/)
+    await saveMonth('PC', '2027-02', { '2027-03-04': 'SC' })
+  })
+  test('Thanksgiving is one package; the Thursday after it, and Veterans Day, block as usual', async () => {
+    const id = await request('JG', 'call', '2027-11-25'); assert.deepEqual(await texts(id), []); await approve('PC', id)
+    await refused(saveMonth('PC', '2027-12', { '2027-12-04': 'JG' }), /• JG: on call Thu Dec 2, then Sat Dec 4$/)
+    await refused(request('SC', 'call', '2027-11-13'), /You're on call Thu Nov 11, so you're post-call Fri Nov 12 – Sun Nov 14\./)
+  })
+  test('asking for call next to a Thursday or weekend you have on its own: refused, swap first', async () => {
+    await confirmDays({ [THU]: 'JG' })
+    await refused(request('JG', 'call', '2027-04-17'), /^You're on call Thu Apr 15, so you're post-call Fri Apr 16 – Sun Apr 18\. Swap that Thursday with someone first, then ask\.$/)
+    await swap('JG', 'SC', [THU]); await request('JG', 'call', '2027-04-17')
+    await confirmDays({ '2027-04-16': 'PD', '2027-04-24': 'TC' }) // the weekend that goes with Thu Apr 22 is PD's
+    await refused(request('TC', 'call', '2027-04-22'), /^You're on call Sat Apr 24, and Thu Apr 22 would make you post-call then\. Swap those days with someone first, then ask\.$/)
+    await request('SC', 'no_call', '2027-04-17') // no call is always fine
+  })
+  test('two weekends in a row can be asked for and approved, waiting or already approved, in either order', async () => {
+    const first = await request('JG', 'call', '2027-04-09'); const second = await request('JG', 'call', '2027-04-16')
+    assert.deepEqual(await texts(second), [], 'nothing is on the schedule yet')
+    await approve('PC', first)
+    assert.deepEqual(await texts(second), ['note: JG is on call Thu Apr 15, so JG is post-call Fri Apr 16 – Sun Apr 18'])
+    await approve('PC', second); assert.equal(await onCall('2027-04-17'), 'JG')
+    const before = await request('JG', 'call', '2027-04-02') // the weekend before two they already have
+    assert.deepEqual(await texts(before), ['note: JG is on call Fri Apr 9 – Sun Apr 11, and Thu Apr 8 would make JG post-call then'])
+    await approve('PC', before)
+    await save({}); assert.equal(await onCall('2027-04-17'), 'JG', 'and they do not hold up the month')
+  })
+  test('a clash that comes up while a request waits is a note, and so is approving a denied one after all', async () => {
+    const id = await request('JG', 'call', '2027-04-16'); await confirmDays({ [THU]: 'JG' })
+    assert.deepEqual(await texts(id), ['note: JG is on call Thu Apr 15, so JG is post-call Fri Apr 16 – Sun Apr 18'])
+    await deny('PC', id); assert.equal((await texts(id)).length, 1)
+    await overrule('PD', id, 'approved'); assert.equal(await onCall('2027-04-16'), 'JG')
+  })
+  test('a swap still goes through: the two people decide', async () => {
+    await confirmDays({ [THU]: 'JG', '2027-04-18': 'SC' })
+    await swap('SC', 'JG', ['2027-04-18']); assert.equal(await onCall('2027-04-18'), 'JG')
+  })
+  test("the app and the database agree, for 100 made-up schedules and changes around Thanksgiving, Veterans Day and plain weeks", async () => {
+    let seed = 60; const pickOne = (list) => list[Math.floor((seed = (seed * 48271) % 2147483647) / 2147483647 * list.length)]
+    const holidays = Object.fromEntries((await rows('select observed_date::text as d, rule from holidays')).map((h) => [h.d, h]))
+    const days = await rows("select g::date::text as d from generate_series('2027-11-04'::date, '2027-12-12', interval '1 day') g").then((r) => r.map((x) => x.d))
+    let found = 0
+    for (let i = 0; i < 100; i++) {
+      await db.exec('delete from assignments where day >= \'2027-11-04\'')
+      const has = Object.fromEntries(days.map((d) => [d, pickOne(['JG', 'JG', 'SC', null])]).filter(([, w]) => w))
+      await confirmDays(has)
+      const take = days.filter((d) => has[d] !== 'JG' && pickOne([1, 0, 0, 0])), gone = days.filter((d) => has[d] === 'JG' && pickOne([1, 0, 0]))
+      const inApp = postCallAfter({ holidays, assignments: Object.fromEntries(Object.entries(has).map(([d, w]) => [d, { person_id: w }])) }, 'JG', take, gone)
+      const inDatabase = await rows('select thursday::text, weekend::text[], only_thursday as "onlyThursday", two_weekends as "twoWeekends" from post_call($1, $2, $3) order by thursday', [person.JG, take, gone])
+      assert.deepEqual(inApp, inDatabase); found += inApp.length
+      assert.ok(!inApp.some((c) => c.thursday === '2027-11-25'))
+    }
+    assert.ok(found > 50, `only ${found} clashes came up`)
   })
 })
 

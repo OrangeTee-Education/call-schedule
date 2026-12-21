@@ -2,6 +2,7 @@
 // Everything here works out what the calendar shows while a month is being built. public.save_month in the database
 // checks it all again when the month is saved, and is what actually enforces the rules.
 import { addDays, blockFriday, blockedWeekendDays, dayCredit, dayList, packageDays, packageFriday, scheduleMonth, short, todayIso } from './dates.js'
+import { postCallClashes, postCallWhy } from './postCall.js'
 import { daysOff, daysOffText, isWaiting } from './timeOff.js'
 
 // Every day built with month `ym` ('YYYY-MM'): days whose weekend package's Friday is in that month, or plain days in
@@ -88,12 +89,25 @@ export function place(data, draft, days, personId) {
   return next
 }
 
-// Can this person be put on these days? '' if so, or why not: "off Thu Mar 4 (vacation)".
-export function whyNot(data, personId, days) {
-  return daysOffText(data, personId, days)
+// Can this person be put on these days? '' if so, or why not: "on vacation Thu Mar 4", "post-call: on call Thu Mar 11" (#60).
+// Post-call counts the draft and the months on either side.
+export function whyNot(data, draft, personId, days) {
+  const now = (d) => holderOf(data, draft, d) === personId
+  const clashes = postCallClashes(data, (d) => days.includes(d) || now(d), days.filter((d) => !now(d)))
+  return [daysOffText(data, personId, days), postCallWhy(clashes)].filter(Boolean).join('; ')
 }
 
-// Each draft day that can't be saved as it is, with why: the day passed or was swapped since, or the person is off now.
+// Why the draft's change to this day can't be taken back: whoever has it on the schedule would be post-call, because of
+// other days the draft gives them (#60). '' if it can.
+export function whyNotBack(data, draft, day) {
+  const who = data.assignments[day]?.person_id
+  if (!who) return ''
+  return postCallWhy(postCallClashes(data, (d) => d === day || holderOf(data, draft, d) === who, [day])
+    .filter((c) => [c.thursday, ...c.weekend].some((d) => d !== day && draft[d] === who)))
+}
+
+// Each draft day that can't be saved as it is, with why: the day passed or was swapped since, or the person is off or
+// post-call now.
 export function problemsIn(data, draft) {
   const out = []
   for (const [d, p] of Object.entries(draft).sort()) {
@@ -103,6 +117,10 @@ export function problemsIn(data, draft) {
       const a = data.assignments[d]
       out.push({ day: d, text: `${short(d)}: ${data.peopleById[a.person_id]?.initials} has it ${a.swap_id ? 'from a swap' : 'and it has passed'}, so it can't go to ${who}` })
     } else if (daysOff(data, p, [d]).length) out.push({ day: d, text: `${short(d)}: ${who} is ${daysOffText(data, p, [d])}` })
+    else {
+      const clashes = postCallClashes(data, (x) => holderOf(data, draft, x) === p, [d])
+      if (clashes.length) out.push({ day: d, text: `${short(d)}: ${who} is ${postCallWhy(clashes)}` })
+    }
   }
   return out
 }
