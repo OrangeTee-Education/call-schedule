@@ -12,7 +12,9 @@ const MIGRATIONS = here('../../supabase/migrations/')
 // The checks pretend it's this day, so they mean the same thing whenever they run.
 export const TODAY = '2026-12-16'
 
-export async function openDatabase() {
+// `emailSafety: true` leaves the safety switch as the migrations set it (on: every email to MW). Otherwise it's off, so
+// the checks and the practice copy see who each email is really for. Nothing is ever sent either way (net.sent).
+export async function openDatabase({ emailSafety = false } = {}) {
   const url = process.env.TEST_DATABASE_URL
   let db
   if (url) {
@@ -47,6 +49,7 @@ export async function openDatabase() {
     update public.people set email = lower(initials) || '@test';
     delete from public.account_requests;
     insert into public.user_roles select id, 'admin' from public.people where initials = 'MW';
+    ${emailSafety ? '' : 'update public.email_safety set send_all_to = null;'}
     create or replace function public.today_local() returns date language sql stable security definer set search_path = '' as
       $$ select coalesce(nullif(current_setting('test.today', true), ''), '${TODAY}')::date $$;
   `)

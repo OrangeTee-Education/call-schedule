@@ -10,7 +10,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
-import { openDatabase, TODAY } from './support/database.js'
+import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
 import { dayList } from '../src/dates.js'
 
@@ -736,6 +736,78 @@ test('a call request sent from a phone shows red on its day (phone)', async () =
   await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
   const tag = day(jg, 'Apr 20').locator('.chip.pending', { hasText: 'JG call' }); await tag.waitFor()
   assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+})
+
+// ---------- Emails (#6) ----------
+const userOf = async (who) => (await db.query('select auth_user_id from people where initials = $1', [who])).rows[0].auth_user_id
+const snapEmail = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}email - ${name}.png`, fullPage: true, animations: 'disabled' }) }
+
+test("an email's link opens its request after signing in, and a link to one already decided says who decided it (#6)", async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+  const { rows: mails } = await db.query("select body->>'to' as to, body->>'link' as link from net.sent order by id")
+  assert.deepEqual(mails.map((m) => m.to), ['mw@test', 'pc@test', 'pd@test'])
+  const link = mails[1].link; assert.match(link, /^#request=[0-9a-f-]{36}$/)
+
+  const pd = await openApp('PD', 1360, `/${link}`); await snapEmail(pd, 'link before signing in'); await enterPassword(pd, 'PD')
+  await deciding(pd).waitFor(); assert.equal(await pd.innerText('h1'), 'April 2027'); await see(pd, 'JG · call')
+  await snapEmail(pd, 'link after signing in')
+  await button(deciding(pd), 'Approve').click(); await outcome(pd).locator('.ok').waitFor()
+
+  // PC's email had the same link. PD got there first, and PC can't overrule, so PC sees who decided it.
+  const pc = await openApp('PC', 1360, `/${link}`); await enterPassword(pc, 'PC')
+  await see(pc, "JG's call request was approved by PD on "); assert.equal(await deciding(pc).count(), 0)
+  await snapEmail(pc, 'link to a request already decided')
+})
+
+test('a link to a request that was taken back says so (#6)', async () => {
+  const jgUser = await userOf('JG'); await db.exec('begin')
+  const id = await callAs(db, jgUser, 'submit_request', { p_type: 'call', p_start: '2027-04-20' })
+  await callAs(db, jgUser, 'withdraw_request', { p_id: id }); await db.exec('commit')
+  const pc = await openApp('PC', 1360, `/#request=${id}`); await enterPassword(pc, 'PC')
+  await see(pc, "JG's call request was withdrawn, so there's nothing to decide.")
+})
+
+test('Settings: the email choices for everyone and for schedulers, and the reply checkbox with the address it shares (#6)', async () => {
+  const jg = await signIn('JG'); await tab(jg, 'Settings')
+  for (const label of ['When one of my requests is approved or denied, or a decision on it changes', "Swaps I'm part of", 'Let people reply to my emails']) {
+    assert.ok(await jg.getByLabel(label).isChecked(), label)
+  }
+  assert.equal(await jg.getByLabel('New account requests').count(), 0, 'scheduler choices are for schedulers')
+  assert.equal(await jg.getByText(/once email sending is set up/).count(), 0)
+  await see(jg, 'Replies go to jg@test.')
+  await jg.getByLabel('Let people reply to my emails').uncheck(); await see(jg, 'Saved.')
+  await see(jg, "hitting Reply goes nowhere, and your address isn't shared")
+  assert.deepEqual((await db.query("select notify from people where initials = 'JG'")).rows[0].notify, { replies: false })
+  await refresh(jg); await tab(jg, 'Settings'); assert.equal(await jg.getByLabel('Let people reply to my emails').isChecked(), false)
+
+  const pc = await signIn('PC'); await tab(pc, 'Settings')
+  for (const label of ['Each new request waiting for me', 'When someone asks to withdraw an approved request', 'Swaps between other people, once confirmed', 'New account requests']) {
+    assert.ok(await pc.getByLabel(label).isChecked(), label)
+  }
+  await see(pc, 'Emails go to pc@test.'); await snapEmail(pc, 'settings')
+})
+
+test("the practice copy's Emails button shows every email the app would have sent, and its links work (#6)", async () => {
+  process.env.VITE_PRACTICE = '1'
+  const practice = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
+  delete process.env.VITE_PRACTICE
+  await practice.listen()
+  const testSite = address; address = `http://127.0.0.1:${practice.httpServer.address().port}`
+  try {
+    const jg = await openApp('JG'); await button(jg, 'JG').click(); await jg.waitForSelector('.topbar')
+    await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+    await button(jg, 'Emails').click()
+    const outbox = jg.getByRole('region', { name: 'Emails the app would have sent' })
+    await outbox.getByText('Call schedule: JG asks for call Tue Apr 20').first().waitFor()
+    assert.equal(await outbox.locator('.email').count(), 3)
+    assert.match(await outbox.locator('.email').first().innerText(), /To\s+pd@test[\s\S]*Reply-To\s+jg@test[\s\S]*JG asks for call: Tue Apr 20\.[\s\S]*Fits the rules\.[\s\S]*Open it on the calendar[\s\S]*Reply to this email to reach JG\./)
+    await snapEmail(jg, 'practice outbox')
+
+    const pc = await openApp('PC'); await button(pc, 'PC').click(); await pc.waitForSelector('.topbar')
+    await button(pc, 'Emails').click()
+    await pc.locator('.email', { hasText: 'To\npc@test' }).or(pc.locator('.email').nth(1)).first().getByRole('link', { name: 'Open it on the calendar' }).click()
+    await deciding(pc).waitFor(); await see(pc, 'JG · call')
+  } finally { address = testSite; await practice.close() }
 })
 
 // ---------- Screenshot tour (#53) ----------

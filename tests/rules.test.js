@@ -752,6 +752,7 @@ describe('Building a month on the calendar (#32)', () => {
   })
   test('saving confirms every day of the month, approved ones included, and shows who saved it', async () => {
     const mw = await request('MW', 'call', '2027-03-10'); await approve('PC', mw)
+    await db.exec('delete from net.sent') // the request and approval emails (#6)
     const result = await saveMonth('PC', '2027-03')
     assert.equal(result.saved, 30); assert.deepEqual(result.moved, []); assert.deepEqual(result.emailed, []) // without Thu Mar 4 and Mon Mar 29, with Thu Apr 1
     assert.deepEqual(await rows("select count(*)::int as n from assignments where day = any(month_days('2027-03-01')) and source = 'confirmed'"), [{ n: 30 }])
@@ -773,6 +774,7 @@ describe('Building a month on the calendar (#32)', () => {
   test('an approved call can be given to someone else: the person and whoever approved it are emailed', async () => {
     await db.query("update people set email = 'mw@work.test' where initials = 'MW'")
     const mw = await request('MW', 'call', '2027-03-05'); await approve('PD', mw) // Mon Mar 1, Fri Mar 5 – Sun Mar 7, Thu Mar 11
+    await db.exec('delete from net.sent') // the request and approval emails (#6)
     const result = await saveMonth('PC', '2027-03', { '2027-03-11': 'TC' })
     assert.deepEqual(result.moved, [{ day: '2027-03-11', from: 'MW', to: 'TC' }]); assert.deepEqual(result.emailed, ['MW', 'PD'])
     for (const d of ['2027-03-01', '2027-03-05', '2027-03-07']) assert.equal(await onCall(d), 'MW') // the rest of the package stays
@@ -818,6 +820,168 @@ describe('Building a month on the calendar (#32)', () => {
   })
 })
 
+describe('Emails (#6)', () => {
+  // Every email the action queued, oldest first, with the extras send-email uses.
+  const mail = async () => rows("select body->>'to' as to, body->>'subject' as subject, body->>'text' as text, body->>'link' as link, body->>'reply_to' as reply_to, body->>'contact' as contact from net.sent order by id")
+  const to = async () => (await mail()).map((m) => m.to)
+  const fresh = () => db.exec('delete from net.sent')
+  const decide = (who, id, approve, note) => as(who, 'decide_request', { p_id: id, p_approve: approve, ...(note && { p_note: note }) })
+
+  test('a new request emails every scheduler who can decide it: who, what, the whole package, the note, the rule notes, when it was sent', async () => {
+    const id = await as('JG', 'submit_request', { p_type: 'call', p_start: '2027-04-24', p_note: 'Conference the week after' })
+    const sent = await mail()
+    assert.deepEqual(sent.map((m) => m.to), ['mw@test', 'pc@test', 'pd@test'])
+    for (const m of sent) {
+      assert.equal(m.subject, 'Call schedule: JG asks for call Fri Apr 23 – Sun Apr 25')
+      assert.match(m.text, /^JG asks for call: Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\.\n\nJG's note: "Conference the week after"\n\nFits the rules\.\n\nSent \w{3} \w{3} \d{1,2} at \d{1,2}:\d\d [AP]M\.$/)
+      assert.equal(m.link, `#request=${id}`); assert.equal(m.reply_to, 'jg@test'); assert.equal(m.contact, 'JG')
+    }
+  })
+  test("the rule notes the scheduler would see are in the email", async () => {
+    await request('SC', 'call', '2027-04-20'); await fresh()
+    await request('JG', 'call', '2027-04-20')
+    assert.match((await mail())[0].text, /\n\nApproving goes against these rules\. It's your call:\n• Others asked too: SC also asked for Tue Apr 20\.\n\nSent /)
+  })
+  test("a scheduler's own request emails the other two", async () => {
+    await request('PC', 'no_call', '2027-04-20'); assert.deepEqual(await to(), ['mw@test', 'pd@test'])
+    await fresh(); await request('MW', 'vacation', '2027-05-03', '2027-05-07'); assert.deepEqual(await to(), ['pc@test', 'pd@test'])
+    assert.equal((await mail())[0].subject, 'Call schedule: MW asks for vacation Mon May 3 – Fri May 7')
+  })
+  test('approving or denying emails the requester right away, with the note, and nobody else', async () => {
+    const id = await request('JG', 'call', '2027-04-20'); await fresh()
+    await decide('PC', id, true, 'Thanks!')
+    assert.deepEqual(await mail(), [{ to: 'jg@test', subject: 'Call schedule: PC approved your call request', text: 'PC approved your call request for Tue Apr 20.\n\nPC\'s note: "Thanks!"', link: `#request=${id}`, reply_to: 'pc@test', contact: 'PC' }])
+    const no = await request('SC', 'vacation', '2027-06-07', '2027-06-08'); await fresh(); await decide('PD', no, false)
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.text]), [['sc@test', 'Call schedule: PD denied your vacation request', 'PD denied your vacation request for Mon Jun 7 – Tue Jun 8.']])
+  })
+  test('overruling emails the requester (what changed, and who) and the scheduler who was overruled', async () => {
+    const id = await request('JG', 'call', '2027-04-24'); await decide('PC', id, false); await fresh()
+    await as('PD', 'overrule_request', { p_id: id, p_approve: true, p_note: 'We need the cover' })
+    const [toJG, toPC] = await mail()
+    assert.deepEqual([toJG.to, toJG.subject], ['jg@test', 'Call schedule: PD changed the decision on your call request'])
+    assert.match(toJG.text, /^PD changed the decision on your call request for Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\. PC had denied it; now it's approved, so those days are yours\.\n\nPD's note: "We need the cover"$/)
+    assert.deepEqual([toPC.to, toPC.subject], ['pc@test', "Call schedule: PD overruled your decision on JG's call request"])
+    assert.match(toPC.text, /^PD changed your decision on JG's call request .*\. You had denied it; now it's approved\./)
+    await fresh(); await as('PD', 'overrule_request', { p_id: id, p_approve: false })
+    assert.match((await mail())[0].text, /PD had approved it; now it's denied, and these days came off the schedule: Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\.$/)
+    assert.equal((await mail()).length, 1, 'PD changing their own decision emails only JG')
+  })
+  test('asking to withdraw an approved request emails the schedulers; releasing or keeping it emails the requester', async () => {
+    const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id); await fresh()
+    await withdraw('JG', id)
+    assert.deepEqual(await to(), ['mw@test', 'pc@test', 'pd@test'])
+    assert.deepEqual([(await mail())[0].subject, (await mail())[0].link], ['Call schedule: JG asks to withdraw an approved call request', `#request=${id}`])
+    await fresh(); await decide('MW', id, false)
+    assert.deepEqual((await mail()).map((m) => [m.to, m.text]), [['jg@test', 'MW kept your call request for Tue Apr 20 as it is, so those days are still yours.']])
+    await withdraw('JG', id); await fresh(); await decide('PD', id, true)
+    assert.deepEqual((await mail()).map((m) => [m.to, m.text]), [['jg@test', 'PD released your call request for Tue Apr 20, as you asked. These days came off the schedule: Tue Apr 20.']])
+  })
+  test('taking back a request that is still waiting emails nobody', async () => {
+    const id = await request('JG', 'call', '2027-04-20'); await fresh()
+    await withdraw('JG', id); assert.deepEqual(await mail(), [])
+  })
+  test('swaps: offered and cancelled to the other person, confirmed or declined to whoever offered it, confirmed to the schedulers not in it', async () => {
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-21': 'JG', '2027-04-27': 'TC' })
+    const one = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27'])
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.reply_to]), [['tc@test', 'Call schedule: JG asks you to take Tue Apr 20', 'jg@test']])
+    assert.match((await mail())[0].text, /^JG asks you to take Tue Apr 20, and give JG Tue Apr 27 in return\./)
+    await fresh(); await confirm('TC', one)
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['jg@test', 'Call schedule: TC confirmed your swap'], ['mw@test', 'Call schedule: JG and TC swapped'], ['pc@test', 'Call schedule: JG and TC swapped'], ['pd@test', 'Call schedule: JG and TC swapped']])
+    assert.equal((await mail())[1].text, "JG and TC swapped: TC takes Tue Apr 20 from JG, and JG takes Tue Apr 27 from TC. It's on the schedule now.")
+    const two = await offer('JG', 'PC', ['2027-04-21']); await fresh()
+    await as('PC', 'respond_swap', { p_id: two, p_accept: false })
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['jg@test', 'Call schedule: PC declined your swap']])
+    const three = await offer('JG', 'SC', ['2027-04-21']); await fresh()
+    await as('JG', 'cancel_swap', { p_id: three })
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['sc@test', 'Call schedule: JG cancelled the swap']])
+  })
+  test("a swap between a scheduler and someone else tells only the schedulers who aren't in it", async () => {
+    await confirmDays({ '2027-04-20': 'PC' })
+    await swap('PC', 'JG', ['2027-04-20'])
+    assert.deepEqual((await mail()).filter((m) => /swapped$/.test(m.subject)).map((m) => m.to), ['mw@test', 'pd@test'])
+  })
+  test('a new account request emails the schedulers; approving it emails the new person at the address they signed up with', async () => {
+    await db.query(`insert into auth.users (email, raw_user_meta_data) values ('kim@work.test', '{"initials": "kl", "full_name": "Kim Lee"}')`)
+    const sent = await mail()
+    assert.deepEqual(sent.map((m) => [m.to, m.subject]), ['mw', 'pc', 'pd'].map((s) => [`${s}@test`, 'Call schedule: new account request from Kim Lee']))
+    assert.equal(sent[0].text, 'Kim Lee signed up as KL with kim@work.test and is waiting for approval. Approve it, or deny it, on the Approvals page.')
+    const [{ id }] = await rows("select id from account_requests where email = 'kim@work.test'")
+    await fresh(); await as('PC', 'decide_account', { p_id: id, p_approve: true })
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.text]), [['kim@work.test', 'Call schedule: your account is ready', "Your Call Schedule account is ready. You're KL on the schedule.\n\nSign in with kim@work.test and the password you chose."]])
+  })
+  test('denying an account request emails nobody', async () => {
+    await db.query(`insert into auth.users (email) values ('nope@work.test')`)
+    const [{ id }] = await rows("select id from account_requests where email = 'nope@work.test'"); await fresh()
+    await as('PD', 'decide_account', { p_id: id, p_approve: false }); assert.deepEqual(await mail(), [])
+  })
+  test('unticking an email type in Settings stops that email, and nobody is emailed about their own action', async () => {
+    await as('PD', 'update_my_notifications', { p_notify: { new_requests: false } })
+    const id = await request('JG', 'call', '2027-04-20'); assert.deepEqual(await to(), ['mw@test', 'pc@test'])
+    await as('JG', 'update_my_notifications', { p_notify: { decisions: false } })
+    await fresh(); await approve('PC', id); assert.deepEqual(await mail(), [])
+    for (const [who, keys] of [['MW', ['swaps']], ['PD', ['others_swaps']], ['PC', ['withdrawals', 'new_accounts']]]) {
+      await as(who, 'update_my_notifications', { p_notify: Object.fromEntries(keys.map((k) => [k, false])) })
+    }
+    await confirmDays({ '2027-04-21': 'JG' }); await fresh()
+    const s = await offer('JG', 'MW', ['2027-04-21']); assert.deepEqual(await mail(), [], 'MW switched off swaps')
+    await confirm('MW', s); assert.deepEqual(await to(), ['jg@test', 'pc@test'], 'PD switched off swaps between other people')
+    const w = await request('SC', 'call', '2027-04-22'); await approve('PD', w); await fresh(); await withdraw('SC', w)
+    assert.deepEqual(await to(), ['mw@test', 'pd@test'])
+    await fresh(); await db.query(`insert into auth.users (email) values ('new@work.test')`); assert.deepEqual(await to(), ['mw@test', 'pd@test'])
+  })
+  test('Reply reaches the person who caused the email, only if they allow it; the footer still names them', async () => {
+    await as('JG', 'update_my_notifications', { p_notify: { replies: false } })
+    await request('JG', 'call', '2027-04-20')
+    assert.deepEqual((await mail()).map((m) => [m.reply_to, m.contact]), [[null, 'JG'], [null, 'JG'], [null, 'JG']])
+    await fresh(); await request('SC', 'call', '2027-04-21')
+    assert.deepEqual((await mail()).map((m) => m.reply_to), ['sc@test', 'sc@test', 'sc@test'])
+  })
+  test('the safety switch sends everything to MW, marked with who it was for, and with no reply-to', async () => {
+    await db.exec("update email_safety set send_all_to = 'MW'")
+    const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id)
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.reply_to]), [
+      ['mw@test', '[for MW] Call schedule: JG asks for call Tue Apr 20', null],
+      ['mw@test', '[for PC] Call schedule: JG asks for call Tue Apr 20', null],
+      ['mw@test', '[for PD] Call schedule: JG asks for call Tue Apr 20', null],
+      ['mw@test', '[for JG] Call schedule: PC approved your call request', null]])
+  })
+  test('the safety switch is on after the migrations', async () => {
+    const fresh = await openDatabase({ emailSafety: true })
+    try { assert.deepEqual((await fresh.query('select send_all_to from public.email_safety')).rows, [{ send_all_to: 'MW' }]) } finally { await fresh.close() }
+  })
+  test('a failed email never blocks or undoes an action: the problem is kept in email_problems', async () => {
+    await db.exec("create or replace function public.send_email(p_to text, p_subject text, p_text text, p_extras jsonb) returns bigint language plpgsql as $$ begin raise exception 'Resend is down'; end $$")
+    const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id)
+    assert.equal(await onCall('2027-04-20'), 'JG')
+    assert.deepEqual(await rows('select subject, problem from email_problems order by id'), [
+      ...['MW', 'PC', 'PD'].map(() => ({ subject: 'Call schedule: JG asks for call Tue Apr 20', problem: 'Resend is down' })),
+      { subject: 'Call schedule: PC approved your call request', problem: 'Resend is down' }])
+    await confirmDays({ '2027-04-21': 'JG' }); await swap('JG', 'TC', ['2027-04-21']); assert.equal(await onCall('2027-04-21'), 'TC')
+    await saveMonth('PC', '2027-03', { '2027-03-10': 'TC' }) // and saving a month
+  })
+  test("someone with no email address isn't emailed, and nothing goes wrong", async () => {
+    await db.exec("update people set email = null where initials = 'PD'")
+    await request('JG', 'call', '2027-04-20'); assert.deepEqual(await to(), ['mw@test', 'pc@test'])
+    assert.deepEqual(await rows('select * from email_problems'), [])
+  })
+  test("a call taker who isn't a scheduler can't read anyone else's email address or email settings", async () => {
+    const look = async (who, sql) => {
+      await db.exec('savepoint look'); await db.query("select set_config('request.jwt.claim.sub', $1, true)", [user[who]]); await db.exec('set local role authenticated')
+      try { return await rows(sql) } finally { await db.exec('rollback to savepoint look') }
+    }
+    await refused(look('JG', 'select email from people'), /permission denied/)
+    await refused(look('JG', 'select notify from people'), /permission denied/)
+    assert.equal((await look('JG', 'select id, initials, full_name, auth_user_id from people')).length, 6, 'everything else is still there')
+    assert.equal((await look('JG', "select * from counts where year = 2027 and scope = 'actual'")).length, 6)
+    assert.deepEqual((await as('JG', 'contact_details')).map((c) => c.email), ['jg@test'])
+    assert.equal((await as('PC', 'contact_details')).length, 6)
+    await db.exec("update people set full_name = 'Jo G' where initials = 'JG'") // a change to people, logged with the whole row
+    assert.equal((await look('JG', "select * from audit_log where table_name = 'people'")).length, 0)
+    assert.ok((await look('PD', "select * from audit_log where table_name = 'people'")).length > 0)
+    assert.ok((await look('JG', "select * from audit_log where table_name = 'requests'")).length >= 0)
+  })
+})
+
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
     for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
@@ -827,9 +991,10 @@ describe('Getting in', () => {
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
   test("the functions that skip the checks can't be called from the website", async () => {
-    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'newly_blocked', 'vacation_days']) {
-      const [{ open }] = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
-      assert.equal(open, false, fn)
+    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
+      const found = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
+      assert.ok(found.length > 0, fn)
+      for (const { open } of found) assert.equal(open, false, fn) // send_email has two forms
     }
   })
   test("a signed-in call taker can't change the schedule directly", async () => {
