@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { dayList, long, monthName, packageFriday, short } from '../dates.js'
-import { choicesFor, countChanges, fillFor, holderOf, kindOf, originOf, whyNot } from '../build.js'
+import { choicesFor, countChanges, fillFor, holderOf, kindOf, originOf, whyNot, whyNotBack } from '../build.js'
 import { daysGivenUp } from '../timeOff.js'
 import { opensFor } from './Approvals.jsx'
 import { RequestChip, typeLabel } from './Chip.jsx'
@@ -20,6 +20,7 @@ export default function BuildPanel({ data, draft, day, inMonth, buildingYm, year
   const holder = holderOf(data, draft, day)
   const { fill, kept } = fillFor(data, draft, day, scope)
   const changes = countChanges(data, draft, year)
+  const cantGoBack = whyNotBack(data, draft, day)
   const hol = data.holidays[day]
   const requests = data.activeRequests.filter((r) => r.days.includes(day) && !daysGivenUp(data, r).includes(day)
     && !(r.type === 'vacation' && r.status === 'approved'))
@@ -99,13 +100,13 @@ export default function BuildPanel({ data, draft, day, inMonth, buildingYm, year
           )}
           <ul className="pick-list" aria-label={`Who to put on ${scope === 'package' ? dayList(fill) : long(day)}`}>
             {data.people.map((p, i) => {
-              const off = whyNot(data, p.id, fill)
+              const off = whyNot(data, draft, p.id, fill)
               const already = fill.every((d) => holderOf(data, draft, d) === p.id)
               const disabled = Boolean(off) || already
               const id = `why-${p.id}`
               return (
                 <li key={p.id}>
-                  <button ref={i === data.people.findIndex((x) => !whyNot(data, x.id, fill)) ? first : undefined}
+                  <button ref={i === data.people.findIndex((x) => !whyNot(data, draft, x.id, fill)) ? first : undefined}
                     className="pick" disabled={disabled} aria-describedby={id}
                     onClick={() => onPlace(fill, p.id, kept)}>
                     <b>{p.initials}</b>
@@ -119,9 +120,12 @@ export default function BuildPanel({ data, draft, day, inMonth, buildingYm, year
             })}
           </ul>
           {draft[day] !== undefined && (
-            <button className="link-btn strong" onClick={() => onPlace([day], live?.person_id ?? null, [])}>
-              {live ? `Put ${ini(live.person_id)} back on ${short(day)}` : `Leave ${short(day)} open`}
-            </button>
+            <>
+              <button className="link-btn strong" disabled={Boolean(cantGoBack)} onClick={() => onPlace([day], live?.person_id ?? null, [])}>
+                {live ? `Put ${ini(live.person_id)} back on ${short(day)}` : `Leave ${short(day)} open`}
+              </button>
+              {cantGoBack && <p className="small">Can't put {ini(live.person_id)} back: {cantGoBack}</p>}
+            </>
           )}
         </>
       )}

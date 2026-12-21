@@ -12,6 +12,7 @@ import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
+import { fillMonth } from './support/fill.js'
 import { dayList } from '../src/dates.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
@@ -153,15 +154,9 @@ async function put(page, iso, who, { just = false } = {}) {
 }
 // Finish a draft the quick way: every open day of the month to someone who isn't off then, as a scheduler would.
 async function finishDraft(who, monthIso) {
-  const { rows: open } = await db.query('select x::text as day from unnest(month_days($1)) x where not exists (select 1 from assignments where day = x)', [monthIso])
   const { rows: [me] } = await db.query('select id from people where initials = $1', [who])
   const { rows: [had] } = await db.query('select days from month_drafts where person_id = $1 and month = $2', [me.id, monthIso])
-  const days = { ...(had?.days ?? {}) }
-  for (const { day: d } of open) {
-    if (days[d]) continue
-    const { rows: [p] } = await db.query("select id from people where initials in ('TC', 'SC', 'PD', 'MW', 'PC', 'JG') and id not in (select person_id from unavailable_days where day = $1) order by initials desc limit 1", [d])
-    days[d] = p.id
-  }
+  const days = await fillMonth(db, monthIso, had?.days ?? {})
   await db.query("insert into month_drafts (person_id, month, days) values ($1, $2, $3) on conflict (person_id, month) do update set days = excluded.days", [me.id, monthIso, JSON.stringify(days)])
 }
 const saveButton = (page) => page.locator('.build-bar .btn.primary', { hasText: /^Save / })
@@ -950,4 +945,66 @@ test('a screenshot tour of the app in this browser (#53) (phone)', async () => {
   await snap(pc, iphone ? 'bottom sheet with the approval card' : 'approval card on a red tag', { whole: false })
   await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
   await build(pc, 'April 2027'); await see(pc, 'Decide this request before you can save'); await snap(pc, 'build bar')
+})
+
+test('post-call while building a month: greyed out with the Thursday, in the draft and across months, and Just this day too (#60)', async () => {
+  await itIs('2027-01-15'); await confirmDays({ '2027-02-04': 'PD' })
+  const pc = await signIn('PC'); await build(pc, 'February 2027')
+  await cell(pc, '2027-02-05').locator('.dn').click()
+  assert.ok(await pick(pc, 'PD').isDisabled()); await see(pc, "Can't: post-call: on call Thu Feb 4")
+  assert.ok(await pick(pc, 'SC').isDisabled()); await see(pc, "Can't: on call Fri Feb 12 – Sun Feb 14, and Thu Feb 11 would make them post-call then")
+  await pc.locator('.day-popup .radios label', { hasText: /^ ?Just / }).click()
+  assert.ok(await pick(pc, 'PD').isDisabled(), 'Just this day is no way around it'); assert.ok(await pick(pc, 'SC').isEnabled(), 'SC is free on the Friday itself')
+  await button(pc, 'Close').click()
+
+  // The draft counts: TC's weekend of Feb 19 brings Thu Feb 25, which blocks the weekend of Feb 26.
+  await put(pc, '2027-02-19', 'TC'); await cell(pc, '2027-02-26').locator('.dn').click()
+  assert.ok(await pick(pc, 'TC').isDisabled()); await see(pc, "Can't: post-call: on call Thu Feb 25"); await button(pc, 'Close').click()
+  // Give the Thursday to someone else and the weekend opens.
+  await put(pc, '2027-02-25', 'JG', { just: true }); await put(pc, '2027-02-26', 'TC')
+  await cell(pc, '2027-02-25').locator('.dn').click(); assert.ok(await pick(pc, 'TC').isDisabled(), 'and it works the other way round')
+  await button(pc, 'Close').click()
+
+  // Putting SC back on a Thursday SC had, after the draft gave SC the weekend.
+  await put(pc, '2027-02-18', 'JG', { just: true }); await put(pc, '2027-02-20', 'SC', { just: true })
+  await cell(pc, '2027-02-18').locator('.dn').click()
+  assert.ok(await button(pc, 'Put SC back on Thu Feb 18').isDisabled()); await see(pc, "Can't put SC back: on call Sat Feb 20, and Thu Feb 18 would make them post-call then")
+})
+
+test('a draft that breaks the post-call rule says so and cannot be saved (#60)', async () => {
+  await finishDraft('PC', '2027-04-01')
+  await db.query("update month_drafts set days = days || jsonb_build_object('2027-04-15', id, '2027-04-17', id) from people where initials = 'JG'")
+  const pc = await signIn('PC'); await build(pc, 'April 2027')
+  await see(pc, 'Sat Apr 17: JG is post-call: on call Thu Apr 15'); assert.ok(await saveButton(pc).isDisabled())
+})
+
+test('post-call when asking: refused next to a Thursday on its own, allowed for two weekends in a row, and the scheduler sees a note (#60)', async () => {
+  await confirmDays({ '2027-04-15': 'JG' })
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 17').click()
+  await see(jg, "You can't request call here. You're on call Thu Apr 15, so you're post-call Fri Apr 16 – Sun Apr 18. Swap that Thursday with someone first, then ask.")
+  assert.ok(await button(jg, 'Request call').isDisabled()); assert.ok(await button(jg, 'Request no call').isEnabled())
+
+  await confirmDays({ '2027-04-09': 'JG', '2027-04-10': 'JG', '2027-04-11': 'JG' }); await refresh(jg); await month(jg, 'April 2027'); await day(jg, 'Apr 17').click()
+  await see(jg, 'This makes two weekends in a row.'); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+
+  const pc = await signIn('PC'); await openFirst(pc)
+  await see(pc, 'JG is on call Thu Apr 15, so JG is post-call Fri Apr 16 – Sun Apr 18')
+  await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call')
+})
+
+test('post-call in a swap: both are warned, it can still go through, and the day says who is post-call (#60)', async () => {
+  await confirmDays({ '2027-04-15': 'JG', '2027-04-18': 'SC' })
+  const sc = await signIn('SC'); await month(sc, 'April 2027'); await day(sc, 'Apr 18').click()
+  await see(sc, 'JG (post-call: on call Thu Apr 15)')
+  await sc.locator('.swap-box select').selectOption({ label: 'JG' })
+  await see(sc, 'After this swap: JG is on call Thu Apr 15, so JG is post-call Fri Apr 16 – Sun Apr 18. You can still ask, and JG decides.')
+  // Traded for that Thursday, JG has the Sunday and no Thursday, and SC the Thursday and no Sunday: nobody clashes.
+  await sc.locator('.swap-box label', { hasText: "Trade for one of JG's days" }).click(); await sc.locator('.day-choices label', { hasText: 'Thu Apr 15' }).click()
+  assert.equal(await sc.locator('.swap-box .heads-up').count(), 0, 'judged on how the schedule ends up')
+  await sc.locator('.swap-box label', { hasText: 'Give it away' }).click()
+  await button(sc, 'Ask JG to take it').click(); await see(sc, 'Asked JG to take Sun Apr 18.')
+  const jg = await signIn('JG'); await tab(jg, 'My requests')
+  await see(jg, "If you confirm: you're on call Thu Apr 15, so you're post-call Fri Apr 16 – Sun Apr 18.")
+  await button(jg, 'Confirm swap').click(); await button(jg, 'Confirm swap').waitFor({ state: 'detached' })
+  await month(jg, 'April 2027'); assert.match(await cell(jg, '2027-04-18').getAttribute('aria-label'), /on call JG/)
 })
