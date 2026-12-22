@@ -810,6 +810,8 @@ test('call takers see no scheduler pages, and a phone screen has no sideways scr
 // Every other run clicks through them on a window as wide as one.
 async function onScreen(page) { // where the pop-up and the chosen day are, once the sheet has slid up and the page has scrolled
   const where = () => page.evaluate(() => Object.fromEntries(['.day-popup', '.day.sel'].map((s) => [s, document.querySelector(s)?.getBoundingClientRect().toJSON()])))
+  // On a slow machine the slide may not have started yet, and it would look still while it waits below the screen.
+  await page.evaluate(() => Promise.all(document.querySelector('.day-popup').getAnimations().map((a) => a.finished)))
   for (let was = await where(), i = 0; i < 30; i++) {
     await page.waitForTimeout(150)
     const now = await where(); if (JSON.stringify(now) === JSON.stringify(was)) return { sheet: now['.day-popup'], day: now['.day.sel'] }
