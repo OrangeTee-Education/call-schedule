@@ -556,7 +556,9 @@ test('giving back one day, then another: two requests, decided separately, and t
   await button(deciding(pc), 'Release days').click(); await see(pc, "Released. JG isn't off Fri Apr 9 – Mon Apr 12 any more."); await button(pc, 'Done').click()
   await pill(pc, 'Apr 14', 'JG vacation').click(); await button(deciding(pc), 'Keep as is').click(); await see(pc, 'Kept as is.')
   assert.doesNotMatch(await cell(pc, '2027-04-12').innerText(), /Vacation/); assert.match(await cell(pc, '2027-04-14').innerText(), /Vacation: JG/)
-  await refresh(jg); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); assert.ok(await button(jg, 'Request call').isEnabled(), 'the day is free again'); await button(jg, 'Close').click()
+  await refresh(jg); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); await see(jg, 'A no-call request covers Mon Apr 12.')
+  assert.ok(await button(jg, 'Request no call').isEnabled(), 'the day is free again'); assert.equal(await button(jg, 'Request vacation').count(), 1)
+  await see(jg, "You can't request call here because it would include Fri Apr 16"); await button(jg, 'Close').click() // its weekend starts on a day still off
   await cell(jg, '2027-04-15').click(); await button(jg, 'Give back all 3 days').click(); await see(jg, 'Give back Tue Apr 13, Thu Apr 15 – Fri Apr 16?')
 })
 
