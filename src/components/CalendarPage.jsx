@@ -10,6 +10,8 @@ import DayPopup from './DayPopup.jsx'
 import BuildBar from './BuildBar.jsx'
 import BuildPanel from './BuildPanel.jsx'
 import WaitingList from './WaitingList.jsx'
+import VacationCard, { BOTTOM } from './VacationCard.jsx'
+import { vacationAsk, whyNot } from '../vacation.js'
 import { opensFor, toDecide } from './Approvals.jsx'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -38,7 +40,37 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const [scope, setScope] = useState('anticipated')
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
+  // Asking for vacation (#40): { start, days, note, refused, sent }. `start` is the day it was asked from, `days` the ones
+  // clicked so far, and `refused` why the last one couldn't be picked. Null when nobody is asking.
+  const [vacation, setVacation] = useState(null)
+  const picking = Boolean(vacation) && !vacation.sent
+
   const close = useCallback(() => setOpen(null), [])
+  const leaveVacation = useCallback(() => {
+    const back = document.querySelector(`.day[data-day="${vacation?.start}"]`)
+    setVacation(null)
+    back?.focus({ preventScroll: true })
+  }, [vacation])
+  useEffect(() => { // Esc backs out
+    if (!vacation) return
+    const onKey = (e) => { if (e.key === 'Escape') leaveVacation() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [vacation, leaveVacation])
+  const vacDays = picking ? vacation.days : []
+  const vacBlocks = picking ? vacationAsk(data, data.me.id, vacDays).blocked : []
+  const startVacation = (day, note, anchor) => {
+    close()
+    setVacation({ start: day, days: whyNot(vacationAsk(data, data.me.id, [day])) ? [] : [day], note })
+    anchor.focus({ preventScroll: true })
+    if (window.matchMedia(BOTTOM).matches) anchor.scrollIntoView({ block: 'center', inline: 'nearest' }) // above the card
+  }
+  // One click picks a day, and another takes it out.
+  const toggleVacation = (d) => {
+    const refused = vacDays.includes(d) ? '' : whyNot(vacationAsk(data, data.me.id, [d]))
+    const days = vacDays.includes(d) ? vacDays.filter((x) => x !== d) : refused ? vacDays : [...vacDays, d]
+    setVacation({ ...vacation, days, refused })
+  }
   const ym = `${view.y}-${String(view.m + 1).padStart(2, '0')}`
 
   // ---------- Building the month (#32) ----------
@@ -74,7 +106,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     keep(next)
   }, [draft, last, keep])
 
-  const startBuilding = () => { close(); setBuildMsg(null); setBuilding(true) }
+  const startBuilding = () => { close(); setVacation(null); setBuildMsg(null); setBuilding(true) }
   const stopBuilding = () => { close(); setBuilding(false) }
 
   async function saveMonth() {
@@ -97,6 +129,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     if (!r) return
     const d = dayToOpen(data, r)
     setOpen(null)
+    setVacation(null)
     setMonth({ y: Number(d.slice(0, 4)), m: Number(d.slice(5, 7)) - 1 })
     setPending({ day: d, requestId: r.id })
     focusDone()
@@ -112,6 +145,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
 
   const move = (k) => {
     close()
+    if (vacation?.sent) setVacation(null)
     setBuildMsg(null)
     setMonth((was) => {
       const { y, m } = was ?? currentMonth()
@@ -176,7 +210,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
         </section>
       )}
 
-      <div className="layout">
+      <div className={'layout' + (vacation ? ' asking' : '')}>
         <section aria-label={`${monthName(view.y, view.m)} calendar`} className="cal-wrap">
           <div className="cal">
             {WEEKDAYS.map((w) => <div key={w} className="wk">{w}</div>)}
@@ -191,18 +225,20 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                 // While building, an approved call the draft gives to someone else stops showing there, as it will once saved.
                 && !(changed && r.status === 'approved' && r.type === 'call' && r.person_id !== draft[d]))
               const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))]
-              const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (preview.includes(d) ? ' preview' : '') + (d === todayIso() ? ' today' : '')
+              const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (preview.includes(d) ? ' preview' : '') + (vacDays.includes(d) ? ' vac-pick' : vacBlocks.includes(d) ? ' vac-block' : '') + (d === todayIso() ? ' today' : '')
                 + (building ? (built ? ' in-build' : ' not-build') : '') + (problemDays.has(d) ? ' problem' : '')
               // Clicking a tag that opens its request (#44) opens the day at that request; anywhere else, just the day.
               const click = (e) => {
+                if (picking) { toggleVacation(d); return } // a day off (#40), whatever tag is on it
+                setVacation(null)
                 const requestId = e.target.closest('[data-request]')?.dataset.request ?? null
                 if (open?.day === d && !requestId) setOpen(null)
                 else setOpen({ day: d, anchor: e.currentTarget, requestId })
               }
               return (
                 <button key={d} className={cls} onClick={click} data-day={d}
-                  aria-haspopup="dialog" aria-expanded={open?.day === d}
-                  aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}`}>
+                  {...(picking ? { 'aria-pressed': vacDays.includes(d) } : { 'aria-haspopup': 'dialog', 'aria-expanded': open?.day === d })}
+                  aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}${vacBlocks.includes(d) ? ', blocked by this vacation' : ''}`}>
                   <span className="dn"><span>{parse(d).getDate()}</span>{hol && <span className="hol">{hol.name.replace(' (observed)', '')}</span>}</span>
                   {holder ? (
                     <span className={'who' + (changed ? ' draft' : a?.source === 'committed' ? ' committed' : '')}>
@@ -211,6 +247,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                     </span>
                   ) : (built || (!building && !out)) && <span className={'open-slot' + (built ? ' to-fill' : '')}>Open</span>}
                   {building && !built && !out && <span className="built-with">with {monthName(Number(scheduleMonth(d, data.holidays).slice(0, 4)), Number(scheduleMonth(d, data.holidays).slice(5)) - 1).split(' ')[0]}</span>}
+                  {vacDays.includes(d) && <span className="vac-tag">Off</span>}
+                  {vacBlocks.includes(d) && <span className="vac-tag">Blocked</span>}
                   {reqs.length > 0 && (
                     <span className="chips">
                       {reqs.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} opens={Boolean(opensFor(r, data))} />)}
@@ -223,10 +261,14 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           </div>
           {building ? (
             <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day. Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
-          ) : <p className="muted small">Click any day to request call or no call, or to delete a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
+          ) : <p className="muted small">Click any day to request call, no call or vacation, or to take back a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
         </section>
 
         <aside className="side">
+          {vacation && (
+            <VacationCard data={data} days={vacation.days} firstNote={vacation.note} refused={vacation.refused} reload={reload}
+              onSent={() => setVacation((v) => v && { ...v, sent: true })} onCancel={leaveVacation} />
+          )}
           <div className="card">
             <div className="card-head">
               <h2>{countYear} counts</h2>
@@ -263,7 +305,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId}
             onPick={(requestId) => setOpen({ ...open, requestId })} next={toDecide(data)[0] ?? null}
-            onOpen={(id) => openRequest(id)} shown={days} />
+            onOpen={(id) => openRequest(id)} shown={days} onVacation={(note) => startVacation(open.day, note, open.anchor)} />
         </DayPopup>
       )}
     </div>

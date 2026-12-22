@@ -5,7 +5,7 @@ import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
-import { packageDays, scheduleMonth } from '../src/dates.js'
+import { blockedWeekendDays, packageDays, scheduleMonth } from '../src/dates.js'
 import { monthDays } from '../src/build.js'
 import { postCallAfter } from '../src/postCall.js'
 
@@ -28,6 +28,7 @@ const approve = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: tr
 const deny = (who, id) => as(who, 'decide_request', { p_id: id, p_approve: false })
 const overrule = (who, id, to) => as(who, 'overrule_request', { p_id: id, p_approve: to === 'approved' })
 const withdraw = (who, id) => as(who, 'withdraw_request', { p_id: id })
+const giveBack = (who, id, day) => as(who, 'give_back_day', { p_id: id, p_day: day }) // one vacation day (#40)
 // Straight onto the schedule as confirmed days, without any checks: for setting up a check.
 const confirmDays = (days) => Promise.all(Object.entries(days).map(([d, who]) => db.query("insert into assignments (day, person_id, source) values ($1, $2, 'confirmed') on conflict (day) do update set person_id = excluded.person_id, source = 'confirmed', updated_at = now()", [d, person[who]])))
 // Save a month the way the calendar does (#32). `days` are the days changed ({ day: initials }); with `fill`, every
@@ -405,13 +406,35 @@ describe("Overruling a decision that's already made (#23)", () => {
   })
 })
 
-describe('Weekends blocked by vacation', () => {
+describe('Weekends blocked by vacation (#40)', () => {
   const blockedBy = async (start, end) => { await approve('PD', await request('JG', 'vacation', start, end)); return daysOff('JG', 'blackout') }
   test('a full week blocks the Fri–Sun before and the Sat–Sun after', async () =>
     assert.deepEqual(await blockedBy('2027-04-12', '2027-04-16'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-17', '2027-04-18']))
   test('two weeks in a row cover three weekends', async () =>
     assert.deepEqual(await blockedBy('2027-04-12', '2027-04-23'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-24', '2027-04-25']))
-  test('a partial week blocks nothing', async () => assert.deepEqual(await blockedBy('2027-04-12', '2027-04-15'), []))
+  test('a Monday blocks the Fri–Sun before, a Friday the Sat–Sun after, and other days nothing', async () => {
+    for (const [a, b, blocked] of [
+      ['2027-04-12', '2027-04-15', ['2027-04-09', '2027-04-10', '2027-04-11']], ['2027-04-12', '2027-04-12', ['2027-04-09', '2027-04-10', '2027-04-11']],
+      ['2027-04-14', '2027-04-16', ['2027-04-17', '2027-04-18']], ['2027-04-16', '2027-04-16', ['2027-04-17', '2027-04-18']],
+      ['2027-04-13', '2027-04-15', []], ['2027-04-17', '2027-04-18', []], ['2027-04-16', '2027-04-19', []],
+    ]) {
+      await db.exec('savepoint one'); assert.deepEqual(await blockedBy(a, b), blocked, `${a} to ${b}`); await db.exec('rollback to savepoint one')
+    }
+  })
+  test("holidays don't extend it: Tue–Fri after a Monday holiday, Mon–Thu before a Friday one, the Wednesday before Thanksgiving", async () => {
+    await db.query('delete from assignments') // the holiday weekends are signed up for
+    assert.deepEqual(await blockedBy('2027-07-06', '2027-07-09'), ['2027-07-10', '2027-07-11'])
+    await approve('PD', await request('SC', 'vacation', '2027-06-14', '2027-06-17')); assert.deepEqual(await daysOff('SC', 'blackout'), ['2027-06-11', '2027-06-12', '2027-06-13'])
+    await approve('PD', await request('TC', 'vacation', '2027-11-24')); assert.deepEqual(await daysOff('TC', 'blackout'), [])
+  })
+  test('the app and the database agree, for 200 made-up lists of days', async () => {
+    let seed = 7; const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    for (let i = 0; i < 200; i++) {
+      const days = Array.from({ length: 28 }, (_, k) => new Date(Date.UTC(2027, 10, 8 + k)).toISOString().slice(0, 10)).filter(() => next() < 0.45)
+      const [{ x }] = await rows('select blocked_weekend_days($1::date[])::text[] as x', [days])
+      assert.deepEqual(blockedWeekendDays(days), x, days.join())
+    }
+  })
 })
 
 describe('No call on a day off (#22)', () => {
@@ -428,21 +451,19 @@ describe('No call on a day off (#22)', () => {
     await vacation()
     for (const who of ['MW', 'PD']) await refused(saveMonth(who, '2027-04', { '2027-04-14': 'JG' }), /JG is on vacation/)
   })
-  test('swap first, then ask: no vacation or no call while you are on call in it, or in a weekend it would block', async () => {
+  test('swap first, then ask: no vacation or no call while you are on call in it', async () => {
     await confirmDays({ '2027-04-14': 'JG', '2027-04-10': 'JG' })
     await refused(vacation(), /You're on call Wed Apr 14\. Swap that call with someone first/)
     await offer('JG', 'SC', ['2027-04-14']); await refused(vacation(), /You're on call Wed Apr 14/) // an offer isn't enough
     await swap('JG', 'SC', ['2027-04-14'])
-    await refused(vacation(), /Sat Apr 10, in a weekend this vacation would block/)
     await refused(request('JG', 'no_call', '2027-04-09'), /You're on call Sat Apr 10/)
-    await swap('JG', 'SC', ['2027-04-10']); await vacation()
+    await vacation() // call in a weekend next to it is kept, with a note (#40)
   })
   test('approval checks again, in case they took a call while the request was waiting', async () => {
     await confirmDays({ '2027-04-14': 'SC', '2027-04-10': 'SC' })
     const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16')
     await swap('SC', 'JG', ['2027-04-14']); await refused(approve('PD', id), /JG is on call Wed Apr 14/)
-    await swap('JG', 'SC', ['2027-04-14']); await swap('SC', 'JG', ['2027-04-10']); await refused(approve('PD', id), /Sat Apr 10, in a weekend/)
-    await swap('JG', 'SC', ['2027-04-10']); assert.equal(await approve('PD', id), 'approved')
+    await swap('JG', 'SC', ['2027-04-14']); await swap('SC', 'JG', ['2027-04-10']); assert.equal(await approve('PD', id), 'approved')
   })
 })
 
@@ -481,9 +502,9 @@ describe('Swaps', () => {
     await refused(confirm('JG', id, ['2027-04-15']), /You're on vacation Wed Apr 14/)
     await confirm('JG', id, ['2027-04-14']); assert.equal(await onCall('2027-04-14'), 'JG')
     assert.deepEqual(await daysOff('JG', 'vacation'), ['2027-04-12', '2027-04-13', '2027-04-15', '2027-04-16'])
-    assert.deepEqual(await daysOff('JG', 'blackout'), []) // no longer a full week off, so its weekends open up (#27)
+    assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-17', '2027-04-18']) // the Monday and Friday are still off, so both weekends stay blocked (#40)
     assert.deepEqual(await rows("select actor, old_row->>'day' as day from audit_log where table_name = 'unavailable_days' and action = 'DELETE' and old_row->>'reason' = 'vacation'"), [{ actor: user.JG, day: '2027-04-14' }])
-    await swap('SC', 'JG', ['2027-04-10']); assert.equal(await onCall('2027-04-10'), 'JG') // so that weekend is open to JG too
+    await refused(swap('SC', 'JG', ['2027-04-10']), /off for the weekend around a vacation Sat Apr 10/) // so that one takes agreeing to as well
   })
 })
 
@@ -524,27 +545,30 @@ describe("Blocked weekends come from all of a person's vacation days together (#
   const vacation = async (a, b, who = 'JG') => { const id = await request(who, 'vacation', a, b); await approve('PD', id); return id }
 
   test('a full week entered as two requests blocks the weekend before and the weekend after', async () => {
-    await vacation('2027-04-12', '2027-04-14'); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+    await vacation('2027-04-12', '2027-04-14'); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK.slice(0, 3))
     await vacation('2027-04-15', '2027-04-16'); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
   })
-  test('so does a week extended by an overlapping request, and giving back the shorter one changes nothing', async () => {
-    const short = await vacation('2027-04-12', '2027-04-14'); await vacation('2027-04-12', '2027-04-16')
-    assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
-    await withdraw('JG', short); await approve('PD', short); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
+  test('so does a week extended by an overlapping request, which saves only the new days (#40)', async () => {
+    await vacation('2027-04-12', '2027-04-14'); const more = await vacation('2027-04-12', '2027-04-16')
+    assert.deepEqual(await covers(more), ['2027-04-15', '2027-04-16']); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
+    assert.equal((await rows("select day from unavailable_days where reason = 'vacation' group by day having count(*) > 1")).length, 0)
   })
-  test('giving back part of the week opens its weekends', async () => {
+  test('giving back part of the week opens only the weekend next to a day given back (#40)', async () => {
     const part = await vacation('2027-04-12', '2027-04-14'); await vacation('2027-04-15', '2027-04-16')
-    await withdraw('JG', part); await approve('PD', part); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+    await withdraw('JG', part); await approve('PD', part); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK.slice(3))
   })
-  test('so does taking a call in that week in a swap', async () => {
-    await confirmDays({ '2027-04-14': 'SC' }); await vacation('2027-04-12', '2027-04-16')
-    await confirm('JG', await offer('SC', 'JG', ['2027-04-14']), ['2027-04-14']); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+  test('the same for a call taken in that week in a swap: a Wednesday opens nothing, the Monday opens the weekend before (#40)', async () => {
+    await confirmDays({ '2027-04-14': 'SC', '2027-04-12': 'SC' }); await vacation('2027-04-12', '2027-04-16')
+    await confirm('JG', await offer('SC', 'JG', ['2027-04-14']), ['2027-04-14']); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
+    await confirm('JG', await offer('SC', 'JG', ['2027-04-12']), ['2027-04-12']); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK.slice(3))
   })
   test("a call request on someone's vacation day can't be approved while the vacation stands: one request per day (#48)", async () => {
     const call = await request('JG', 'call', '2027-04-14'); await deny('PC', call); await vacation('2027-04-12', '2027-04-16')
     assert.deepEqual(await notes(call, 'PD'), [
       { rule: 'One request per day', level: 'block', note: 'JG has another request that includes Wed Apr 14' },
-      { rule: 'Day off', level: 'note', note: "JG is on vacation Wed Apr 14. Approving puts JG on call then, and only that day comes off JG's time off. The weekends around that week open up too (Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18), because it's no longer a full week off" }])
+      { rule: 'Day off', level: 'note', note: "JG is on vacation Wed Apr 14. Approving puts JG on call then, and only that day comes off JG's time off" }])
+    const monday = await request('SC', 'call', '2027-04-12'); await deny('PC', monday); await vacation('2027-04-12', '2027-04-12', 'SC')
+    assert.match((await notes(monday, 'PD')).at(-1).note, /That also opens Fri Apr 9 – Sun Apr 11, because the vacation day next to it comes off$/)
     await refused(overrule('PD', call, 'approved'), /JG has another request that includes Wed Apr 14/)
     assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
   })
@@ -554,16 +578,102 @@ describe("Blocked weekends come from all of a person's vacation days together (#
     assert.deepEqual(await daysOff('JG', 'blackout'), WEEK.filter((d) => d !== '2027-04-10'))
     await swap('JG', 'SC', ['2027-04-10']); assert.deepEqual(await daysOff('JG', 'blackout'), WEEK)
   })
-  test('asking for the rest of a week counts the vacation already approved: swap first, then ask', async () => {
-    await confirmDays({ '2027-04-10': 'JG' }); await vacation('2027-04-12', '2027-04-14')
-    await refused(request('JG', 'vacation', '2027-04-15', '2027-04-16'), /You're on call Sat Apr 10, in a weekend this vacation would block/)
-  })
-  test('a partial week still blocks nothing, and blocked days that have passed stay as they were', async () => {
-    await vacation('2027-04-12', '2027-04-15'); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+  test('blocked days that have passed stay as they were', async () => {
     const week = await vacation('2027-05-03', '2027-05-07', 'SC')
     await itIs('2027-05-05'); await withdraw('SC', week); await approve('PD', week)
     assert.deepEqual(await daysOff('SC', 'vacation'), ['2027-05-03', '2027-05-04'])
     assert.deepEqual(await daysOff('SC', 'blackout'), ['2027-04-30', '2027-05-01', '2027-05-02'])
+  })
+})
+
+describe('Vacation next to call, and giving days back (#40)', () => {
+  const vacation = async (a, b, who = 'JG') => { const id = await request(who, 'vacation', a, b); await approve('PD', id); return id }
+  const state = async (id) => (await rows('select status::text, days::text[] as days from requests where id = $1', [id]))[0]
+  const WEEK = ['2027-04-12', '2027-04-13', '2027-04-14', '2027-04-15', '2027-04-16']
+
+  test('call in the weekend next to it: asked for and approved with a note, the call stays, and the rest of the weekend is blocked', async () => {
+    await confirmDays({ '2027-04-17': 'JG' }); const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16')
+    assert.deepEqual(await notes(id, 'PD'), [
+      { rule: 'Vacation blackout', level: 'note', note: 'JG is on call Sat Apr 17, next to this vacation, and keeps that call' },
+      { rule: 'Vacation blackout', level: 'info', note: 'Also keeps JG off call Fri Apr 9 – Sun Apr 11, Sun Apr 18, next to a Monday or Friday off' }])
+    await approve('PD', id); assert.equal(await onCall('2027-04-17'), 'JG')
+    assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-18'])
+    await swap('JG', 'SC', ['2027-04-17']); assert.ok((await daysOff('JG', 'blackout')).includes('2027-04-17'), 'blocked once swapped away')
+  })
+  test('the day after a call is already off: nothing to ask for on its own, but the whole week can be', async () => {
+    await confirmDays({ '2027-04-16': 'JG', '2027-04-17': 'JG', '2027-04-18': 'JG' })
+    await refused(request('JG', 'vacation', '2027-04-19'), /on call Sun Apr 18, so you're post-call and already off Mon Apr 19\. There's nothing to ask for/)
+    await vacation('2027-04-19', '2027-04-23')
+    assert.equal((await daysOff('JG', 'vacation')).length, 5); assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-24', '2027-04-25'])
+  })
+  test('an approved call: withdraw it and ask for the vacation, two requests; the vacation waits until the call is released', async () => {
+    const call = await request('JG', 'call', '2027-04-14'); await approve('PC', call)
+    await refused(request('JG', 'vacation', '2027-04-14'), /already have a request that includes Wed Apr 14/)
+    await withdraw('JG', call); const id = await request('JG', 'vacation', '2027-04-14')
+    assert.deepEqual(await notes(id, 'PD'), [{ rule: 'Release the call first', level: 'block', note: 'JG asked to withdraw the call on Wed Apr 14. Release that call first, then this can be approved' }])
+    await refused(approve('PD', id), /Release that call first/); assert.equal(await onCall('2027-04-14'), 'JG')
+    await approve('PC', call); await approve('PD', id)
+    assert.equal(await onCall('2027-04-14'), null); assert.deepEqual(await daysOff('JG', 'vacation'), ['2027-04-14'])
+  })
+  test("if the call is kept, the vacation can't be approved, only denied", async () => {
+    const call = await request('JG', 'call', '2027-04-14'); await approve('PC', call); await withdraw('JG', call); const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16')
+    await deny('PC', call); await refused(approve('PD', id), /another request that includes Wed Apr 14; JG is on call Wed Apr 14/); assert.equal(await deny('PD', id), 'denied')
+  })
+  test("a day already on the finished schedule isn't released, so it still has to be swapped", async () => {
+    const call = await request('JG', 'call', '2027-04-23'); await approve('PC', call); await confirmDays({ '2027-04-19': 'JG' }); await withdraw('JG', call)
+    await refused(request('JG', 'vacation', '2027-04-19'), /You're on call Mon Apr 19\. Swap that call/)
+    await request('JG', 'vacation', '2027-04-23')
+  })
+  test('one day given back is a request of its own: the rest stays, and each is decided separately', async () => {
+    const id = await vacation('2027-04-12', '2027-04-16')
+    const tue = await giveBack('JG', id, '2027-04-13'); const thu = await giveBack('JG', id, '2027-04-15')
+    assert.notEqual(tue, thu); assert.deepEqual([await state(id), await state(tue), await state(thu)], [
+      { status: 'approved', days: ['2027-04-12', '2027-04-14', '2027-04-16'] }, { status: 'withdrawal_pending', days: ['2027-04-13'] }, { status: 'withdrawal_pending', days: ['2027-04-15'] }])
+    assert.deepEqual(await daysOff('JG', 'vacation'), WEEK, 'still off until it is released')
+    await approve('PC', tue); await deny('MW', thu)
+    assert.deepEqual(await daysOff('JG', 'vacation'), WEEK.filter((d) => d !== '2027-04-13')); assert.equal((await state(thu)).status, 'approved')
+    assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-17', '2027-04-18'])
+    await request('JG', 'call', '2027-04-13') // the day is free again
+    const mon = await giveBack('JG', id, '2027-04-12'); await approve('PC', mon); assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-17', '2027-04-18'])
+  })
+  test('only the day given back holds up a month', async () => {
+    const id = await vacation('2027-04-28', '2027-05-05'); await giveBack('JG', id, '2027-05-05')
+    await saveMonth('PC', '2027-04'); await refused(saveMonth('PC', '2027-05'), /JG: withdraw vacation Wed May 5$/m)
+  })
+  test("only your own approved days, still to come, and nobody decides their own", async () => {
+    const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16'); await refused(giveBack('JG', id, '2027-04-13'), /isn't part of an approved vacation/)
+    await approve('PD', id); await refused(giveBack('SC', id, '2027-04-13'), /not found/); await refused(giveBack('JG', id, '2027-04-20'), /isn't part of an approved vacation/)
+    await itIs('2027-04-14'); await refused(giveBack('JG', id, '2027-04-13'), /Tue Apr 13 has passed, so it can't be given back/)
+    const pc = await vacation('2027-04-20', '2027-04-21', 'PC'); await refused(approve('PC', await giveBack('PC', pc, '2027-04-20')), /can't decide/)
+  })
+  test('the emails name just the day, and the weekend it opens', async () => {
+    const id = await vacation('2027-04-12', '2027-04-16'); const before = (await sent()).length
+    const mon = await giveBack('JG', id, '2027-04-12'); const mail = (await sent()).slice(before)
+    assert.deepEqual(mail.map((m) => m.to).sort(), ['mw@test', 'pc@test', 'pd@test']); assert.equal(mail[0].subject, 'Call schedule: JG asks to give back vacation, Mon Apr 12')
+    assert.match(mail[0].text, /give back these vacation days: Mon Apr 12\. That also opens Fri Apr 9 – Sun Apr 11, which the vacation blocks now\./)
+    await approve('PC', mon); assert.match((await sent()).at(-1).text, /PC released your vacation request for Mon Apr 12, as you asked/)
+  })
+  test('a denied vacation approved after all takes only the days not already off, so each day has one request', async () => {
+    const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16'); await deny('PC', id); await vacation('2027-04-12', '2027-04-13')
+    await overrule('PD', id, 'approved'); assert.deepEqual((await state(id)).days, ['2027-04-14', '2027-04-15', '2027-04-16']); assert.deepEqual(await daysOff('JG', 'vacation'), WEEK)
+  })
+  const pickDays = (who, days, type = 'vacation') => as(who, 'submit_request', { p_type: type, p_days: days })
+  test('a list of days, each clicked once: any order, gaps allowed, one request, and only the days not already asked for', async () => {
+    const id = await pickDays('JG', ['2027-04-16', '2027-04-12', '2027-04-13', '2027-04-12']); assert.deepEqual((await state(id)).days, ['2027-04-12', '2027-04-13', '2027-04-16'])
+    await approve('PD', id); assert.deepEqual(await daysOff('JG', 'vacation'), ['2027-04-12', '2027-04-13', '2027-04-16']); assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-17', '2027-04-18'])
+    await request('JG', 'call', '2027-04-14') // the day skipped is still open
+    assert.deepEqual((await state(await pickDays('JG', ['2027-04-15', '2027-04-16']))).days, ['2027-04-15'])
+    await refused(pickDays('JG', ['2027-04-12', '2027-04-16']), /already have a vacation request/)
+  })
+  test('a list of days follows the same rules: some day, only for vacation, none passed, no call on them', async () => {
+    await refused(pickDays('JG', []), /Choose a day/); await refused(as('JG', 'submit_request', { p_type: 'vacation' }), /Choose a day/)
+    await refused(pickDays('JG', ['2027-04-20'], 'call'), /one day or one weekend at a time/)
+    await confirmDays({ '2027-04-20': 'JG' }); await refused(pickDays('JG', ['2027-04-19', '2027-04-20']), /You're on call Tue Apr 20/)
+    await itIs('2027-04-14'); await refused(pickDays('JG', ['2027-04-13', '2027-04-22']), /Tue Apr 13 already passed/)
+  })
+  test('adding days to a vacation under way sends only the new ones', async () => {
+    await vacation('2027-04-12', '2027-04-14'); await itIs('2027-04-14')
+    assert.deepEqual(await covers(await request('JG', 'vacation', '2027-04-12', '2027-04-16')), ['2027-04-15', '2027-04-16'])
   })
 })
 
@@ -613,7 +723,7 @@ describe("What's past is past (#41)", () => {
 describe('Notes for the scheduler (#48)', () => {
   test('a request that breaks nothing fits the rules', async () => {
     assert.deepEqual(await notes(await request('JG', 'call', '2027-04-20')), [])
-    assert.deepEqual(await notes(await request('JG', 'vacation', '2027-05-03', '2027-05-04'), 'PD'), [])
+    assert.deepEqual(await notes(await request('JG', 'vacation', '2027-05-04', '2027-05-05'), 'PD'), [])
   })
   test('One person per day: a day someone else has blocks approval, and says who', async () => {
     const id = await request('JG', 'call', '2027-04-20'); await give({ '2027-04-20': 'SC' })
@@ -641,12 +751,12 @@ describe('Notes for the scheduler (#48)', () => {
     await swap('SC', 'JG', ['2027-04-14'])
     assert.deepEqual((await notes(id, 'PD')).filter((n) => n.level === 'block'), [{ rule: 'Swap first, then ask', level: 'block', note: 'JG is on call Wed Apr 14. They have to swap that call with someone before this can be approved' }])
   })
-  test('Vacation blackout: says which weekends it blocks, counting the vacation already approved', async () => {
+  test('Vacation blackout: says which weekends it would newly block', async () => {
     assert.deepEqual(await notes(await request('JG', 'vacation', '2027-04-12', '2027-04-16'), 'PD'),
-      [{ rule: 'Vacation blackout', level: 'info', note: 'Also keeps JG off call Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18, the weekends around a full week off' }])
+      [{ rule: 'Vacation blackout', level: 'info', note: 'Also keeps JG off call Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18, next to a Monday or Friday off' }])
     await approve('PD', await request('SC', 'vacation', '2027-04-12', '2027-04-14'))
     assert.deepEqual(await notes(await request('SC', 'vacation', '2027-04-15', '2027-04-16'), 'PD'),
-      [{ rule: 'Vacation blackout', level: 'info', note: 'Also keeps SC off call Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18, the weekends around a full week off, counting the vacation SC already has' }])
+      [{ rule: 'Vacation blackout', level: 'info', note: 'Also keeps SC off call Sat Apr 17 – Sun Apr 18, next to a Monday or Friday off' }])
   })
   test('One request per day: a denied request asked for again can only be approved after the new one is gone', async () => {
     const id = await request('JG', 'call', '2027-04-20'); await deny('PC', id); const again = await request('JG', 'no_call', '2027-04-20')
@@ -1172,14 +1282,14 @@ describe('Emails (#6)', () => {
 
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
-    for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
+    for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['give_back_day', { p_id: person.JG, p_day: '2027-04-20' }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
       await refused(callAs(db, null, fn, args), /permission denied/)
     }
   })
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
   test("the functions that skip the checks can't be called from the website", async () => {
-    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
+    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
       const found = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
       assert.ok(found.length > 0, fn)
       for (const { open } of found) assert.equal(open, false, fn) // send_email has two forms

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayCredit, dayList, monthName, sentAt } from '../dates.js'
 import { isWaiting, liveDays, takenMonday, takingBack } from '../timeOff.js'
+import { weekendsOpened } from '../vacation.js'
 import { RuleNotes, useApprovalNotes } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
 
@@ -41,6 +42,8 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
   const elsewhere = {}
   for (const d of r.days.filter((x) => !shown.includes(x))) (elsewhere[d.slice(0, 7)] ??= []).push(d)
 
+  const weekends = withdrawal && r.type === 'vacation' ? weekendsOpened(data, r.person_id, back.opens) : []
+
   // Counts for the year of the first day: before, and after for call (the only kind that changes them).
   const year = Number(r.days[0].slice(0, 4))
   const before = data.counts.find((c) => c.person_id === r.person_id && c.scope === 'anticipated' && c.year === year)
@@ -55,7 +58,7 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
   const decide = (approve) => {
     const done = withdrawal
       ? approve
-        ? `Released. ${r.type === 'call' ? `${dayList(back.opens) || 'No days'} ${back.opens.length === 1 ? 'is' : 'are'} open again.` : `${who} isn't off ${dayList(back.opens)} any more.`}`
+        ? `Released. ${r.type === 'call' ? `${dayList(back.opens) || 'No days'} ${back.opens.length === 1 ? 'is' : 'are'} open again.` : `${who} isn't off ${dayList([...back.opens, ...weekends])} any more.`}`
         : `Kept as is. ${who} still has ${dayList(r.days)}.`
       : approve
         ? r.type === 'call' ? `Approved. ${who} is on call ${dayList(changing.length ? changing : r.days)}.`
@@ -84,6 +87,7 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
 
       {withdrawal
         ? <p className="small">{who} wants to give these days back. Releasing them {back.opens.length > 0 ? `opens ${dayList(back.opens)}` : 'opens nothing'}
+            {weekends.length > 0 && `, and the weekend it blocks: ${dayList(weekends)}`}
             {back.finished.length > 0 && `. ${who} keeps ${dayList(back.finished)}, which is on the finished schedule`}
             {back.had.length > 0 && `. ${who} also keeps ${dayList(back.had)}, which ${who} had before this request`}
             {back.swapped.length > 0 && `. ${dayList(back.swapped)} stays with whoever took it in a swap`}.</p>
