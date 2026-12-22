@@ -34,7 +34,7 @@ export default function SwapBox({ data, day, holder, pkg, note, noteField, busy,
   // Taking a call ends time off on that day, whichever of you it is.
   const theyreOff = other ? daysOffText(data, other, give) : ''
   const imOff = daysOffText(data, me.id, take)
-  // Post-call (#60), judged on who has what after the swap. A warning: the two of you decide.
+  // Post-call (#60, #62), judged on who has what after the swap. A warning: the two of you decide.
   const theyrePostCall = other ? postCallText(postCallAfter(data, other, give, take), ini) : ''
   const imPostCall = postCallText(postCallAfter(data, me.id, take, give))
 

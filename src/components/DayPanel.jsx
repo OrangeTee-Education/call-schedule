@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline, sentAt } from '../dates.js'
-import { postCallAfter, postCallText, thursdayBefore } from '../postCall.js'
+import { callBefore, postCallAfter, postCallText } from '../postCall.js'
 import { daysGivenUp, daysOnCall, liveDays, requestClash } from '../timeOff.js'
 import { daysBeingReleased } from '../vacation.js'
 import { RequestChip } from './Chip.jsx'
@@ -58,12 +58,12 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const a = data.assignments[day]
   const hol = data.holidays[day]
   const reqs = data.activeRequests.filter((r) => r.days.includes(day))
-  // Everyone off that day: time off, and whoever is post-call from the Thursday before (#60).
-  const thursday = thursdayBefore(day, data.holidays)
-  const postCallPerson = data.assignments[thursday]?.person_id
+  // Everyone off that day: time off, and whoever is post-call from the call before it (#62).
+  const lastCall = callBefore(day, data.holidays)
+  const postCallPerson = data.assignments[lastCall]?.person_id
   const off = [
     ...data.unavailable.filter((u) => u.day === day).map((u) => `${data.peopleById[u.person_id]?.initials ?? '?'} (${REASON[u.reason]})`),
-    ...(postCallPerson && postCallPerson !== a?.person_id ? [`${data.peopleById[postCallPerson]?.initials ?? '?'} (post-call: on call ${short(thursday)})`] : []),
+    ...(postCallPerson && postCallPerson !== a?.person_id ? [`${data.peopleById[postCallPerson]?.initials ?? '?'} (post-call: on call ${short(lastCall)})`] : []),
   ]
   const deadline = daysDeadline([day], data)
   const friday = packageFriday(day, data.holidays)
@@ -112,9 +112,8 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const heldByOthers = me ? covers('call').filter((d) => data.assignments[d] && data.assignments[d].person_id !== me.id) : []
   const holders = [...new Set(heldByOthers.map((d) => data.assignments[d].person_id))] // not Object.groupBy: older iPhones lack it
   const heldText = holders.map((id) => `${initials(id)} already has ${dayList(heldByOthers.filter((d) => data.assignments[d].person_id === id))}`).join('; ')
-  // Post-call (#60): the database refuses a call request that clashes, unless it's two weekends in a row.
+  // Post-call (#62): you can ask for call next to a call of your own. This says so first, and the scheduler sees a note.
   const postCall = me && heldByOthers.length === 0 ? postCallAfter(data, me.id, covers('call')) : []
-  const postCallStops = postCall.filter((c) => !c.twoWeekends)
 
   // Whoever has this day, you included: it can be swapped up to the day itself, after the deadline too.
   const holder = me && a && !passed && !requestId ? a.person_id : null
@@ -226,7 +225,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
         <>
           {noteField}
           <div className="btn-row">
-            {heldByOthers.length === 0 && <button className="btn primary" disabled={busy || callClash.length + postCallStops.length > 0} onClick={() => request('call')}>Request call</button>}
+            {heldByOthers.length === 0 && <button className="btn primary" disabled={busy || callClash.length > 0} onClick={() => request('call')}>Request call</button>}
             <button className="btn" disabled={busy || noCallClash.length > 0 || onCallThen.length > 0} onClick={() => request('no_call')}>Request no call</button>
           </div>
           {heldByOthers.length > 0 && (
@@ -234,8 +233,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
               {holder ? ` To get it, swap with ${initials(holder)}.` : ' To get one, click it and swap with whoever has it.'}</p>
           )}
           {callClash.length > 0 && heldByOthers.length === 0 && <p className="small">You can't request call here because it would include {dayList(callClash)}, which you already have a request for.</p>}
-          {postCallStops.length > 0 && <p className="small">You can't request call here. {postCallText(postCallStops)}. Swap {postCallStops[0].onlyThursday ? 'those days' : 'that Thursday'} with someone first, then ask.</p>}
-          {postCall.length > 0 && postCallStops.length === 0 && <p className="small">This makes two weekends in a row. {postCallText(postCall)}. You can still ask, and the scheduler sees this too.</p>}
+          {postCall.length > 0 && callClash.length === 0 && <p className="small">{postCallText(postCall)}. You can still ask for call, and the scheduler sees this too.</p>}
           {noCallClash.length > 0 && <p className="small">You can't request no call here because it would include {dayList(noCallClash)}, which you already have a request for.</p>}
           {onCallThen.length > 0 && <p className="small">To request no call here, swap your call on {dayList(onCallThen)} with someone first.</p>}
           <p className="muted small">Requests for {closing} close {long(deadline)}.</p>

@@ -55,7 +55,10 @@ export async function startSupabase(db, now) { // now() is the time the checks p
     }
     if (req.method === 'OPTIONS') return send(200, {})
     let text = ''
-    for await (const chunk of req) text += chunk
+    try { for await (const chunk of req) text += chunk } catch (e) {
+      if (e.code === 'ECONNRESET') return // the page closed while it was still sending, as a check ended
+      throw e
+    }
     try {
       send(200, await inTurn(() => answer(req, new URL(req.url, 'http://test'), text ? JSON.parse(text) : {})))
     } catch (e) { send(400, { message: e.message }) }
