@@ -85,9 +85,10 @@ export function liveDays(data, r) {
 }
 
 // Days in `days` this person already has another request for (one per day, whatever kind). A vacation can overlap
-// another vacation, because that's how one is extended. Mirrors public.request_clash.
+// another vacation, because that's how one is extended, and a call they asked to withdraw (#40). Mirrors public.request_clash.
 export const requestClash = (data, personId, type, days) => days.filter((d) => data.activeRequests.some((r) =>
-  r.person_id === personId && !(type === 'vacation' && r.type === 'vacation') && liveDays(data, r).includes(d)))
+  r.person_id === personId && !(type === 'vacation' && (r.type === 'vacation' || (r.type === 'call' && r.status === 'withdrawal_pending')))
+  && liveDays(data, r).includes(d)))
 
 // This person's vacation days, from all their approved requests together.
 export const vacationDays = (data, personId) =>

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline, sentAt } from '../dates.js'
 import { postCallAfter, postCallText, thursdayBefore } from '../postCall.js'
-import { daysGivenUp, daysOnCall, requestClash } from '../timeOff.js'
+import { daysGivenUp, daysOnCall, liveDays, requestClash } from '../timeOff.js'
+import { daysBeingReleased } from '../vacation.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
 import DecidedRequest from './DecidedRequest.jsx'
@@ -29,8 +30,8 @@ export function linkedStatus(r, data) {
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
 // `requestId` is the request whose tag was clicked (#44): a waiting one to decide, or a decided one to overrule, shown
 // first. `onPick(id)` opens another request on this day, `next` is the next request waiting for you, `onOpen(id)` opens
-// any request on the calendar, and `shown` is the days on the calendar page.
-export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, onPick, next, onOpen, shown = [] }) {
+// any request on the calendar, `onVacation()` starts a vacation on this day (#40), and `shown` is the days on the calendar page.
+export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, onPick, next, onOpen, onVacation, shown = [] }) {
   const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
@@ -81,6 +82,20 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const alreadyDecided = overrulable.filter((r) => !(mode === 'overrule' && r.id === requestId))
   // While a request is open to decide or overrule, your own request buttons stay out of the way (#44).
   const canRequest = me && open && mineHere.length === 0 && !requestId
+  // Vacation has no deadline, and can start on a day of a vacation they already have, to add days to it (#40). A day they
+  // have call or another request on needs that taken care of first; for an approved call, asking to withdraw it is enough.
+  const releasing = me ? daysBeingReleased(data, me.id).includes(day) : false
+  const hereNow = mineHere.filter((r) => liveDays(data, r).includes(day))
+  const onVacationNow = hereNow.some((r) => r.type === 'vacation')
+  const inTheWay = hereNow.some((r) => r.type !== 'vacation') && !releasing
+  // What to do about it first, when it's something they haven't done already.
+  const callHere = hereNow.find((r) => r.type === 'call' && r.status === 'approved')
+  const firstThis = !me || passed || requestId || releasing ? ''
+    : callHere && a?.source === 'committed' && todayIso() <= daysDeadline(callHere.days, data)
+      ? 'To ask for vacation on this day, ask to withdraw this call first, or swap it. Once you have, Request vacation shows here.'
+      : mine ? 'To ask for vacation on this day, swap this call with someone first.'
+        : hereNow.some((r) => r.type !== 'vacation' && r.status !== 'withdrawal_pending') ? 'To ask for something else on this day, take this request back first.' : ''
+  const canVacation = me && !passed && !requestId && !inTheWay && (!mine || releasing)
   const covers = (type) => pkg[type]
   // A Monday before that someone else has: they keep it, and a call request covers the other days.
   const kept = pkg.call.length > 1 ? pkg.whole.filter((d) => !pkg.call.includes(d) && data.assignments[d]) : []
@@ -202,9 +217,8 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
         <div className="mine-box">
           <h3>{mineHere.length > 1 ? 'Your requests' : 'Your request'}</h3>
           <ul className="plain">
-            {mineHere.map((r) => <OwnRequest key={r.id} request={r} data={data} run={act} busy={busy} />)}
+            {mineHere.map((r) => <OwnRequest key={r.id} request={r} data={data} run={act} busy={busy} day={day} />)}
           </ul>
-          {open && <p className="muted small">To ask for something else on this day, take this request back first.</p>}
         </div>
       )}
 
@@ -227,8 +241,12 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
           <p className="muted small">Requests for {closing} close {long(deadline)}.</p>
         </>
       )}
+      {firstThis && <p className="muted small">{firstThis}</p>}
+      {canVacation && (
+        <div className="btn-row"><button className="btn" disabled={busy} onClick={onVacation}>{onVacationNow ? 'Add vacation days' : 'Request vacation'}</button></div>
+      )}
       {passed && <p className="muted small">This day has passed, so nothing on it can change. What's past is past.</p>}
-      {me && !open && !mine && !passed && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes now happen through swaps.</p>}
+      {me && !open && !mine && !passed && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes to call now happen through swaps.</p>}
 
       {holder && <SwapBox key={`${day} ${holder}`} data={data} day={day} holder={holder} pkg={pkg.whole} note={note} noteField={!canRequest && noteField} busy={busy} act={act} />}
 

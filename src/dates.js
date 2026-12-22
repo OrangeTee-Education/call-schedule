@@ -104,19 +104,13 @@ export function daysBetween(start, end) {
   return days
 }
 
-// The same for a list of days. Mirrors public.blocked_weekend_days in the database.
+// The weekend days these vacation days block (#40): a Monday blocks the Fri–Sun before it, and a Friday the Sat–Sun
+// after it. Holidays don't extend it. Mirrors public.blocked_weekend_days in the database.
 export function blockedWeekendDays(list) {
   const days = new Set(list)
-  const out = new Set()
-  for (const m of days) {
-    if (dow(m) === 1 && [1, 2, 3, 4].every((k) => days.has(addDays(m, k)))) {
-      for (const k of [-3, -2, -1, 5, 6]) {
-        const x = addDays(m, k)
-        if (!days.has(x)) out.add(x)
-      }
-    }
-  }
-  return [...out].sort()
+  const next = { 1: [-3, -2, -1], 5: [1, 2] }
+  const out = [...days].flatMap((d) => (next[dow(d)] ?? []).map((k) => addDays(d, k)))
+  return [...new Set(out)].filter((d) => !days.has(d)).sort()
 }
 
 // When something was sent, to the minute: "Wed Dec 2, 2:14 PM".
