@@ -691,7 +691,7 @@ test('deciding with the keyboard alone (#44)', async () => {
   for (let i = 0; i < 4 && (await focused()) !== 'Approve'; i++) await pc.keyboard.press('Tab')
   assert.equal(await focused(), 'Approve')
   await pc.keyboard.press('Enter'); await see(pc, 'Approved. JG is on call Tue Apr 20.')
-  assert.equal(await focused(), 'Done', 'focus lands on Done')
+  await pc.waitForFunction(() => document.activeElement.textContent === 'Done') // focus lands on Done, just after the message shows
   await pc.keyboard.press('Enter'); await pc.locator('.day-popup').waitFor({ state: 'detached' })
 })
 
