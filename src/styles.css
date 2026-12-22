@@ -142,6 +142,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .status.pending, .status.withdrawal_pending { background: #fdecec; color: #8a1c12; }
 .status.approved { background: #e6f4ea; color: #14532d; }
 .status.approved.no_call { background: #efe8fb; color: #47237f; }
+.status.taken_back { background: #fff4e0; color: #7a3e00; }
 
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
 
@@ -155,7 +156,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .mine-box .req-line { border-bottom: 0; padding-bottom: 0; }
 .confirm { flex-basis: 100%; background: #fdf3f2; border: 1px solid #e9b8b3; border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .confirm p { margin: 0; }
-.confirm.overrule { background: #fff9ef; border-color: #e8b96a; }
+.confirm.overrule { background: #fff9ef; border-color: #e8b96a; font-size: 14px; }
 .confirm .btn { padding: 0 12px; }
 .btn.danger { background: #b42318; border-color: #b42318; color: #fff; }
 .result { border-top: 1px solid var(--line); padding-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -235,6 +236,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .pick:hover:not(:disabled) { border-color: var(--accent); background: #f3f7fd; }
 .pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pick:disabled { cursor: not-allowed; background: #f1f2f4; color: #5f6672; border-style: dashed; }
+.pick-list .link-btn, .pick-list li > .small { display: block; padding-left: 10px; }
 .pick .tag { margin-left: 6px; font-size: 11px; font-weight: 600; color: #8a1c12; background: #fdecec; border: 1px dashed #b42318; border-radius: 999px; padding: 0 6px; }
 .linked-status { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 14px; }
 

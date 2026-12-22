@@ -5,7 +5,8 @@ import { takenMonday, takingBack } from '../timeOff.js'
 import { RuleNotes, useApprovalNotes, whyFinal } from './Approvals.jsx'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
-// Someone else's request that was already approved or denied, in the day pop-up for PD and MW. They can overrule it
+// Someone else's request that was already approved or denied, in the day pop-up for PD and MW (an approved vacation is in
+// VacationDays.jsx instead: its days are taken back, #54). They can overrule it
 // there, with the calendar in view: before they confirm, it says what changes and what stays, and `preview(days)`
 // outlines the days that would change. public.overrule_request in the database enforces the rules.
 // `startAsking` opens it straight at the question, when it was opened from its tag on the calendar (#44).
@@ -65,7 +66,7 @@ export default function DecidedRequest({ request: r, data, run, busy, preview, s
                 ? r.type === 'call' ? <>Opens up <b>{dayList(changes)}</b>. Nobody will be on call then.</> : <>{who} can be put on call again <b>{dayList(changes)}</b>.</>
                 : r.type === 'call' ? (changes.length > 0 ? <>Puts {who} on call <b>{dayList(changes)}</b>.</> : <>{who} is already on call on these days, so the schedule stays the same.</>)
                   : r.type === 'no_call' ? <>Keeps {who} off call <b>{dayList(changes)}</b>.</>
-                    : <>Puts {who} on vacation <b>{dayList(changes)}</b>{weekends.length > 0 && <>, and off call {dayList(weekends)}</>}. After that, only {who} can give it up.</>}</p>
+                    : <>Puts {who} on vacation <b>{dayList(changes)}</b>{weekends.length > 0 && <>, and off call {dayList(weekends)}</>}.</>}</p>
               {approved && stays.map(([days, why]) => <p key={why + days} className="small">{dayList(days)} won't change: {why}.</p>)}
               {!approved && <RuleNotes found={found} />}
               {r.type === 'call' && inYear > 0 && total !== undefined && <p className="small">{who} goes from {total} to {total + (approved ? -inYear : inYear)} call days in {year}.</p>}

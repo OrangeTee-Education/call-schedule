@@ -351,13 +351,13 @@ test('a denied request can be found on its day and approved after all, unless so
   await see(mw, "This can't be approved now:"); await see(mw, 'One person per day: Tue Apr 20 is already held by SC'); assert.equal(await button(mw, 'Approve').count(), 0)
 })
 
-test("MW's own request waits for PC, and an approved vacation has no way to take it back (#23, #28)", async () => {
+test("MW's own request waits for PC, and an approved vacation isn't overruled as a whole (#23, #28, #54)", async () => {
   const mw = await signIn('MW'); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await button(mw, 'Request call').click(); await see(mw, 'Call request sent')
   await tab(mw, 'Approvals'); await see(mw, 'Nothing is waiting for you.'); await tab(mw, 'Calendar'); await month(mw, 'April 2027')
   assert.match(await mw.innerText('.todo'), /MW call · Tue Apr 20 · your own, another scheduler decides/); assert.equal(await mw.locator('.todo button').count(), 0)
   await askVacation(await signIn('JG'), '2027-05-05', '2027-05-05'); await approveAll(mw)
   const pd = await signIn('PD'); await month(pd, 'May 2027'); await day(pd, 'May 5').click()
-  await see(pd, 'Only JG can give up an approved vacation.'); assert.equal(await button(pd, 'Take back approval').count(), 0)
+  await see(pd, 'Approved by MW'); assert.equal(await button(pd, 'Take back approval').count(), 0); assert.equal(await takeLink(pd, 'JG').count(), 1)
   await approveAll(await signIn('PC')); await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 20').click(); await see(mw, 'Approved by PC')
   assert.equal(await button(mw, 'Take back approval').count(), 0)
 })
@@ -590,6 +590,106 @@ test('vacation from a phone, across months: the card stays on screen, every day 
   await jg.screenshot({ path: `${TOUR}vacation 2 before sending.png`, animations: 'disabled' })
   await tap(sendVacation(jg)); await see(jg, 'Vacation request sent for Wed Apr 28, Fri Apr 30, Tue May 4.'); await tap(button(jg, 'Done'))
   assert.match(await cell(jg, '2027-05-04').innerText(), /JG/); assert.doesNotMatch(await cell(jg, '2027-05-03').innerText(), /JG/)
+})
+
+// ---------- A scheduler takes back an approved vacation (#54) ----------
+const takeLink = (page, who, what = 'Take') => page.locator('.day-popup').getByRole('button', { name: `${what} back days of ${who}'s vacation` })
+const tick = (page, label) => page.locator('.day-popup .day-choices').getByLabel(label)
+// Exactly these days are outlined, waiting a moment for the calendar to catch up with a click.
+async function outlined(page, expected) {
+  const now = () => page.locator('.day.preview').evaluateAll((l) => l.map((d) => d.dataset.day))
+  for (let i = 0; i < 40 && (await now()).join() !== expected.join(); i++) await page.waitForTimeout(50)
+  assert.deepEqual(await now(), expected)
+}
+const outbox = async () => (await db.query("select body->>'to' as to, body->>'subject' as subject, body->>'text' as text, body->>'link' as link from net.sent order by id")).rows
+// An approved vacation, straight in through the same steps as the website.
+async function onVacation(who, days, by) {
+  const ids = Object.fromEntries((await db.query('select initials, auth_user_id from people')).rows.map((p) => [p.initials, p.auth_user_id]))
+  await db.exec('begin') // callAs works inside one
+  const id = await callAs(db, ids[who], 'submit_request', { p_type: 'vacation', p_days: days }); await callAs(db, ids[by], 'decide_request', { p_id: id, p_approve: true })
+  await db.exec('commit')
+}
+const tour = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, animations: 'disabled' }) }
+
+test('PC takes back two days: ticked in the pop-up, outlined, the weekend named first; then they come off, and JG is told (#54)', async () => {
+  await onVacation('JG', APR(12, 16), 'MW')
+  const pc = await signIn('PC'); await month(pc, 'April 2027'); await cell(pc, '2027-04-14').click(); await see(pc, 'Approved by MW'); await takeLink(pc, 'JG').click()
+  assert.ok(await tick(pc, 'Wed Apr 14').isChecked(), 'the day clicked is ticked'); await outlined(pc, ['2027-04-14']); await see(pc, 'No weekend opens. The rest of the vacation stays.')
+  assert.equal(await button(pc, 'Request call').count(), 0, 'your own buttons stay out of the way')
+  await tick(pc, 'Fri Apr 16').click(); await outlined(pc, ['2027-04-14', '2027-04-16']); await see(pc, 'and Sat Apr 17 – Sun Apr 18, which the vacation blocks now.')
+  await tick(pc, 'All 5 days').click(); await outlined(pc, APR(12, 16)); await tick(pc, 'All 5 days').click(); await see(pc, 'Tick at least one day.'); assert.ok(await pc.locator('.day-popup .btn.danger').isDisabled())
+  await tick(pc, 'Wed Apr 14').click(); await tick(pc, 'Fri Apr 16').click(); await pc.getByLabel('Note to JG (optional)').fill('Short that week'); await tour(pc, 'take back 1 ticking days')
+  await button(pc, 'Take back 2 days').click(); await see(pc, "Took back Wed Apr 14, Fri Apr 16 from JG's vacation. Emailed JG, MW.")
+  await outlined(pc, []); for (const d of ['2027-04-14', '2027-04-16']) assert.doesNotMatch(await cell(pc, d).innerText(), /Vacation/)
+  assert.match(await cell(pc, '2027-04-13').innerText(), /Vacation: JG/); assert.match(await cell(pc, '2027-04-14').innerText(), /Open/, 'nobody is put on call')
+  await see(pc, 'Taken back by PC'); await tour(pc, 'take back 2 done')
+
+  const mail = (await outbox()).find((m) => m.to === 'jg@test' && /took back/.test(m.subject)); assert.match(mail.text, /Wed Apr 14, Fri Apr 16\. The rest of your vacation stays as it is\./)
+  const jg = await openApp('JG', 1360, mail.link); await enterPassword(jg, 'JG'); await see(jg, 'PC took back Wed Apr 14, Fri Apr 16 from your vacation on'); await see(jg, '“Short that week”')
+  await button(jg, 'Close').click(); await tab(jg, 'My requests'); await see(jg, 'Taken back by PC'); await see(jg, '“Short that week”'); await tour(jg, 'take back 3 my requests')
+  await month(jg, 'April 2027'); await cell(jg, '2027-04-14').click(); assert.ok(await button(jg, 'Request no call').isEnabled(), 'the day is free again'); assert.equal(await takeLink(jg, 'JG').count(), 0)
+})
+
+test('putting a day back, and PD having the last word (#54)', async () => {
+  await onVacation('JG', APR(12, 16), 'PD')
+  const pc = await signIn('PC'); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, 'Emailed JG, PD.')
+  await takeLink(pc, 'JG', 'Put').click(); await see(pc, 'JG will be off Fri Apr 16 again, and off call Sat Apr 17 – Sun Apr 18.'); await button(pc, 'Put back Fri Apr 16').click(); await see(pc, 'JG is off then again. Emailed JG.')
+  assert.match(await cell(pc, '2027-04-16').innerText(), /Vacation: JG/)
+  await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, "Took back Fri Apr 16 from JG's vacation.")
+
+  const pd = await signIn('PD'); await month(pd, 'April 2027'); await cell(pd, '2027-04-16').click(); await see(pd, 'Taken back by PC'); await takeLink(pd, 'JG', 'Put').click(); await button(pd, 'Put back Fri Apr 16').click(); await see(pd, 'Emailed JG, PC.')
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await see(pc, 'PD put it back, so only PD can take it.')
+  await takeLink(pc, 'JG').click(); assert.ok(await tick(pc, 'Fri Apr 16').isDisabled()); assert.ok(await tick(pc, 'Thu Apr 15').isEnabled(), 'the other days are still open to PC'); await button(pc, 'Leave as is').click()
+  await cell(pd, '2027-04-13').click(); await takeLink(pd, 'JG').click(); await button(pd, 'Take back Tue Apr 13').click(); await see(pd, 'Took back Tue Apr 13')
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-13').click(); await see(pc, "PD's decisions are final, so only PD can put it back."); assert.equal(await takeLink(pc, 'JG', 'Put').count(), 0)
+})
+
+test("a day taken back can't be put back once they're on call then; your own vacation and past days have no button (#54)", async () => {
+  await onVacation('JG', APR(12, 16), 'PD'); await onVacation('PC', APR(20, 21), 'PD'); await itIs('2027-04-14')
+  const pc = await signIn('PC'); await cell(pc, '2027-04-13').click(); await see(pc, 'JG vacation'); assert.equal(await takeLink(pc, 'JG').count(), 0, 'Tuesday has passed'); await button(pc, 'Close').click()
+  await cell(pc, '2027-04-15').click(); await takeLink(pc, 'JG').click(); assert.equal(await tick(pc, 'Tue Apr 13').count(), 0); await tick(pc, 'All 3 days').click(); await button(pc, 'Take back 3 days').click(); await see(pc, 'Took back Wed Apr 14 – Fri Apr 16')
+  await confirmDays({ '2027-04-15': 'JG' }); await refresh(pc); await cell(pc, '2027-04-15').click(); await see(pc, "JG is on call then, so Thu Apr 15 can't be put back.")
+  await button(pc, 'Close').click(); await cell(pc, '2027-04-20').click(); await see(pc, 'Give back'); assert.equal(await takeLink(pc, 'PC').count(), 0)
+})
+
+test('while building a month: a greyed-out name has a link to take the days back, at once, and the draft is kept (#54)', async () => {
+  await onVacation('JG', ['2027-02-22', '2027-02-23', '2027-02-24', '2027-02-25', '2027-02-26'], 'MW'); await onVacation('TC', ['2027-02-22'], 'PD')
+  const pc = await signIn('PC'); await build(pc, 'February 2027'); await put(pc, '2027-02-02', 'TC'); await cell(pc, '2027-02-26').locator('.dn').click()
+  assert.ok(await pick(pc, 'JG').isDisabled()); await tour(pc, 'take back 4 building')
+  await button(pc, "Take back Mon Feb 22, Fri Feb 26 from JG's vacation").click(); await outlined(pc, ['2027-02-22', '2027-02-26'])
+  await see(pc, 'and Fri Feb 19 – Sun Feb 21, Sat Feb 27 – Sun Feb 28, which the vacation blocks now.'); await tour(pc, 'take back 5 building, days ticked')
+  await button(pc, 'Leave as is').click(); await outlined(pc, ['2027-02-22', '2027-02-26', '2027-02-27', '2027-02-28', '2027-03-04']) // the package again
+  await button(pc, "Take back Mon Feb 22, Fri Feb 26 from JG's vacation").click(); await button(pc, 'Take back 2 days').click(); await see(pc, "Took back Mon Feb 22, Fri Feb 26 from JG's vacation. Emailed JG, MW.")
+  assert.ok(await pick(pc, 'JG').isEnabled()); assert.match(await cell(pc, '2027-02-02').innerText(), /TC/, 'the draft is kept'); assert.ok((await outbox()).some((m) => m.to === 'jg@test' && /took back/.test(m.subject)), 'told at once')
+  await pick(pc, 'JG').click(); await see(pc, 'JG: Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4.')
+  // Everyone else sees the day off gone, though the month isn't saved.
+  const sc = await signIn('SC'); await month(sc, 'February 2027'); assert.doesNotMatch(await cell(sc, '2027-02-26').innerText(), /Vacation/); assert.match(await cell(sc, '2027-02-24').innerText(), /Vacation: JG/)
+})
+
+test('while building: a weekend blocked by vacation links to the day next to it; none for no call or your own; and a day can be put back (#54)', async () => {
+  await onVacation('JG', ['2027-02-08'], 'PD'); await onVacation('PC', ['2027-02-10'], 'PD'); await db.exec("delete from assignments where day between '2027-02-01' and '2027-03-04'")
+  await db.query("insert into unavailable_days (person_id, day, reason) select id, '2027-02-10', 'no_call' from people where initials = 'TC'")
+  const pc = await signIn('PC'); await build(pc, 'February 2027'); await cell(pc, '2027-02-06').locator('.dn').click()
+  await button(pc, "Take back Mon Feb 8 from JG's vacation").click(); await button(pc, 'Take back Mon Feb 8').click(); await see(pc, 'Took back Mon Feb 8'); assert.ok(await pick(pc, 'JG').isEnabled())
+  await button(pc, 'Close').click(); await cell(pc, '2027-02-10').locator('.dn').click(); assert.ok(await pick(pc, 'TC').isDisabled()); assert.ok(await pick(pc, 'PC').isDisabled())
+  assert.equal(await pc.locator('.day-popup .pick-list .link-btn').count(), 0)
+  await button(pc, 'Close').click(); await cell(pc, '2027-02-08').locator('.dn').click(); await see(pc, "JG's vacation on Mon Feb 8 was taken back by PC."); await button(pc, 'Put back…').click(); await button(pc, 'Put back Mon Feb 8').click()
+  await see(pc, 'Put back Mon Feb 8. JG is off then again.'); assert.ok(await pick(pc, 'JG').isDisabled())
+})
+
+test('taking a day back with the keyboard alone (#54)', async () => {
+  await onVacation('JG', APR(12, 16), 'MW'); const pc = await signIn('PC'); await month(pc, 'April 2027'); await cell(pc, '2027-04-14').focus(); await pc.keyboard.press('Enter')
+  await takeLink(pc, 'JG').focus(); await pc.keyboard.press('Enter'); await pc.waitForFunction(() => document.activeElement.parentElement.textContent.includes('Wed Apr 14')) // on the ticked day
+  await tick(pc, 'Mon Apr 12').focus(); await pc.keyboard.press('Space'); await outlined(pc, ['2027-04-12', '2027-04-14'])
+  await button(pc, 'Take back 2 days').focus(); await pc.keyboard.press('Enter'); await see(pc, 'Took back Mon Apr 12, Wed Apr 14'); await pc.waitForFunction(() => document.activeElement.textContent === 'Done')
+})
+
+test('taking days back from a phone, on the calendar and while building (#54) (phone)', async () => {
+  await onVacation('JG', APR(12, 16), 'MW'); await onVacation('JG', ['2027-02-24'], 'MW')
+  const pc = await signIn('PC', PHONE); await month(pc, 'April 2027'); await tap(cell(pc, '2027-04-14').locator('.dn')); await tap(takeLink(pc, 'JG')); await tap(tick(pc, 'Fri Apr 16'))
+  assert.equal(await sideways(pc), 0); await tour(pc, 'take back phone 1'); await tap(button(pc, 'Take back 2 days')); await see(pc, 'Took back Wed Apr 14, Fri Apr 16'); await tap(button(pc, 'Done'))
+  await build(pc, 'February 2027'); await tap(cell(pc, '2027-02-24').locator('.dn')); await tap(button(pc, "Take back Wed Feb 24 from JG's vacation")); await tour(pc, 'take back phone 2 building')
+  await tap(button(pc, 'Take back Wed Feb 24')); await see(pc, 'Took back Wed Feb 24'); assert.equal(await sideways(pc), 0); await tap(pick(pc, 'JG')); assert.match(await cell(pc, '2027-02-24').innerText(), /JG/)
 })
 
 // ---------- Deciding on the calendar (#44) ----------

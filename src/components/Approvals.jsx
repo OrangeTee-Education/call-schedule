@@ -16,16 +16,16 @@ export function canDecide(r, data) {
 export const isOverruler = (data) => data.myRoles.has('vacation_scheduler') || data.myRoles.has('admin')
 // Why an overruler can't overrule this one, or '' if they can.
 export function whyFinal(r, data) {
-  if (r.type === 'vacation' && r.status === 'approved') return `Only ${data.peopleById[r.person_id]?.initials} can give up an approved vacation.`
   if (!data.myRoles.has('vacation_scheduler') && r.decided_by && data.rolesOf(r.decided_by).has('vacation_scheduler')) return "PD's decisions are final."
   return ''
 }
 
 // What clicking a request's tag on the calendar opens it for: 'decide' a waiting one, 'overrule' a decided one (PD and
-// MW), or null when it just opens the day.
+// MW), or null when it just opens the day. An approved vacation just opens the day: its days are taken back there (#54).
 export function opensFor(r, data) {
   if (!r) return null
   if (isWaiting(r)) return canDecide(r, data) ? 'decide' : null
+  if (r.type === 'vacation' && r.status === 'approved') return null
   if (['approved', 'denied'].includes(r.status) && isOverruler(data) && r.person_id !== data.me.id) return 'overrule'
   return null
 }
