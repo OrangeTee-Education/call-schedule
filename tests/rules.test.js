@@ -324,10 +324,10 @@ describe("Overruling a decision that's already made (#23)", () => {
     const [yes, no] = [await decided('JG', 'call', '2027-04-20'), await decided('JG', 'call', '2027-04-21', false)]
     for (const who of ['PC', 'SC', 'JG']) { await refused(overrule(who, yes, 'denied'), /Only PD or an admin/); await refused(overrule(who, no, 'approved'), /Only PD or an admin/) }
   })
-  test("nobody can reverse someone else's approved vacation, even once its owner asks to withdraw it", async () => {
+  test('an approved vacation is not overruled as a whole: its days are taken back instead (#54)', async () => {
     const id = await decided('JG', 'vacation', '2027-04-12', true, 'MW', '2027-04-16')
-    for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /Only JG can give up an approved vacation/)
-    await withdraw('JG', id); for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /Only JG can give up/)
+    for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /taken back day by day/)
+    await withdraw('JG', id); for (const who of ['PD', 'MW']) await refused(overrule(who, id, 'denied'), /JG asked to give this vacation back/)
     await approve('PD', id); assert.deepEqual(await daysOff('JG', 'vacation'), [])
   })
   test('a denied vacation can be approved after all: by PD, and by MW unless PD denied it', async () => {
@@ -583,6 +583,125 @@ describe("Blocked weekends come from all of a person's vacation days together (#
     await itIs('2027-05-05'); await withdraw('SC', week); await approve('PD', week)
     assert.deepEqual(await daysOff('SC', 'vacation'), ['2027-05-03', '2027-05-04'])
     assert.deepEqual(await daysOff('SC', 'blackout'), ['2027-04-30', '2027-05-01', '2027-05-02'])
+  })
+})
+
+describe('A scheduler takes back an approved vacation (#54)', () => {
+  const WEEK = ['2027-04-12', '2027-04-13', '2027-04-14', '2027-04-15', '2027-04-16']
+  const [MON, TUE, WED, THU, FRI] = WEEK
+  const BEFORE = ['2027-04-09', '2027-04-10', '2027-04-11']; const AFTER = ['2027-04-17', '2027-04-18']
+  const vacation = async (a, b, who = 'JG', by = 'PD') => { const id = await request(who, 'vacation', a, b); await approve(by, id); return id }
+  const takeBack = (by, who, days, note) => as(by, 'take_back_vacation', { p_person: person[who], p_days: days, ...(note && { p_note: note }) })
+  const putBack = (by, who, days) => as(by, 'put_back_vacation', { p_person: person[who], p_days: days })
+  const all = async (who = 'JG') => rows(`select status::text, days::text[] as days, (select initials from people where id = decided_by) as approved,
+    (select initials from people where id = taken_back_by) as took, taken_back_note as note from requests where person_id = $1 order by days`, [person[who]])
+  const mail = async (doing) => { const n = (await sent()).length; const result = await doing(); return { result, mail: (await sent()).slice(n) } }
+
+  test('any scheduler can, from anyone but themselves, PD included; call takers and the person cannot', async () => {
+    for (const by of ['PC', 'PD', 'MW']) {
+      await db.exec('savepoint one'); await vacation(MON, FRI, 'JG', 'MW'); await takeBack(by, 'JG', [WED])
+      assert.deepEqual(await daysOff('JG', 'vacation'), WEEK.filter((d) => d !== WED), by); await db.exec('rollback to savepoint one')
+    }
+    await vacation(MON, FRI, 'PD', 'PC'); await takeBack('PC', 'PD', [WED]); assert.equal((await daysOff('PD', 'vacation')).length, 4)
+    await refused(takeBack('PD', 'PD', [THU]), /can't take back your own vacation\. Give the days back instead/)
+    for (const by of ['SC', 'TC']) await refused(takeBack(by, 'PD', [THU]), /Only a scheduler can take back a vacation/)
+    await refused(as(null, 'take_back_vacation', { p_person: person.PD, p_days: [THU] }), /permission denied|Only a scheduler/)
+  })
+  test('only the days chosen come off, as a request of their own that says who approved it and who took it back', async () => {
+    await vacation(MON, FRI, 'JG', 'MW'); await takeBack('PC', 'JG', [THU, TUE, TUE], ' Short that week ')
+    assert.deepEqual(await all(), [{ status: 'approved', days: [MON, WED, FRI], approved: 'MW', took: null, note: null },
+      { status: 'taken_back', days: [TUE, THU], approved: 'MW', took: 'PC', note: 'Short that week' }])
+    assert.equal(await onCall(TUE), null, 'nobody is put on call')
+    await request('JG', 'call', TUE) // free again
+    await takeBack('PC', 'JG', [MON, WED, FRI]); assert.deepEqual(await daysOff('JG', 'vacation'), []); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+  })
+  test('a weekend opens only with the Monday or Friday next to it, and the answer says which', async () => {
+    await vacation(MON, FRI); assert.deepEqual((await takeBack('PD', 'JG', [WED])).opens, []); assert.deepEqual(await daysOff('JG', 'blackout'), [...BEFORE, ...AFTER])
+    assert.deepEqual((await takeBack('PD', 'JG', [FRI])).opens, AFTER); assert.deepEqual(await daysOff('JG', 'blackout'), BEFORE)
+    assert.deepEqual((await takeBack('PD', 'JG', [MON])).opens, BEFORE); assert.deepEqual(await daysOff('JG', 'blackout'), [])
+  })
+  test('today can be taken back, a day that has passed cannot, and days already gone stay as they were', async () => {
+    await vacation(MON, FRI); await itIs(WED); await refused(takeBack('PD', 'JG', [TUE, WED]), /Tue Apr 13 already passed, so it can't be taken back/)
+    await takeBack('PD', 'JG', [WED, THU, FRI]); assert.deepEqual(await daysOff('JG', 'vacation'), [MON, TUE])
+    assert.deepEqual((await all()).map((r) => [r.status, r.days]), [['approved', [MON, TUE]], ['taken_back', [WED, THU, FRI]]])
+  })
+  test('only approved vacation days: not one still waiting, not another day, not one they asked to give back', async () => {
+    const id = await request('JG', 'vacation', MON, FRI); await refused(takeBack('PC', 'JG', [MON]), /isn't part of an approved vacation of JG's/); await approve('PD', id)
+    await refused(takeBack('PC', 'JG', [FRI, '2027-04-20']), /Tue Apr 20 isn't part of an approved vacation/); await refused(takeBack('PC', 'JG', []), /Choose at least one day/)
+    await giveBack('JG', id, TUE); await refused(takeBack('PC', 'JG', [TUE, WED]), /JG already asked to give back Tue Apr 13\. Open that request/)
+    assert.deepEqual(await daysOff('JG', 'vacation'), WEEK, 'nothing changed')
+  })
+  test("PD's decisions are final: once PD puts a day back, only PD can take it; when PD takes one, only PD can put it back", async () => {
+    await vacation(MON, FRI, 'JG', 'PD'); await takeBack('PC', 'JG', [WED, THU]); await putBack('PD', 'JG', [WED, THU])
+    for (const by of ['PC', 'MW']) await refused(takeBack(by, 'JG', [TUE, WED]), /PD put back Wed Apr 14, and PD's decisions are final/)
+    await takeBack('PC', 'JG', [TUE]) // a day PD hasn't put back is still open to them
+    await giveBack('JG', (await rows('select id from requests where $1::date = any (days)', [WED]))[0].id, THU)
+    await deny('PC', (await rows('select id from requests where $1::date = any (days)', [THU]))[0].id)
+    await refused(takeBack('MW', 'JG', [THU]), /PD put back Thu Apr 15/) // still so after asking to give part of it back
+    await takeBack('PD', 'JG', [WED]); for (const by of ['PC', 'MW']) await refused(putBack(by, 'JG', [WED]), /PD took back Wed Apr 14, and PD's decisions are final/)
+    await putBack('PD', 'JG', [WED]); assert.ok((await daysOff('JG', 'vacation')).includes(WED))
+  })
+  test('putting back: some or all of the days, by any scheduler, and the weekends follow', async () => {
+    await vacation(MON, FRI, 'JG', 'PD'); await takeBack('PC', 'JG', WEEK); assert.deepEqual((await putBack('MW', 'JG', [FRI])).blocks, AFTER)
+    assert.deepEqual(await daysOff('JG', 'vacation'), [FRI]); assert.deepEqual(await daysOff('JG', 'blackout'), AFTER)
+    assert.deepEqual((await all()).map((r) => [r.status, r.days, r.approved, r.took]), [['taken_back', WEEK.slice(0, 4), 'PD', 'PC'], ['approved', [FRI], 'PD', null]])
+    await refused(putBack('MW', 'JG', [FRI]), /JG has another request that includes Fri Apr 16/)
+    await putBack('PC', 'JG', WEEK.slice(0, 4)); assert.deepEqual(await daysOff('JG', 'vacation'), WEEK); assert.deepEqual(await daysOff('JG', 'blackout'), [...BEFORE, ...AFTER])
+    await takeBack('PC', 'JG', [MON]); assert.equal((await daysOff('JG', 'vacation')).length, 4, 'PC can take it again: PD never put it back')
+  })
+  test('putting back is refused once they are on call then, asked for something else, or the day passed; and never your own', async () => {
+    await vacation(MON, FRI); await takeBack('PC', 'JG', WEEK); await confirmDays({ [MON]: 'JG' }); await request('JG', 'no_call', TUE)
+    await refused(putBack('PC', 'JG', [MON, WED]), /JG is on call Mon Apr 12 now\. That call has to go to someone else/)
+    await refused(putBack('PC', 'JG', [TUE]), /JG has another request that includes Tue Apr 13/); await refused(putBack('JG', 'JG', [WED]), /Only a scheduler/)
+    await refused(putBack('PC', 'JG', ['2027-04-20']), /Tue Apr 20 wasn't taken back/)
+    await itIs(THU); await refused(putBack('PC', 'JG', [WED]), /Wed Apr 14 already passed/); await putBack('PC', 'JG', [THU])
+    await vacation('2027-05-04', '2027-05-04', 'MW'); await takeBack('PC', 'MW', ['2027-05-04']); await refused(putBack('MW', 'MW', ['2027-05-04']), /can't put back your own/)
+  })
+  test('asking for the day again replaces the taken-back one, whatever comes of it', async () => {
+    await vacation(WED, WED); await takeBack('PC', 'JG', [WED]); const again = await request('JG', 'vacation', WED)
+    await db.query("update requests set created_at = created_at + interval '1 minute' where id = $1", [again]) // one transaction, so one time
+    await deny('PC', again); await refused(putBack('PC', 'JG', [WED]), /changed since/)
+  })
+  test('call they have in a weekend next to a day put back stays theirs', async () => {
+    await vacation(MON, FRI); await takeBack('PC', 'JG', [FRI]); await confirmDays({ [AFTER[0]]: 'JG' })
+    assert.deepEqual((await putBack('PC', 'JG', [FRI])).blocks, [AFTER[1]]); assert.equal(await onCall(AFTER[0]), 'JG')
+  })
+  test('the emails: one to the person and one to whoever approved it, with the note and the weekends', async () => {
+    await vacation(MON, FRI, 'JG', 'PC'); const one = await mail(() => takeBack('PD', 'JG', [FRI], 'Call me?'))
+    assert.deepEqual(one.result.emailed, ['JG', 'PC']); assert.deepEqual(one.mail.map((m) => m.to), ['jg@test', 'pc@test'])
+    assert.equal(one.mail[0].subject, 'Call schedule: PD took back days from your vacation')
+    assert.equal(one.mail[0].text, 'PD took back this day of your approved vacation: Fri Apr 16. The rest of your vacation stays as it is. You can also be put on call again Sat Apr 17 – Sun Apr 18, which the vacation was blocking.\n\nPD\'s note: "Call me?"')
+    assert.equal(one.mail[1].text, 'PD took back this day of JG\'s vacation, which you approved: Fri Apr 16.\n\nPD\'s note: "Call me?"')
+    assert.equal((await mail(() => takeBack('PD', 'JG', [WED]))).mail[0].text, 'PD took back this day of your approved vacation: Wed Apr 14. The rest of your vacation stays as it is.')
+    assert.match((await mail(() => takeBack('PC', 'JG', [MON, TUE, THU]))).mail[0].text, /these days of your approved vacation: Mon Apr 12 – Tue Apr 13, Thu Apr 15\. That was all of it\. You can also/)
+  })
+  test('PD is told what they can do about it, and hears when nobody else would; putting back tells the person and who took it', async () => {
+    await vacation(MON, FRI, 'JG', 'PD'); const taken = await mail(() => takeBack('PC', 'JG', [WED])); assert.deepEqual(taken.mail.map((m) => m.to), ['jg@test', 'pd@test'])
+    assert.equal(taken.mail[1].text, "PC took back this day of JG's vacation, which you approved: Wed Apr 14. You can put it back on the calendar. After that, only you can take it again.")
+    const back = await mail(() => putBack('PD', 'JG', [WED])); assert.deepEqual(back.result.emailed, ['JG', 'PC'])
+    assert.equal(back.mail[0].text, "PD put back this day of your vacation: Wed Apr 14. You're off then again.")
+    assert.equal(back.mail[1].text, "PD put back this day of JG's vacation, which you had taken back: Wed Apr 14. PD's decisions are final, so only PD can take it again.")
+    await takeBack('PC', 'JG', [FRI]); const own = await mail(() => putBack('PC', 'JG', [FRI])); assert.deepEqual(own.mail.map((m) => m.to), ['jg@test'], 'not about your own action')
+    assert.equal(own.mail[0].text, "PC put back this day of your vacation: Fri Apr 16. You're off then again. You're also off call again Sat Apr 17 – Sun Apr 18.")
+  })
+  test('a vacation asked for in two parts is one step and one email to the person; each approver hears about their own days', async () => {
+    await vacation(MON, TUE, 'JG', 'PC'); await vacation(WED, FRI, 'JG', 'MW'); const { result, mail: got } = await mail(() => takeBack('PD', 'JG', [TUE, WED]))
+    assert.deepEqual(result.emailed, ['JG', 'MW', 'PC']); assert.match(got[0].text, /these days of your approved vacation: Tue Apr 13 – Wed Apr 14\. The rest/)
+    assert.match(got[1].text, /which you approved: Wed Apr 14\./); assert.match(got[2].text, /which you approved: Tue Apr 13\./)
+    const whole = await mail(() => takeBack('PD', 'JG', [MON])); assert.match(whole.mail[0].text, /The rest of your vacation stays/, 'the second part is still there')
+  })
+  test('someone who switched those emails off gets none, and it still goes through', async () => {
+    await vacation(MON, FRI, 'JG', 'MW'); await as('JG', 'update_my_notifications', { p_notify: { decisions: false } })
+    const { result, mail: got } = await mail(() => takeBack('PC', 'JG', [WED])); assert.deepEqual(result.emailed, ['MW']); assert.deepEqual(got.map((m) => m.to), ['mw@test'])
+  })
+  test('it is logged: who, when, and what the request was before', async () => {
+    await vacation(MON, FRI, 'JG', 'MW'); await takeBack('PC', 'JG', WEEK)
+    const [log] = await rows("select old_row->>'status' as was, new_row->>'status' as is, actor from audit_log where table_name = 'requests' and new_row->>'status' = 'taken_back'")
+    assert.deepEqual(log, { was: 'approved', is: 'taken_back', actor: user.PC })
+  })
+  test('a month can be saved with them on it once the day is taken back', async () => {
+    await vacation(WED, WED); await refused(saveMonth('PC', '2027-04', { [WED]: 'JG' }), /JG/); await takeBack('PC', 'JG', [WED])
+    await saveMonth('PC', '2027-04', { [WED]: 'JG' }); assert.equal(await onCall(WED), 'JG')
   })
 })
 
@@ -1342,7 +1461,7 @@ describe('Getting in', () => {
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
   test("the functions that skip the checks can't be called from the website", async () => {
-    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
+    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'taken_back_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
       const found = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
       assert.ok(found.length > 0, fn)
       for (const { open } of found) assert.equal(open, false, fn) // send_email has two forms

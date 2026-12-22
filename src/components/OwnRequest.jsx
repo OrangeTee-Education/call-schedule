@@ -31,6 +31,7 @@ function ApprovedVacation({ request: r, data, run, busy, day }) {
     <li className="req-line">
       <span><b className="cap">vacation</b> · {dayList(r.days)}</span>
       <span className="status approved vacation">{STATUS_TEXT.approved}{r.decided_by && ` by ${data.peopleById[r.decided_by]?.initials}`}</span>
+      {r.put_back_by && <span className="muted small">Put back by {data.peopleById[r.put_back_by]?.initials}.</span>}
       {givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
       {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
       {!asking && one && <button className="link-btn" disabled={busy} onClick={() => setAsking(one)}>Give back {short(day)}</button>}
@@ -64,7 +65,9 @@ function Request({ request: r, data, run, busy }) {
   const many = r.days.length > 1
   const givenUp = daysGivenUp(data, r)
   const movedOn = r.type === 'call' ? whoHasNow(data, givenUp) : ''
-  const decidedBy = ['approved', 'denied'].includes(r.status) && data.peopleById[r.decided_by]?.initials
+  const taken = r.status === 'taken_back' // days a scheduler took back from an approved vacation (#54)
+  const decidedBy = (taken || ['approved', 'denied'].includes(r.status)) && data.peopleById[taken ? r.taken_back_by : r.decided_by]?.initials
+  const theirNote = taken ? r.taken_back_note : r.decision_note
   const kept = r.status === 'denied' ? [...finished, ...passed] : [] // an approval that was overruled
 
   const takeBack = () => {
@@ -80,7 +83,7 @@ function Request({ request: r, data, run, busy }) {
       {kept.length > 0 && <span className="muted small">You're still on call {dayList(kept)}.</span>}
       {movedOn && <span className="muted small">{movedOn}.</span>}
       {r.type !== 'call' && givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
-      {r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
+      {theirNote && <span className="muted small">“{theirNote}”</span>}
       {canTakeBack && !asking && (
         <button className="link-btn" disabled={busy} onClick={() => (many ? setAsking(true) : takeBack())}>
           {pending ? 'Delete request' : 'Ask to withdraw'}

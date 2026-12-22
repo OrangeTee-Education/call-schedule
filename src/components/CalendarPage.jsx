@@ -288,7 +288,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
 
       {open && building && !open.requestId && (
         <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
-          <BuildPanel key={`${open.day} ${JSON.stringify(draft)}`} data={data} draft={draft} day={open.day} inMonth={inBuild.has(open.day)}
+          <BuildPanel key={`${open.day} ${JSON.stringify(draft)}`} reload={reload} data={data} draft={draft} day={open.day} inMonth={inBuild.has(open.day)}
             buildingYm={ym} year={countYear} preview={setPreview}
             onPick={(requestId) => setOpen({ ...open, requestId })}
             onClose={() => { close(); open.anchor.focus() }}

@@ -9,7 +9,8 @@ import OwnRequest from './OwnRequest.jsx'
 import DecidedRequest from './DecidedRequest.jsx'
 import DecideRequest from './DecideRequest.jsx'
 import SwapBox from './SwapBox.jsx'
-import { isOverruler, opensFor } from './Approvals.jsx'
+import VacationDays from './VacationDays.jsx'
+import { isOverruler, isScheduler, opensFor } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
 
 const REASON = { vacation: 'vacation', no_call: 'no call', blackout: 'weekend blocked by vacation' }
@@ -23,6 +24,11 @@ export function linkedStatus(r, data) {
   if (r.status === 'withdrawn') {
     return r.decided_by ? `${whose} was withdrawn: ${ini(r.decided_by)} released the days${when}.` : `${whose} was withdrawn, so there's nothing to decide.`
   }
+  const theirs = r.person_id === data.me?.id ? 'your' : `${ini(r.person_id)}'s`
+  if (r.status === 'taken_back') { // #54
+    return `${ini(r.taken_back_by)} took back ${dayList(r.days)} from ${theirs} vacation on ${sentAt(r.taken_back_at)}.${r.taken_back_note ? ` “${r.taken_back_note}”` : ''}`
+  }
+  if (r.status === 'approved' && r.put_back_by) return `${ini(r.put_back_by)} put back ${dayList(r.days)} of ${theirs} vacation.`
   if (['approved', 'denied'].includes(r.status) && r.decided_by) return `${whose} was ${r.status} by ${ini(r.decided_by)}${when}.`
   return null
 }
@@ -37,6 +43,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const [decided, setDecided] = useState(false) // the clicked request was just decided here
+  const [ticking, setTicking] = useState(false) // choosing days of someone's vacation to take back or put back (#54)
   const doneRef = useRef(null)
   const resultRef = useRef(null)
   const focused = requestId ? data.requests.find((r) => r.id === requestId) : null
@@ -77,11 +84,13 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const mineHere = myRequests.filter((r) => r.days.includes(day))
   // Decided requests, denied ones too, for the people who can overrule them.
   const overrulable = isOverruler(data) ? data.requests.filter((r) =>
-    ['approved', 'denied'].includes(r.status) && r.person_id !== me.id && r.days.includes(day)) : []
-  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !overrulable.includes(r) && !daysGivenUp(data, r).includes(day))
+    ['approved', 'denied'].includes(r.status) && !(r.type === 'vacation' && r.status === 'approved') && r.person_id !== me.id && r.days.includes(day)) : []
+  const scheduler = me && isScheduler(data) // sees everyone's approved vacation in its own list, to take days back (#54)
+  const othersHere = reqs.filter((r) => r.person_id !== me?.id && !overrulable.includes(r) && !(scheduler && r.type === 'vacation' && r.status === 'approved') && !daysGivenUp(data, r).includes(day))
   const alreadyDecided = overrulable.filter((r) => !(mode === 'overrule' && r.id === requestId))
-  // While a request is open to decide or overrule, your own request buttons stay out of the way (#44).
-  const canRequest = me && open && mineHere.length === 0 && !requestId
+  // While a request is open to decide or overrule, or vacation days are being ticked, your own request buttons stay out
+  // of the way (#44, #54).
+  const canRequest = me && open && mineHere.length === 0 && !requestId && !ticking
   // Vacation has no deadline, and can start on a day of a vacation they already have, to add days to it (#40). A day they
   // have call or another request on needs that taken care of first; for an approved call, asking to withdraw it is enough.
   const releasing = me ? daysBeingReleased(data, me.id).includes(day) : false
@@ -95,7 +104,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
       ? 'To ask for vacation on this day, ask to withdraw this call first, or swap it. Once you have, Request vacation shows here.'
       : mine ? 'To ask for vacation on this day, swap this call with someone first.'
         : hereNow.some((r) => r.type !== 'vacation' && r.status !== 'withdrawal_pending') ? 'To ask for something else on this day, take this request back first.' : ''
-  const canVacation = me && !passed && !requestId && !inTheWay && (!mine || releasing)
+  const canVacation = me && !passed && !requestId && !ticking && !inTheWay && (!mine || releasing)
   const covers = (type) => pkg[type]
   // A Monday before that someone else has: they keep it, and a call request covers the other days.
   const kept = pkg.call.length > 1 ? pkg.whole.filter((d) => !pkg.call.includes(d) && data.assignments[d]) : []
@@ -116,7 +125,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const postCall = me && heldByOthers.length === 0 ? postCallAfter(data, me.id, covers('call')) : []
 
   // Whoever has this day, you included: it can be swapped up to the day itself, after the deadline too.
-  const holder = me && a && !passed && !requestId ? a.person_id : null
+  const holder = me && a && !passed && !requestId && !ticking ? a.person_id : null
 
   // The button just used is often gone by now, so hand keyboard users the Done button.
   // In a tall pop-up, what happened can land below the part that shows, so bring it into view.
@@ -125,16 +134,17 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
     if (msg && !msg.top) resultRef.current?.scrollIntoView({ block: 'nearest' })
   }, [msg])
 
+  // `okText` says what happened: words, or a function of what the database answered.
   // `decision` is true for deciding or overruling the clicked request: its result then shows at the top.
   async function act(fn, okText, decision = false) {
     setBusy(true)
     setMsg(null)
     try {
-      await fn()
+      const result = await fn()
       setNote('')
       if (decision) setDecided(true)
       await reload()
-      setMsg({ ok: true, text: okText, top: decision })
+      setMsg({ ok: true, text: typeof okText === 'function' ? okText(result) : okText, top: decision })
     } catch (e) {
       setMsg({ ok: false, text: e.message, top: decision })
       await reload().catch(() => {}) // someone else may have decided it in the meantime
@@ -211,6 +221,8 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
           </ul>
         </div>
       )}
+
+      {scheduler && <VacationDays data={data} day={day} act={act} busy={busy} preview={preview} onAsking={setTicking} />}
 
       {mineHere.length > 0 && (
         <div className="mine-box">

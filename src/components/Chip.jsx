@@ -36,4 +36,5 @@ export const STATUS_TEXT = {
   denied: 'Denied',
   withdrawn: 'Withdrawn',
   withdrawal_pending: 'Withdrawal pending',
+  taken_back: 'Taken back', // days of an approved vacation, by a scheduler (#54)
 }
