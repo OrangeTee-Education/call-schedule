@@ -89,21 +89,21 @@ export function place(data, draft, days, personId) {
   return next
 }
 
-// Can this person be put on these days? '' if so, or why not: "on vacation Thu Mar 4", "post-call: on call Thu Mar 11" (#60).
+// Can this person be put on these days? '' if so, or why not: "on vacation Thu Mar 4", "post-call: on call Tue Mar 9" (#62).
 // Post-call counts the draft and the months on either side.
 export function whyNot(data, draft, personId, days) {
   const now = (d) => holderOf(data, draft, d) === personId
   const clashes = postCallClashes(data, (d) => days.includes(d) || now(d), days.filter((d) => !now(d)))
-  return [daysOffText(data, personId, days), postCallWhy(clashes)].filter(Boolean).join('; ')
+  return [daysOffText(data, personId, days), postCallWhy(clashes, days)].filter(Boolean).join('; ')
 }
 
 // Why the draft's change to this day can't be taken back: whoever has it on the schedule would be post-call, because of
-// other days the draft gives them (#60). '' if it can.
+// other days the draft gives them (#60, #62). '' if it can.
 export function whyNotBack(data, draft, day) {
   const who = data.assignments[day]?.person_id
   if (!who) return ''
   return postCallWhy(postCallClashes(data, (d) => d === day || holderOf(data, draft, d) === who, [day])
-    .filter((c) => [c.thursday, ...c.weekend].some((d) => d !== day && draft[d] === who)))
+    .filter((c) => [c.call, ...c.days].some((d) => d !== day && draft[d] === who)))
 }
 
 // Each draft day that can't be saved as it is, with why: the day passed or was swapped since, or the person is off or

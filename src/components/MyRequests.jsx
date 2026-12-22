@@ -17,7 +17,7 @@ function IncomingSwap({ swap: s, data, run, busy }) {
   const from = data.peopleById[s.from_person]?.initials
   const off = daysOff(data, data.me.id, s.give_days)
   const passed = [...s.give_days, ...s.take_days].filter((d) => d < todayIso()) // what's past is past (#41)
-  const postCall = postCallText(postCallAfter(data, data.me.id, s.give_days, s.take_days)) // a warning (#60)
+  const postCall = postCallText(postCallAfter(data, data.me.id, s.give_days, s.take_days)) // a warning (#60, #62)
   const answer = (accept) => run(() => rpc('respond_swap', {
     p_id: s.id, p_accept: accept, ...(accept && off.length > 0 && { p_give_up: off }),
   }))
