@@ -8,22 +8,26 @@ import { vacationAsk } from '../vacation.js'
 export function VacationBar({ first, onCancel }) {
   return (
     <div className="vac-bar" role="status">
-      <p><b>Vacation from {short(first)}.</b> Now click your last day off. For one day, click {short(first)} again.</p>
+      <p><b>Vacation from {short(first)}.</b> Now click your last day off.</p>
       <button className="btn" onClick={onCancel}>Cancel</button>
     </div>
   )
 }
 
 // The pop-up on the last day: the days, what comes with them, and anything in the way. The days stay outlined.
-// `onRepick` goes back to picking the last day, and `onCancel` leaves altogether.
-export default function VacationAsk({ data, first, last, reload, onRepick, onCancel }) {
-  const [note, setNote] = useState('')
+// `firstNote` is a note already typed on the day. `onRepick` goes back to picking the last day, `onSent()` says it's been
+// sent, and `onCancel` leaves altogether.
+export default function VacationAsk({ data, first, last, firstNote = '', reload, onRepick, onSent, onCancel }) {
+  const [note, setNote] = useState(firstNote ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState('')
   const done = useRef(null)
+  const card = useRef(null)
   const [asked, setAsked] = useState(null) // what was sent, so the pop-up doesn't change while the calendar catches up
   const v = asked ?? vacationAsk(data, data.me.id, first, last)
+  // Just this day: the button that opened this is gone, so put the keyboard on the pop-up.
+  useEffect(() => { card.current?.closest('.day-popup')?.focus({ preventScroll: true }) }, [])
   useEffect(() => { if (sent) done.current?.focus({ preventScroll: true }) }, [sent])
 
   async function send() {
@@ -31,7 +35,7 @@ export default function VacationAsk({ data, first, last, reload, onRepick, onCan
     try {
       await rpc('submit_request', { p_type: 'vacation', p_start: v.days[0], p_end: v.days.at(-1), p_note: note || null })
       await reload()
-      setSent(dayList(v.ask))
+      setSent(dayList(v.ask)); onSent()
     } catch (e) {
       await reload() // someone may have changed the schedule in the meantime
       setAsked(null); setError(e.message)
@@ -51,7 +55,7 @@ export default function VacationAsk({ data, first, last, reload, onRepick, onCan
 
   const calls = [...new Set(v.postCall.map((d) => addDays(d, -1)))]
   return (
-    <div className="day-panel">
+    <div className="day-panel" ref={card}>
       <div className="card-head">
         <h2>Request vacation</h2>
         <button className="close-btn" onClick={onCancel}><span aria-hidden="true">✕</span> Cancel</button>
@@ -75,7 +79,7 @@ export default function VacationAsk({ data, first, last, reload, onRepick, onCan
       {v.canSend && <label className="small">Note (optional)<input value={note} onChange={(e) => setNote(e.target.value)} /></label>}
       <div className="btn-row">
         {v.canSend && <button className="btn primary" disabled={busy} onClick={send}>Send request</button>}
-        <button className="btn" disabled={busy} onClick={onRepick}>Pick another last day</button>
+        <button className="btn" disabled={busy} onClick={onRepick}>{v.days.length === 1 ? 'Several days' : 'Pick another last day'}</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
     </div>

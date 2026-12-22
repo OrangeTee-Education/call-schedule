@@ -240,4 +240,5 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 
 /* asking for vacation on the calendar (#40): the bar stays in view while the last day is picked */
 .vac-bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: #fff4e0; border: 1px solid #e8b96a; border-left: 5px solid #c77700; border-radius: 10px; padding: 10px 14px; color: #5c2e00; font-size: 14px; }
+.vac-ask .btn-row { margin-top: 8px; }
 .vac-bar p { margin: 0; flex: 1 1 220px; }

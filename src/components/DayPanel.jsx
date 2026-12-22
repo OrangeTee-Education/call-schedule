@@ -30,7 +30,7 @@ export function linkedStatus(r, data) {
 // What's inside the day pop-up: who's on call, requests, who's off, and everything you can do with that day.
 // `requestId` is the request whose tag was clicked (#44): a waiting one to decide, or a decided one to overrule, shown
 // first. `onPick(id)` opens another request on this day, `next` is the next request waiting for you, `onOpen(id)` opens
-// any request on the calendar, `onVacation()` starts a vacation on this day (#40), and `shown` is the days on the calendar page.
+// any request on the calendar, `onVacation(just, note)` starts a vacation on this day (#40), for only this day if `just`, and `shown` is the days on the calendar page.
 export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, onPick, next, onOpen, onVacation, shown = [] }) {
   const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
@@ -243,7 +243,17 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
       )}
       {firstThis && <p className="muted small">{firstThis}</p>}
       {canVacation && (
-        <div className="btn-row"><button className="btn" disabled={busy} onClick={onVacation}>{onVacationNow ? 'Add vacation days' : 'Request vacation'}</button></div>
+        onVacationNow ? (
+          <div className="btn-row"><button className="btn" disabled={busy} onClick={() => onVacation(false, note)}>Add vacation days</button></div>
+        ) : (
+          <div className="vac-ask" role="group" aria-label="Request vacation">
+            <p className="small"><b>Request vacation</b></p>
+            <div className="btn-row">
+              <button className="btn" disabled={busy} onClick={() => onVacation(true, note)}>Just this day</button>
+              <button className="btn" disabled={busy} onClick={() => onVacation(false, note)}>Several days</button>
+            </div>
+          </div>
+        )
       )}
       {passed && <p className="muted small">This day has passed, so nothing on it can change. What's past is past.</p>}
       {me && !open && !mine && !passed && <p className="muted small">Requests for {closing} closed {long(deadline)}. Changes to call now happen through swaps.</p>}

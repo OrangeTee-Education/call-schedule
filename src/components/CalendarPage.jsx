@@ -39,12 +39,15 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const [scope, setScope] = useState('anticipated')
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
-  // Asking for vacation (#40): { first, over, last }. `first` is where it started, `over` the day under the mouse or the
+  // Asking for vacation (#40): { first, over, last, just, sent, note }. `first` is where it started, `over` the day under the mouse or the
   // keyboard, and `last` the day that was clicked, which opens the pop-up. Null when nobody is picking.
   const [vacation, setVacation] = useState(null)
 
   const close = useCallback(() => setOpen(null), [])
-  const repick = useCallback(() => { setOpen(null); setVacation((v) => v && { first: v.first }) }, [])
+  const repick = useCallback(() => { setOpen(null); setVacation((v) => v && { first: v.first, note: v.note }) }, [])
+  // Asked for just the one day, or already sent: no last day to pick, so closing the pop-up ends it and days work as usual.
+  const settled = Boolean(vacation?.just || vacation?.sent)
+  const leaveVacation = useCallback(() => { setOpen(null); setVacation(null) }, [])
   const cancelVacation = useCallback(() => {
     const back = document.querySelector(`.day[data-day="${vacation?.last ?? vacation?.first}"]`)
     setOpen(null); setVacation(null)
@@ -135,7 +138,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   })
 
   const move = (k) => {
-    if (vacation) repick()
+    if (settled) leaveVacation()
+    else if (vacation) repick()
     else close()
     setBuildMsg(null)
     setMonth((was) => {
@@ -221,11 +225,12 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                 + (building ? (built ? ' in-build' : ' not-build') : '') + (problemDays.has(d) ? ' problem' : '')
               // Clicking a tag that opens its request (#44) opens the day at that request; anywhere else, just the day.
               const click = (e) => {
-                if (vacation) { // the last day of a vacation (#40), whatever tag is on it
-                  setVacation({ first: vacation.first, last: d })
+                if (vacation && !settled) { // the last day of a vacation (#40), whatever tag is on it
+                  setVacation({ first: vacation.first, last: d, note: vacation.note })
                   setOpen({ day: d, anchor: e.currentTarget, requestId: null })
                   return
                 }
+                setVacation(null)
                 const requestId = e.target.closest('[data-request]')?.dataset.request ?? null
                 if (open?.day === d && !requestId) setOpen(null)
                 else setOpen({ day: d, anchor: e.currentTarget, requestId })
@@ -291,19 +296,20 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             }} />
         </DayPopup>
       )}
-      {open && vacation?.last && (
-        <DayPopup anchor={open.anchor} label="Request vacation" onClose={repick}>
-          <VacationAsk data={data} first={vacation.first} last={vacation.last} reload={reload} onCancel={cancelVacation}
-            onRepick={() => { repick(); open.anchor.focus() }} />
-        </DayPopup>
-      )}
-      {open && !vacation && !(building && !open.requestId) && (
-        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
-          <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
+      {/* one pop-up for both, so going from the day to its vacation doesn't count as a click outside */}
+      {open && !(building && !open.requestId) && (
+        <DayPopup anchor={open.anchor} label={vacation ? 'Request vacation' : long(open.day)} onClose={!vacation ? close : settled ? leaveVacation : repick}>
+          {vacation ? (
+            <VacationAsk data={data} first={vacation.first} last={vacation.last} firstNote={vacation.note} reload={reload} onCancel={cancelVacation}
+              onSent={() => setVacation((v) => v && { ...v, sent: true })} onRepick={() => { repick(); open.anchor.focus({ preventScroll: true }) }} />
+          ) : <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId}
             onPick={(requestId) => setOpen({ ...open, requestId })} next={toDecide(data)[0] ?? null}
             onOpen={(id) => openRequest(id)} shown={days}
-            onVacation={() => { setOpen(null); setVacation({ first: open.day }); open.anchor.focus({ preventScroll: true }) }} />
+            onVacation={(just, note) => {
+              if (just) { setVacation({ first: open.day, last: open.day, just, note }); return }
+              setOpen(null); setVacation({ first: open.day, note }); open.anchor.focus({ preventScroll: true })
+            }} />}
         </DayPopup>
       )}
     </div>
