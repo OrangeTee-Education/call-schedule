@@ -238,7 +238,18 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .pick .tag { margin-left: 6px; font-size: 11px; font-weight: 600; color: #8a1c12; background: #fdecec; border: 1px dashed #b42318; border-radius: 999px; padding: 0 6px; }
 .linked-status { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 14px; }
 
-/* asking for vacation on the calendar (#40): the bar stays in view while the last day is picked */
-.vac-bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; background: #fff4e0; border: 1px solid #e8b96a; border-left: 5px solid #c77700; border-radius: 10px; padding: 10px 14px; color: #5c2e00; font-size: 14px; }
-.vac-ask .btn-row { margin-top: 8px; }
-.vac-bar p { margin: 0; flex: 1 1 220px; }
+/* asking for vacation (#40): the days clicked, the weekends they'd block, and the card that sends them */
+.day.vac-pick { background: #e6effa; box-shadow: inset 0 0 0 3px var(--accent); }
+.day.vac-block { background: #fff4e0; }
+.vac-tag { font-size: 12.5px; font-weight: 700; color: #7a4a00; }
+.vac-pick .vac-tag { color: var(--accent-dark); }
+.layout.asking .side { align-self: stretch; } /* so the card can stay in view down the whole calendar */
+.vac-card { position: sticky; top: 16px; z-index: 5; border: 2px solid var(--accent); }
+.vac-card p { margin: 0; }
+.vac-days { display: flex; flex-direction: column; gap: 6px; }
+.vac-send { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.vac-send label { flex: 1 1 160px; }
+@media (max-width: 1210px) {
+  .vac-card { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 15; max-height: 60vh; overflow-y: auto; gap: 8px; border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 24px rgba(20, 30, 50, .18); }
+  .vac-card input { font-size: 16px; } /* smaller text makes iPhones zoom in */
+}

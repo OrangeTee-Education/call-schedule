@@ -657,6 +657,20 @@ describe('Vacation next to call, and giving days back (#40)', () => {
     const id = await request('JG', 'vacation', '2027-04-12', '2027-04-16'); await deny('PC', id); await vacation('2027-04-12', '2027-04-13')
     await overrule('PD', id, 'approved'); assert.deepEqual((await state(id)).days, ['2027-04-14', '2027-04-15', '2027-04-16']); assert.deepEqual(await daysOff('JG', 'vacation'), WEEK)
   })
+  const pickDays = (who, days, type = 'vacation') => as(who, 'submit_request', { p_type: type, p_days: days })
+  test('a list of days, each clicked once: any order, gaps allowed, one request, and only the days not already asked for', async () => {
+    const id = await pickDays('JG', ['2027-04-16', '2027-04-12', '2027-04-13', '2027-04-12']); assert.deepEqual((await state(id)).days, ['2027-04-12', '2027-04-13', '2027-04-16'])
+    await approve('PD', id); assert.deepEqual(await daysOff('JG', 'vacation'), ['2027-04-12', '2027-04-13', '2027-04-16']); assert.deepEqual(await daysOff('JG', 'blackout'), ['2027-04-09', '2027-04-10', '2027-04-11', '2027-04-17', '2027-04-18'])
+    await request('JG', 'call', '2027-04-14') // the day skipped is still open
+    assert.deepEqual((await state(await pickDays('JG', ['2027-04-15', '2027-04-16']))).days, ['2027-04-15'])
+    await refused(pickDays('JG', ['2027-04-12', '2027-04-16']), /already have a vacation request/)
+  })
+  test('a list of days follows the same rules: some day, only for vacation, none passed, no call on them', async () => {
+    await refused(pickDays('JG', []), /Choose a day/); await refused(as('JG', 'submit_request', { p_type: 'vacation' }), /Choose a day/)
+    await refused(pickDays('JG', ['2027-04-20'], 'call'), /one day or one weekend at a time/)
+    await confirmDays({ '2027-04-20': 'JG' }); await refused(pickDays('JG', ['2027-04-19', '2027-04-20']), /You're on call Tue Apr 20/)
+    await itIs('2027-04-14'); await refused(pickDays('JG', ['2027-04-13', '2027-04-22']), /Tue Apr 13 already passed/)
+  })
   test('adding days to a vacation under way sends only the new ones', async () => {
     await vacation('2027-04-12', '2027-04-14'); await itIs('2027-04-14')
     assert.deepEqual(await covers(await request('JG', 'vacation', '2027-04-12', '2027-04-16')), ['2027-04-15', '2027-04-16'])

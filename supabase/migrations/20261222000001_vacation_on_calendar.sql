@@ -11,6 +11,8 @@
 -- 6. Giving back one day (give_back_day) makes that day a request of its own, so each day is decided on its own.
 --    split_request does the splitting, for #54 (a scheduler taking days back) to reuse.
 --
+-- 7. Vacation is a list of days, each clicked once, so it can skip days (Matt, Dec 22, 2026): submit_request's p_days.
+--
 -- Works with the website as it was before this change, so it can go live just before the site is published.
 -- submit_request, notes_for, request_clash, grant_request and withdraw_request are otherwise unchanged.
 
@@ -69,7 +71,10 @@ begin
 end $$;
 
 -- ---------- Making a request ----------
-create or replace function public.submit_request(p_type public.request_type, p_start date, p_end date default null, p_note text default null)
+-- Vacation can now be a list of days, p_days, with gaps in it. A first and last day still works, for the site as it was.
+drop function public.submit_request(public.request_type, date, date, text);
+create function public.submit_request(p_type public.request_type, p_start date default null, p_end date default null, p_note text default null,
+  p_days date[] default null)
 returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -86,12 +91,17 @@ declare
   v_going date[];
 begin
   if me is null then raise exception 'Your sign-in is not linked to a call taker.'; end if;
-  if p_start is null then raise exception 'Choose a day.'; end if;
+  if p_days is not null then
+    if p_type <> 'vacation' then raise exception 'Ask for one day or one weekend at a time.'; end if;
+    select array_agg(distinct x order by x) into v_days from unnest(p_days) x where x is not null;
+  end if;
+  if p_start is null and v_days is null then raise exception 'Choose a day.'; end if;
   if p_end is not null and p_end < p_start then raise exception 'The end date is before the start date.'; end if;
 
   if p_type = 'vacation' then
-    p_end := coalesce(p_end, p_start);
-    select array_agg(g::date order by g) into v_days from generate_series(p_start, p_end, interval '1 day') g;
+    if v_days is null then
+      select array_agg(g::date order by g) into v_days from generate_series(p_start, coalesce(p_end, p_start), interval '1 day') g;
+    end if;
     v_role := case when public.person_has_role(me, 'vacation_scheduler') then 'call_scheduler' else 'vacation_scheduler' end;
   else
     if p_end <> p_start then raise exception 'Ask for one day or one weekend at a time.'; end if;
@@ -424,8 +434,8 @@ end $$;
 -- ---------- Access ----------
 revoke execute on function public.weekends_opened(uuid, date[]), public.days_being_released(uuid),
   public.split_request(public.requests, date[]) from public, anon, authenticated;
-revoke execute on function public.give_back_day(uuid, date) from public, anon;
-grant execute on function public.give_back_day(uuid, date) to authenticated;
+revoke execute on function public.give_back_day(uuid, date), public.submit_request(public.request_type, date, date, text, date[]) from public, anon;
+grant execute on function public.give_back_day(uuid, date), public.submit_request(public.request_type, date, date, text, date[]) to authenticated;
 
 -- Put everyone's blocked weekends right under the new rule.
 select public.refresh_blocked_weekends(id) from public.people;

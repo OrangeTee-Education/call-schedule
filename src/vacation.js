@@ -1,6 +1,6 @@
-// Vacation on the calendar (#40): what a request would do, so the pop-up can say so before it's sent. The database
+// Vacation on the calendar (#40): what a request would do, so the card can say so before it's sent. The database
 // (submit_request, notes_for, give_back_day) enforces all of it.
-import { addDays, blockedWeekendDays, daysBetween, todayIso } from './dates.js'
+import { addDays, blockedWeekendDays, dayList, todayIso } from './dates.js'
 import { daysOnCall, liveDays, newlyBlocked, requestClash, vacationDays } from './timeOff.js'
 
 // Call days this person asked to withdraw that a scheduler can still release. Mirrors public.days_being_released.
@@ -11,8 +11,7 @@ export const daysBeingReleased = (data, personId) => data.activeRequests
     return d >= todayIso() && a?.person_id === personId && a.request_id === r.id && a.source === 'committed'
   }))
 
-// Asking for every day from `first` to `last`, whichever was clicked first:
-//   days      all of them, for the outline on the calendar
+// Asking for these days, in any order and with any gaps:
 //   have      already in a vacation request of theirs, so not sent again
 //   ask       the new days: what the request will be for
 //   blocked   weekend days it would also keep them off call
@@ -21,8 +20,8 @@ export const daysBeingReleased = (data, personId) => data.activeRequests
 //   releasing call days they asked to withdraw: the vacation waits for that
 //   onCall, clash, passed   what stops it: call on those days, another request on them, days that have passed
 //   nothing   the only new day is post-call, so there's nothing to ask for
-export function vacationAsk(data, personId, first, last) {
-  const days = first <= last ? daysBetween(first, last) : daysBetween(last, first)
+export function vacationAsk(data, personId, picked) {
+  const days = [...new Set(picked)].sort()
   const mine = new Set(data.activeRequests.filter((r) => r.person_id === personId && r.type === 'vacation').flatMap((r) => liveDays(data, r)))
   const have = days.filter((d) => mine.has(d))
   const ask = days.filter((d) => !mine.has(d))
@@ -36,8 +35,17 @@ export function vacationAsk(data, personId, first, last) {
   const onCall = working(ask)
   const clash = requestClash(data, personId, 'vacation', ask).filter((d) => !onCall.includes(d))
   const nothing = ask.length === 1 && postCall.length === 1
-  return { days, have, ask, blocked: near.filter((d) => !keeps.includes(d)), keeps, postCall, releasing, onCall, clash, passed, nothing,
+  return { have, ask, blocked: near.filter((d) => !keeps.includes(d)), keeps, postCall, releasing, onCall, clash, passed, nothing,
     canSend: ask.length > 0 && !nothing && onCall.length + clash.length + passed.length === 0 }
+}
+
+// Why these days can't be asked for, or '' if they can.
+export function whyNot({ have, passed, onCall, clash }) {
+  if (passed.length) return `${dayList(passed)} already passed. Pick days from today on.`
+  if (have.length) return `You already have a vacation request for ${dayList(have)}.`
+  if (onCall.length) return `You're on call ${dayList(onCall)}. That call has to go first: swap it, or ask to withdraw it if it came from your own request.`
+  if (clash.length) return `You already have another request that includes ${dayList(clash)}. Delete or withdraw that one first.`
+  return ''
 }
 
 // Weekend days that open up when these days come off their vacation. Mirrors public.weekends_opened.

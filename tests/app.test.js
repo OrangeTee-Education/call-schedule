@@ -111,20 +111,24 @@ async function month(page, name) {
   }
   throw new Error(`Couldn't find ${name}`)
 }
-// Vacation on the calendar (#40): the first day, Several days, then the last day, in another month if need be.
+// Vacation on the calendar (#40): Request vacation on the first day, then click each other day once, changing months if need be.
 const monthOf = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
-const vacBar = (page) => page.locator('.vac-bar')
-async function startVacation(page, from, name = 'Several days') {
-  await month(page, monthOf(from)); await tap(cell(page, from).locator('.dn')); await tap(button(page, name)); await vacBar(page).waitFor()
+const vacCard = (page) => page.locator('.vac-card')
+const sendVacation = (page) => vacCard(page).getByRole('button', { name: /^Send \d+ days?$/ })
+async function startVacation(page, from, name = 'Request vacation') {
+  await month(page, monthOf(from)); await tap(cell(page, from).locator('.dn')); await tap(button(page, name)); await vacCard(page).waitFor()
 }
 async function pickVacation(page, from, to, name) {
   await startVacation(page, from, name)
-  if (monthOf(to) !== monthOf(from)) await month(page, monthOf(to))
-  await tap(cell(page, to).locator('.dn')); await page.getByRole('dialog', { name: 'Request vacation' }).waitFor()
+  for (let t = Date.parse(from) + 864e5; t <= Date.parse(to); t += 864e5) {
+    const iso = new Date(t).toISOString().slice(0, 10)
+    if (await page.innerText('h1') !== monthOf(iso)) await tap(page.locator('[aria-label="Next month"]'))
+    await tap(cell(page, iso).locator('.dn'))
+  }
 }
 async function askVacation(page, from, to) {
   await pickVacation(page, from, to)
-  await tap(button(page, 'Send request')); await see(page, 'Vacation request sent for'); await tap(button(page, 'Done'))
+  await tap(sendVacation(page)); await see(page, 'Vacation request sent for'); await tap(button(page, 'Done'))
 }
 // Requests are decided on the calendar (#44): each one on the Approvals page opens its tag there.
 const shows = (page) => page.getByRole('button', { name: /^Show .+ on the calendar$/ })
@@ -170,13 +174,13 @@ const sideways = (page) => page.evaluate(() => document.documentElement.scrollWi
 
 test('asking for time off while on call: told to swap first', async () => {
   const mw = await signIn('MW')
-  await pickVacation(mw, '2027-07-06', '2027-07-09')
+  await pickVacation(mw, '2027-07-06', '2027-07-08')
   await see(mw, "You're on call Thu Jul 8. That call has to go first")
-  assert.equal(await button(mw, 'Send request').count(), 0); await button(mw, 'Cancel').click()
+  await button(vacCard(mw), 'Send 2 days').waitFor(); assert.deepEqual(await marked(mw, 'pick'), ['2027-07-06', '2027-07-07'], 'the day on call is not picked'); await button(mw, 'Cancel').click()
   await month(mw, 'July 2027'); await day(mw, 'Jul 8').click()
   await see(mw, 'To request no call here, swap your call on Thu Jul 8 with someone first.')
   assert.ok(await button(mw, 'Request no call').isDisabled())
-  await see(mw, 'To ask for vacation on this day, swap this call with someone first.'); assert.equal(await button(mw, 'Just this day').count(), 0)
+  await see(mw, 'To ask for vacation on this day, swap this call with someone first.'); assert.equal(await button(mw, 'Request vacation').count(), 0)
 })
 
 test("a waiting request holds up the month, then the approved vacation keeps that person off it", async () => {
@@ -221,7 +225,7 @@ test('a swap onto a vacation day: both are warned, and only that day comes off',
   await month(jg, 'July 2027')
   assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /Vacation/)
   assert.match(await day(jg, 'Jul 7').innerText(), /Vacation: JG/)
-  await refresh(mw); await pickVacation(mw, '2027-07-06', '2027-07-09'); assert.ok(await button(mw, 'Send request').isEnabled(), 'having swapped, MW can ask')
+  await refresh(mw); await pickVacation(mw, '2027-07-06', '2027-07-09'); assert.ok(await button(vacCard(mw), 'Send 4 days').isEnabled(), 'having swapped, MW can ask')
 })
 
 test('requesting and deleting call from the calendar, and approving it', async () => {
@@ -480,67 +484,69 @@ test("what's past is past: a past day says so, offers no swap, and building the 
 
 test('asking for vacation says when you already have a request on those days (#48)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 14').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
-  await pickVacation(jg, '2027-04-12', '2027-04-16')
-  await see(jg, 'You already have a request that includes Wed Apr 14. Delete or withdraw that one first')
-  assert.equal(await button(jg, 'Send request').count(), 0)
+  await button(jg, 'Done').click(); await pickVacation(jg, '2027-04-12', '2027-04-14')
+  await see(jg, 'You already have another request that includes Wed Apr 14. Delete or withdraw that one first')
+  assert.deepEqual(await marked(jg, 'pick'), ['2027-04-12', '2027-04-13'])
 })
 
 // ---------- Vacation on the calendar (#40) ----------
-const outlined = (page) => page.locator('.day.preview').evaluateAll((list) => list.map((d) => d.dataset.day))
+const marked = (page, kind) => page.locator(`.day.vac-${kind}`).evaluateAll((list) => list.map((d) => d.dataset.day))
 const APR = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => `2027-04-${String(a + i).padStart(2, '0')}`)
 
-test('vacation: first day, last day, the days outlined and the weekends named before it is sent (#40)', async () => {
-  const jg = await signIn('JG'); await startVacation(jg, '2027-04-12')
-  await see(jg, 'Vacation from Mon Apr 12.'); await cell(jg, '2027-04-14').hover()
-  assert.deepEqual(await outlined(jg), APR(12, 14), 'the days follow the mouse'); await cell(jg, '2027-04-16').click()
-  assert.deepEqual(await outlined(jg), APR(12, 16)); await see(jg, 'Also keeps you off call Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18.')
-  await button(jg, 'Pick another last day').click(); await vacBar(jg).waitFor(); await cell(jg, '2027-04-14').click()
-  await jg.getByText('Also keeps you off call Fri Apr 9 – Sun Apr 11.', { exact: true }).waitFor()
-  await jg.getByLabel('Note (optional)').fill('Beach'); await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for Mon Apr 12 – Wed Apr 14.')
-  assert.match(await cell(jg, '2027-04-13').innerText(), /JG vacation/); await button(jg, 'Done').click()
-  assert.deepEqual(await outlined(jg), []); assert.equal(await vacBar(jg).count(), 0)
-  await cell(jg, '2027-04-13').click(); await see(jg, 'Your request'); await button(jg, 'Delete request').click(); await button(jg, 'Delete all 3 days').click(); await see(jg, 'Request deleted.')
-  assert.doesNotMatch(await cell(jg, '2027-04-13').innerText(), /vacation/)
+test('vacation: each day clicked once, the weekends it blocks shown as you go, and sent as one request (#40)', async () => {
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); await jg.getByLabel('Note (optional)').fill('Beach')
+  const at = await cell(jg, '2027-04-12').boundingBox(); await button(jg, 'Request vacation').click(); await button(vacCard(jg), 'Send 1 day').waitFor()
+  assert.deepEqual(await marked(jg, 'pick'), ['2027-04-12']); assert.deepEqual(await marked(jg, 'block'), APR(9, 11)); assert.equal(await vacCard(jg).getByLabel('Note (optional)').inputValue(), 'Beach', 'the note comes along')
+  for (const d of APR(13, 16)) await cell(jg, d).click()
+  await button(vacCard(jg), 'Send 5 days').waitFor(); assert.deepEqual(await marked(jg, 'pick'), APR(12, 16)); assert.deepEqual(await marked(jg, 'block'), [...APR(9, 11), ...APR(17, 18)])
+  await see(jg, 'Also keeps you off call Fri Apr 9 – Sun Apr 11, Sat Apr 17 – Sun Apr 18.')
+  assert.deepEqual(await cell(jg, '2027-04-12').boundingBox(), at, 'the calendar never moves between clicks')
+  await cell(jg, '2027-04-14').click(); await cell(jg, '2027-04-16').click() // clicking again takes a day out
+  await vacCard(jg).getByText('Mon Apr 12 – Tue Apr 13, Thu Apr 15', { exact: true }).waitFor(); await see(jg, 'Also keeps you off call Fri Apr 9 – Sun Apr 11.')
+  assert.equal(await cell(jg, '2027-04-14').getAttribute('aria-pressed'), 'false'); await button(vacCard(jg), 'Send 3 days').click()
+  await see(jg, 'Vacation request sent for Mon Apr 12 – Tue Apr 13, Thu Apr 15.'); assert.match(await cell(jg, '2027-04-13').innerText(), /JG vacation/); assert.doesNotMatch(await cell(jg, '2027-04-14').innerText(), /vacation/)
+  await cell(jg, '2027-04-13').click(); await see(jg, 'Your request'); assert.equal(await vacCard(jg).count(), 0, 'once sent, clicking a day just opens it')
+  await button(jg, 'Delete request').click(); await button(jg, 'Delete all 3 days').click(); await see(jg, 'Request deleted.'); assert.doesNotMatch(await cell(jg, '2027-04-13').innerText(), /vacation/)
 })
 
-test('vacation: one day, backwards, across months, after the 15th, and backing out (#40)', async () => {
+test('vacation: one day is one click, months and backing out, after the 15th (#40)', async () => {
   await itIs('2027-03-20') // April's call requests have closed
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await cell(jg, '2027-04-14').click()
   await see(jg, 'Requests for this month closed'); assert.equal(await button(jg, 'Request call').count(), 0)
-  await button(jg, 'Several days').click(); await jg.keyboard.press('Escape'); assert.equal(await vacBar(jg).count(), 0, 'Esc backs out')
-  await startVacation(jg, '2027-04-14'); await button(jg, 'Cancel').click(); assert.equal(await vacBar(jg).count(), 0); assert.deepEqual(await outlined(jg), [])
-  await cell(jg, '2027-04-14').click(); await button(jg, 'Just this day').click() // one day, without clicking it again
-  assert.deepEqual(await outlined(jg), ['2027-04-14']); await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for Wed Apr 14.'); await button(jg, 'Done').click()
-  await pickVacation(jg, '2027-04-22', '2027-04-20'); await jg.getByText('Tue Apr 20 – Thu Apr 22', { exact: true }).waitFor(); await button(jg, 'Cancel').click()
-  await askVacation(jg, '2027-04-28', '2027-05-04')
-  const { rows } = await db.query("select days::text[] as days from requests order by created_at, days")
-  assert.deepEqual(rows.map((r) => [r.days[0], r.days.at(-1), r.days.length]).sort(), [['2027-04-14', '2027-04-14', 1], ['2027-04-28', '2027-05-04', 7]])
+  await button(jg, 'Request vacation').click(); await vacCard(jg).waitFor(); await jg.keyboard.press('Escape'); assert.equal(await vacCard(jg).count(), 0, 'Esc backs out'); assert.deepEqual(await marked(jg, 'pick'), [])
+  await startVacation(jg, '2027-04-14'); await button(jg, 'Cancel').click(); assert.equal(await vacCard(jg).count(), 0)
+  await askVacation(jg, '2027-04-14', '2027-04-14'); await askVacation(jg, '2027-04-28', '2027-05-04')
+  await startVacation(jg, '2027-04-20'); await cell(jg, '2027-04-20').click(); await see(jg, 'Click each day you want off.'); assert.equal(await sendVacation(jg).count(), 0, 'nothing picked, nothing to send')
+  const { rows } = await db.query('select days::text[] as days from requests order by days')
+  assert.deepEqual(rows.map((r) => [r.days[0], r.days.at(-1), r.days.length]), [['2027-04-14', '2027-04-14', 1], ['2027-04-28', '2027-05-04', 7]])
 })
 
 test('adding days to a vacation sends only the new ones, and My requests has the list but no form (#40)', async () => {
   const jg = await signIn('JG'); await askVacation(jg, '2027-04-12', '2027-04-14')
-  await pickVacation(jg, '2027-04-13', '2027-04-16', 'Add vacation days'); await see(jg, 'You already have Tue Apr 13 – Wed Apr 14, so this asks for Thu Apr 15 – Fri Apr 16.')
-  await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for Thu Apr 15 – Fri Apr 16.'); await button(jg, 'Done').click()
+  await startVacation(jg, '2027-04-13', 'Add vacation days'); assert.deepEqual(await marked(jg, 'pick'), []); await see(jg, 'Click each day you want off.')
+  await cell(jg, '2027-04-14').click(); await see(jg, 'You already have a vacation request for Wed Apr 14.'); await cell(jg, '2027-04-15').click(); await cell(jg, '2027-04-16').click()
+  assert.equal(await jg.getByText('You already have a vacation request').count(), 0, 'gone after the next click')
+  await button(vacCard(jg), 'Send 2 days').click(); await see(jg, 'Vacation request sent for Thu Apr 15 – Fri Apr 16.'); await button(jg, 'Done').click()
   await tab(jg, 'My requests'); await see(jg, 'Mon Apr 12 – Wed Apr 14'); await see(jg, 'Thu Apr 15 – Fri Apr 16'); assert.equal(await jg.locator('input[type=date]').count(), 0)
 })
 
 test('vacation after a weekend on call: Monday alone has nothing to send, the whole week does, and the scheduler sees a note (#40)', async () => {
   await confirmDays({ '2027-04-16': 'JG', '2027-04-17': 'JG', '2027-04-18': 'JG' })
-  const jg = await signIn('JG'); await pickVacation(jg, '2027-04-19', '2027-04-19')
-  await see(jg, "You're on call Sun Apr 18, so you're post-call and already off Mon Apr 19. There's nothing to send."); assert.equal(await button(jg, 'Send request').count(), 0)
-  await cell(jg, '2027-04-23').click() // another last day, straight from the calendar
-  await see(jg, "You're on call Fri Apr 16 – Sun Apr 18, next to this vacation. You keep that call"); await see(jg, "You're post-call Mon Apr 19"); await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for')
+  const jg = await signIn('JG'); await startVacation(jg, '2027-04-19')
+  await see(jg, "You're on call Sun Apr 18, so you're post-call and already off Mon Apr 19. There's nothing to send for that day alone."); assert.equal(await sendVacation(jg).count(), 0)
+  for (const d of APR(20, 23)) await cell(jg, d).click()
+  await see(jg, "You're on call Fri Apr 16 – Sun Apr 18, next to this vacation. You keep that call"); await see(jg, "You're post-call Mon Apr 19"); await button(vacCard(jg), 'Send 5 days').click(); await see(jg, 'Vacation request sent for')
   const pc = await signIn('PC'); await openFirst(pc); await see(pc, 'JG is on call Fri Apr 16 – Sun Apr 18, next to this vacation, and keeps that call.')
   await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on vacation Mon Apr 19 – Fri Apr 23.'); assert.match(await cell(pc, '2027-04-17').getAttribute('aria-label'), /on call JG/)
 })
 
 test('vacation on a day with approved call: withdraw the call, then ask; it waits until the call is released (#40)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 14').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
-  assert.equal(await button(jg, 'Just this day').count(), 0); await see(jg, 'take this request back first')
+  assert.equal(await button(jg, 'Request vacation').count(), 0); await see(jg, 'take this request back first')
   const pc = await signIn('PC'); await approveAll(pc)
   await refresh(jg); await month(jg, 'April 2027'); await day(jg, 'Apr 14').click(); await see(jg, 'ask to withdraw this call first'); await button(jg, 'Ask to withdraw').click(); await see(jg, 'Asked to withdraw.')
-  await button(jg, 'Just this day').click(); await see(jg, 'A scheduler has to release it before this can be approved.')
-  await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for Wed Apr 14.')
+  await button(jg, 'Request vacation').click(); await see(jg, 'A scheduler has to release it before this can be approved.')
+  await sendVacation(jg).click(); await see(jg, 'Vacation request sent for Wed Apr 14.')
   await refresh(pc); await month(pc, 'April 2027'); await pill(pc, 'Apr 14', 'JG vacation').click(); await see(pc, 'Release that call first'); assert.ok(await button(deciding(pc), 'Approve').isDisabled())
   await pill(pc, 'Apr 14', 'JG call').click(); await see(pc, 'JG · withdraw call'); await button(deciding(pc), 'Release days').click(); await see(pc, 'Released.')
   await pill(pc, 'Apr 14', 'JG vacation').click(); await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on vacation Wed Apr 14.')
@@ -558,43 +564,32 @@ test('giving back one day, then another: two requests, decided separately, and t
   await pill(pc, 'Apr 14', 'JG vacation').click(); await button(deciding(pc), 'Keep as is').click(); await see(pc, 'Kept as is.')
   assert.doesNotMatch(await cell(pc, '2027-04-12').innerText(), /Vacation/); assert.match(await cell(pc, '2027-04-14').innerText(), /Vacation: JG/)
   await refresh(jg); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); await see(jg, 'A no-call request covers Mon Apr 12.')
-  assert.ok(await button(jg, 'Request no call').isEnabled(), 'the day is free again'); assert.equal(await button(jg, 'Just this day').count(), 1)
+  assert.ok(await button(jg, 'Request no call').isEnabled(), 'the day is free again'); assert.equal(await button(jg, 'Request vacation').count(), 1)
   await see(jg, "You can't request call here because it would include Fri Apr 16"); await button(jg, 'Close').click() // its weekend starts on a day still off
   await cell(jg, '2027-04-15').click(); await button(jg, 'Give back all 3 days').click(); await see(jg, 'Give back Tue Apr 13, Thu Apr 15 – Fri Apr 16?')
 })
 
-test('vacation for just one day: no second click on the calendar, the note comes along, and it can grow or be closed (#40)', async () => {
-  const jg = await signIn('JG'); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); await jg.getByLabel('Note (optional)').fill('Dentist')
-  await button(jg, 'Just this day').click(); await jg.getByRole('dialog', { name: 'Request vacation' }).waitFor()
-  assert.equal(await vacBar(jg).count(), 0); assert.equal(await jg.getByLabel('Note (optional)').inputValue(), 'Dentist'); await see(jg, 'Also keeps you off call Fri Apr 9 – Sun Apr 11.')
-  await button(jg, 'Several days').click(); await vacBar(jg).waitFor(); await cell(jg, '2027-04-13').click(); await jg.getByText('Mon Apr 12 – Tue Apr 13', { exact: true }).waitFor(); await button(jg, 'Cancel').click()
-  await cell(jg, '2027-04-20').focus(); await jg.keyboard.press('Enter'); await button(jg, 'Just this day').focus(); await jg.keyboard.press('Enter'); await jg.getByRole('dialog', { name: 'Request vacation' }).waitFor()
-  assert.ok(await jg.evaluate(() => document.activeElement.classList.contains('day-popup')), 'the keyboard is on the pop-up')
-  await jg.keyboard.press('Escape'); await jg.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await vacBar(jg).count(), 0, 'Esc leaves altogether'); assert.deepEqual(await outlined(jg), [])
-  await cell(jg, '2027-04-20').click(); await button(jg, 'Just this day').click(); await button(jg, 'Send request').click(); await see(jg, 'Vacation request sent for Tue Apr 20.')
-  await cell(jg, '2027-04-19').click(); await jg.getByRole('dialog', { name: 'Monday, Apr 19' }).waitFor(); assert.deepEqual(await outlined(jg), [], 'once sent, clicking a day just opens it')
-})
-
 test('vacation with the keyboard alone (#40)', async () => {
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await cell(jg, '2027-04-13').focus(); await jg.keyboard.press('Enter')
-  await button(jg, 'Several days').focus(); await jg.keyboard.press('Enter'); await vacBar(jg).waitFor()
+  await button(jg, 'Request vacation').focus(); await jg.keyboard.press('Enter'); await vacCard(jg).waitFor()
   assert.equal(await jg.evaluate(() => document.activeElement.dataset.day), '2027-04-13', 'focus goes back to the day')
-  await cell(jg, '2027-04-14').focus(); assert.deepEqual(await outlined(jg), APR(13, 14)); await jg.keyboard.press('Enter')
-  await button(jg, 'Send request').focus(); await jg.keyboard.press('Enter'); await see(jg, 'Vacation request sent for Tue Apr 13 – Wed Apr 14.')
-  await jg.waitForFunction(() => document.activeElement.textContent === 'Done'); await jg.keyboard.press('Enter'); await jg.locator('.day-popup').waitFor({ state: 'detached' })
+  await cell(jg, '2027-04-14').focus(); await jg.keyboard.press('Enter'); assert.deepEqual(await marked(jg, 'pick'), APR(13, 14))
+  await sendVacation(jg).focus(); await jg.keyboard.press('Enter'); await see(jg, 'Vacation request sent for Tue Apr 13 – Wed Apr 14.')
+  await jg.waitForFunction(() => document.activeElement.textContent === 'Done'); await jg.keyboard.press('Enter'); await vacCard(jg).waitFor({ state: 'detached' })
+  assert.equal(await jg.evaluate(() => document.activeElement.dataset.day), '2027-04-13')
 })
 
-test('vacation from a phone, across months: the bar stays in view and nothing scrolls sideways (#40) (phone)', async () => {
+test('vacation from a phone, across months: the card stays on screen, every day can be reached, nothing scrolls sideways (#40) (phone)', async () => {
   const jg = await signIn('JG', PHONE); await startVacation(jg, '2027-04-28')
-  if (touch.has(jg)) assert.deepEqual(await outlined(jg), ['2027-04-28'], 'a tap highlights only the first day')
-  await cell(jg, '2027-04-30').scrollIntoViewIfNeeded(); const bar = await vacBar(jg).boundingBox(); assert.ok(bar.y >= -1 && bar.y < 500, 'the bar is on screen'); assert.equal(await sideways(jg), 0)
+  assert.deepEqual(await marked(jg, 'pick'), ['2027-04-28']); await tap(cell(jg, '2027-04-30').locator('.dn'))
+  const onScreen = async () => { const b = await vacCard(jg).boundingBox(); const h = await jg.evaluate(() => window.innerHeight); assert.ok(Math.abs(b.y + b.height - h) < 2 && b.height < h * 0.61, `the card is at the bottom: ${JSON.stringify(b)} of ${h}`) }
+  await onScreen(); assert.equal(await sideways(jg), 0); await button(vacCard(jg), 'Send 2 days').waitFor()
   mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}vacation 1 picking.png`, animations: 'disabled' })
-  await month(jg, 'May 2027'); await vacBar(jg).waitFor(); await tap(cell(jg, '2027-05-04').locator('.dn')); await see(jg, 'Wed Apr 28 – Tue May 4'); assert.equal(await sideways(jg), 0)
-  await jg.waitForTimeout(400); await jg.screenshot({ path: `${TOUR}vacation 2 before sending.png`, animations: 'disabled' })
-  await tap(button(jg, 'Send request')); await see(jg, 'Vacation request sent for Wed Apr 28 – Tue May 4.'); await tap(button(jg, 'Done'))
-  assert.match(await cell(jg, '2027-05-03').innerText(), /JG/)
-  await tap(cell(jg, '2027-05-12').locator('.dn')); await tap(button(jg, 'Just this day')); await see(jg, 'Wed May 12'); assert.equal(await sideways(jg), 0)
-  await tap(button(jg, 'Send request')); await see(jg, 'Vacation request sent for Wed May 12.')
+  await tap(jg.locator('[aria-label="Next month"]')); await tap(cell(jg, '2027-05-04').locator('.dn')); await vacCard(jg).getByText('Wed Apr 28, Fri Apr 30, Tue May 4', { exact: true }).waitFor(); await onScreen(); assert.equal(await sideways(jg), 0)
+  await jg.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); const last = await cell(jg, '2027-05-31').boundingBox(); assert.ok(last.y + last.height <= (await vacCard(jg).boundingBox()).y, 'the last week scrolls clear of the card')
+  await jg.screenshot({ path: `${TOUR}vacation 2 before sending.png`, animations: 'disabled' })
+  await tap(sendVacation(jg)); await see(jg, 'Vacation request sent for Wed Apr 28, Fri Apr 30, Tue May 4.'); await tap(button(jg, 'Done'))
+  assert.match(await cell(jg, '2027-05-04').innerText(), /JG/); assert.doesNotMatch(await cell(jg, '2027-05-03').innerText(), /JG/)
 })
 
 // ---------- Deciding on the calendar (#44) ----------
