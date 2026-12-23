@@ -1189,6 +1189,34 @@ test('Settings names the days the two reminders go out, and they follow the dead
   assert.deepEqual((await db.query("select notify from people where initials = 'PC'")).rows[0].notify, { reminder_10th: false })
 })
 
+test('the days Settings names are the days the job really sends on, whatever the deadline (#70)', async () => {
+  // February's two emails: the first day the hourly job sends each one, with the deadline on this day of the month.
+  const sentOn = async (deadlineDay) => {
+    await db.exec('begin')
+    try {
+      await db.query('update settings set request_deadline_day = $1', [deadlineDay])
+      const first = {}
+      for (let t = Date.parse('2026-12-16'); t <= Date.parse('2027-01-31'); t += 864e5) {
+        const today = new Date(t).toISOString().slice(0, 10)
+        await db.query("select set_config('test.today', $1, true)", [today]); await db.query('select send_reminders(7)')
+        for (const { kind } of (await db.query("select distinct kind from reminders_sent where month = '2027-02-01'")).rows) first[kind] ??= Number(today.slice(8))
+      }
+      return first
+    } finally { await db.exec('rollback') }
+  }
+  const days = [15, 28, 3]
+  const job = {}
+  for (const d of days) job[d] = await sentOn(d)
+  assert.deepEqual(job[3], { reminder_10th: 29, roundup_15th: 3 }, 'a deadline early in the month: the reminder is in December')
+  await itIs('2027-01-02') // so Settings is about February too
+  const pc = await signIn('PC')
+  for (const d of days) {
+    await db.query('update settings set request_deadline_day = $1', [d]); await refresh(pc); await tab(pc, 'Settings')
+    const named = async (label) => Number((await pc.locator('label', { hasText: label }).innerText()).match(/\(the (\d+)(st|nd|rd|th)\)/)[1])
+    assert.deepEqual({ reminder_10th: await named(/requests are due, five days before/), roundup_15th: await named(/on the day requests are due/) }, job[d], `deadline on day ${d}`)
+  }
+})
+
 test('the practice copy sends either reminder on demand, every time, and its links work (#7)', async () => {
   process.env.VITE_PRACTICE = '1'
   const practice = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
