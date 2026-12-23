@@ -1074,6 +1074,7 @@ test("a trade from their day: offer yours in return, a whole package for one day
 })
 
 test('a trade warns about time off on either side, and says so when there is nothing to trade (#36)', async () => {
+  await itIs('2027-01-01') // PC's last call of 2026 has passed, and PC has none in 2027
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 27').click(); await button(jg, 'Request no call').click(); await see(jg, 'No-call request sent')
   await approveAll(await signIn('PC')); await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC' })
   await refresh(jg); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await jg.selectOption('.swap-box select', { label: 'TC' })
