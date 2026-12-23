@@ -1142,6 +1142,37 @@ test("the practice copy's Emails button shows every email the app would have sen
   } finally { address = testSite; await practice.close() }
 })
 
+// ---------- The Rules page (#9) ----------
+const whole = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled' }) }
+const focusedId = (page) => page.evaluate(() => document.activeElement?.id)
+test('Rules: a call taker opens it from the menu; 13 rules, each with its example, linked both ways, by keyboard too (#9)', async () => {
+  const jg = await signIn('JG'); await tab(jg, 'Rules')
+  assert.equal(await jg.innerText('h1'), 'Rules')
+  for (const [area, n] of [['Call and no call', 6], ['Vacation', 5], ['Everything', 2]]) assert.equal(await jg.getByRole('region', { name: area, exact: true }).locator('li').count(), n)
+  assert.equal(await jg.locator('.example').count(), 13); assert.equal(await jg.locator('.ex-cal').count(), 13)
+  await whole(jg, 'rules')
+  await jg.getByRole('button', { name: 'See example of rule 8', exact: true }).focus(); await jg.keyboard.press('Enter')
+  assert.equal(await focusedId(jg), 'example-weekends-off'); await jg.locator('#example-weekends-off').waitFor()
+  assert.ok(await jg.locator('#example-weekends-off').evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight }))
+  await jg.keyboard.press('Tab'); await jg.keyboard.press('Enter'); assert.equal(await focusedId(jg), 'rule-weekends-off')
+  const ex = jg.locator('.example', { has: jg.locator('#example-weekends-off') })
+  assert.match(await ex.locator('[data-day="2027-04-09"]').innerText(), /AA no call/); assert.match(await ex.locator('[data-day="2027-04-16"]').innerText(), /AA vacation/)
+})
+test('Rules: who the schedulers are comes from their roles, and follows a change (#9)', async () => {
+  const sc = await signIn('SC'); await tab(sc, 'Rules')
+  await see(sc, 'Right now, the call scheduler is PC and the vacation scheduler is PD.')
+  await db.exec("update user_roles set person_id = (select id from people where initials = 'TC') where role = 'call_scheduler'")
+  await refresh(sc); await tab(sc, 'Rules'); await see(sc, 'Right now, the call scheduler is TC and the vacation scheduler is PD.')
+})
+test('Rules on a phone: nothing scrolls sideways, every tag fits its day, and the links work (#9) (phone)', async () => {
+  const jg = await signIn('JG', PHONE); await tab(jg, 'Rules'); await jg.locator('.example').first().waitFor()
+  assert.equal(await sideways(jg), 0)
+  assert.deepEqual(await jg.locator('.ex-cal td span:not(.sr)').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)), [])
+  await whole(jg, 'rules phone')
+  await tap(jg.getByRole('button', { name: 'See example of rule 13', exact: true })); assert.equal(await focusedId(jg), 'example-counts')
+  await tap(button(jg, 'Back to rule 13')); assert.equal(await focusedId(jg), 'rule-counts')
+})
+
 // ---------- Screenshot tour (#53) ----------
 // Not a check of the rules: pictures of the app in this browser, saved on every run to tests/screenshots/tour/<browser>/
 // so it can be looked at before merging. On GitHub, each browser's are on the run's Summary page. In the iphone run

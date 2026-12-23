@@ -8,6 +8,7 @@ import { fillMonth } from './support/fill.js'
 import { blockedWeekendDays, packageDays, scheduleMonth } from '../src/dates.js'
 import { monthDays } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
+import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
 
 let db, user, person
 before(async () => {
@@ -1472,6 +1473,127 @@ describe('Getting in', () => {
     await db.query("select set_config('request.jwt.claim.sub', $1, true)", [user.JG]); await db.exec('set local role authenticated')
     await refused(db.query("insert into assignments (day, person_id, source) values ('2027-04-20', $1, 'confirmed')", [person.JG]), /row-level security/)
     await db.exec('rollback to savepoint direct')
+  })
+})
+
+// Each example on the Rules page is acted out here, so the page can't say something the app doesn't do. AA is JG, BB is SC, CC is TC.
+describe('The Rules page (#9)', () => {
+  let example
+  beforeEach(async () => {
+    const holidays = Object.fromEntries((await rows('select observed_date::text as d, name, rule from holidays')).map((h) => [h.d, h]))
+    const settings = Object.fromEntries((await rows('select * from settings')).map((x) => [x.year, x]))
+    example = (n) => RULES.find((r) => r.n === n).example({ holidays, settings })
+  })
+  // The days an example tags with these words, e.g. 'AA call'.
+  const tagged = ({ marks }, words) => Object.keys(marks).filter((d) => marks[d].some(([, who, what]) => `${who} ${what}`.trim() === words)).sort()
+  const holds = async (who) => (await rows("select day::text from assignments where person_id = $1 and day between '2027-04-01' and '2027-04-30' order by day", [person[who]])).map((r) => r.day)
+  const week = ['2027-04-12', '2027-04-16']
+
+  test('13 rules in three areas; every tagged day shows; nobody real is named', () => {
+    assert.deepEqual(AREAS.map((a) => [a.name, a.rules.length]), [['Call and no call', 6], ['Vacation', 5], ['Everything', 2]])
+    assert.equal(new Set(RULES.map((r) => r.id)).size, 13)
+    for (const r of RULES) {
+      const ex = example(r.n), shown = exampleWeeks(ex).flat()
+      assert.equal(new Date(`${ex.from}T12:00`).getDay(), 0, `rule ${r.n} starts on a Sunday`)
+      assert.ok(Object.keys(ex.marks).length && Object.keys(ex.marks).every((d) => shown.includes(d)), `rule ${r.n} shows every day it tags`)
+      assert.doesNotMatch(`${r.title} ${r.text} ${ex.says}`, /\b(JG|MW|PC|PD|SC|TC)\b|undefined|NaN/, `rule ${r.n}`)
+    }
+  })
+  test('1: a weekend package, and what no call covers', async () => {
+    const id = await request('JG', 'call', '2027-04-16')
+    assert.deepEqual(tagged(example(1), 'AA call'), await covers(id))
+    assert.deepEqual(await covers(await request('SC', 'no_call', '2027-04-16')), ['2027-04-16', '2027-04-17', '2027-04-18'])
+    assert.match(example(1).says, /Mon Apr 12, Fri Apr 16 – Sun Apr 18 and Thu Apr 22: 5 days in all.*covers only Fri Apr 16 – Sun Apr 18\./)
+  })
+  test('2: a Monday holiday joins its weekend', async () => {
+    assert.deepEqual(tagged(example(2), 'AA call'), await pkg('2027-07-05'))
+    assert.match(example(2).says, /6 days in all/)
+  })
+  test('3: off the day after a call, and a Thursday call closes the weekend', async () => {
+    const closed = async (d) => (await rows('select array(select unnest(post_call_days($1))::text) as days', [d]))[0].days
+    assert.deepEqual(tagged(example(3), 'AA off'), await closed('2027-04-13'))
+    assert.deepEqual(tagged(example(3), 'BB off'), await closed('2027-04-15'))
+    await refused(saveMonth('PC', '2027-04', { '2027-04-13': 'JG', '2027-04-14': 'JG' }), /post-call/)
+  })
+  test('4: call can be asked for on the last day shown, and not the day after', async () => {
+    const [last] = tagged(example(4), 'last day to ask'), [wanted] = tagged(example(4), 'AA call')
+    assert.equal(last, '2027-03-15')
+    await itIs('2027-03-16'); await refused(request('JG', 'call', wanted), /closed on Mar 15/)
+    await itIs(last); await request('JG', 'call', wanted)
+  })
+  test('5: the days left open are the ones no weekend package takes', async () => {
+    const ex = example(5)
+    for (const [friday, who] of [['2027-04-09', 'SC'], ['2027-04-16', 'JG'], ['2027-04-23', 'TC']]) await approve('PC', await request(who, 'call', friday))
+    for (const d of exampleWeeks(ex).flat()) {
+      assert.equal(ex.marks[d].map(([, who, what]) => who || what).join(), { JG: 'AA', SC: 'BB', TC: 'CC' }[await onCall(d)] ?? 'open', d)
+    }
+    await approve('PD', await request('PC', 'no_call', '2027-04-13'))
+    await refused(saveMonth('PC', '2027-04', { '2027-04-13': 'PC' }), /no call/)
+  })
+  test('6: one day of a weekend swapped, with no scheduler, on the day itself; the credit is split', async () => {
+    await approve('PC', await request('JG', 'call', '2027-04-16'))
+    const before = { JG: await counts('JG'), SC: await counts('SC') }
+    await itIs('2027-04-17'); await swap('JG', 'SC', ['2027-04-17'])
+    assert.deepEqual(tagged(example(6), 'AA call'), await holds('JG')); assert.deepEqual(tagged(example(6), 'BB call'), await holds('SC'))
+    const change = async (who) => Math.round(((await counts(who)).weekends - before[who].weekends) * 100) / 100
+    assert.equal(await change('SC'), 0.33); assert.equal(await change('JG'), -0.33) // AA keeps two thirds
+  })
+  test('7: vacation can be asked for after the deadline, on days with a gap', async () => {
+    const ex = example(7), days = tagged(ex, 'AA vacation')
+    await itIs(tagged(ex, 'AA asks')[0])
+    await refused(request('JG', 'call', days[0]), /closed on Mar 15/); assert.match(ex.says, /closed on Mon Mar 15/)
+    assert.deepEqual(await covers(await as('JG', 'submit_request', { p_type: 'vacation', p_days: days })), days)
+  })
+  test('8: a vacation Monday and Friday cover the weekends next to them', async () => {
+    await approve('PD', await request('JG', 'vacation', ...week))
+    assert.deepEqual(tagged(example(8), 'AA vacation'), await daysOff('JG', 'vacation'))
+    assert.deepEqual(tagged(example(8), 'AA no call'), await daysOff('JG', 'blackout'))
+  })
+  test('9: vacation waits until the call in it is swapped', async () => {
+    const [day] = tagged(example(9), 'AA call'); await confirmDays({ [day]: 'JG' })
+    await refused(request('JG', 'vacation', ...week), /on call Tue Apr 13\. Swap that call/)
+    await swap('JG', 'SC', [day]); await request('JG', 'vacation', ...week)
+  })
+  test('10: the week in the example can be saved around the vacation, and nobody can be put on call in it', async () => {
+    await approve('PD', await request('JG', 'vacation', ...week))
+    const real = { BB: 'SC', CC: 'TC' }
+    const days = Object.fromEntries(Object.entries(example(10).marks).flatMap(([d, tags]) => tags.filter(([look]) => look === 'call').map(([, who]) => [d, real[who]])))
+    assert.equal(Object.keys(days).length, 7)
+    await refused(saveMonth('PC', '2027-04', { ...days, '2027-04-14': 'JG' }), /vacation/)
+    await saveMonth('PC', '2027-04', days)
+    for (const [d, who] of Object.entries(days)) assert.equal(await onCall(d), who)
+    const before = (await sent()).length
+    await as('PC', 'take_back_vacation', { p_person: person.JG, p_days: ['2027-04-14'] }) // and if it changes, they're emailed
+    assert.ok((await sent()).slice(before).some((m) => m.to === 'jg@test'))
+  })
+  test('11: a day given back stays off until released, and then opens the weekend it covered', async () => {
+    const ex = example(11), [day] = tagged(ex, 'AA gives back')
+    const id = await request('JG', 'vacation', ...week); await approve('PD', id)
+    const had = await daysOff('JG', 'blackout')
+    await giveBack('JG', id, day); assert.ok((await daysOff('JG', 'vacation')).includes(day))
+    const [asked] = await rows("select id from requests where status = 'withdrawal_pending'"); await approve('PD', asked.id)
+    assert.deepEqual(await daysOff('JG', 'vacation'), tagged(ex, 'AA vacation'))
+    const still = await daysOff('JG', 'blackout')
+    assert.deepEqual(still, tagged(ex, 'AA no call')); assert.deepEqual(had.filter((d) => !still.includes(d)), tagged(ex, 'opens'))
+  })
+  test('12: two people ask for one day; either scheduler decides, never their own; the chair has the last word; both are emailed', async () => {
+    const [day] = Object.keys(example(12).marks)
+    const [a, b] = [await request('JG', 'call', day), await request('SC', 'call', day)]
+    const before = (await sent()).length
+    await approve('PC', a); await deny('PD', b); assert.equal(await onCall(day), 'JG')
+    assert.deepEqual((await sent()).slice(before).map((m) => m.to).sort(), ['jg@test', 'sc@test'])
+    const vacation = await request('TC', 'vacation', '2027-04-20'); await approve('PC', vacation) // covering for the vacation scheduler
+    const own = await request('PC', 'call', '2027-04-21'); await assert.rejects(approve('PC', own)); await approve('PD', own)
+    await overrule('PD', a, 'denied'); assert.equal(await onCall(day), null)
+    await refused(overrule('MW', a, 'approved'), /PD's decisions are final/)
+  })
+  test('13: the numbers in the example are the ones the counts show', async () => {
+    const days = tagged(example(13), 'AA call'); assert.deepEqual(days, await pkg('2027-06-18'))
+    await db.query('delete from assignments where day = any($1::date[])', [days]); const before = await counts('JG')
+    await confirmDays(Object.fromEntries(days.map((d) => [d, 'JG']))); const after = await counts('JG')
+    const [weekdays, weekends, holidays, total] = ['weekdays', 'weekends', 'holidays', 'total'].map((k) => Math.round((after[k] - before[k]) * 100) / 100)
+    assert.deepEqual([weekdays, weekends, holidays, total], [2, 1, 1, 5])
+    assert.match(example(13).says, /That's 2 weekdays, 1 weekend and 1 holiday\. The total is 5 days/)
   })
 })
 

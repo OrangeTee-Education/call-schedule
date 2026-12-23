@@ -5,6 +5,7 @@ import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
 import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
+import RulesPage from './components/RulesPage.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
 import Settings from './components/Settings.jsx'
 import { isWaiting } from './timeOff.js'
@@ -184,6 +185,7 @@ export default function App() {
     ['counts', 'Counts'],
     ['mine', 'My requests'],
     ...(isScheduler ? [['approvals', 'Approvals']] : []),
+    ['rules', 'Rules'],
     ['settings', 'Settings'],
   ]
 
@@ -218,6 +220,7 @@ export default function App() {
         {tab === 'counts' && <CountsPage data={data} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
+        {tab === 'rules' && <RulesPage data={data} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
     </div>
