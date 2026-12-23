@@ -34,20 +34,12 @@ Matt publishes on Netlify himself.
    but `src/emailLook.js` copies the `send-email` function.
 
 ## Before asking Matt to merge
-Every pull request that changes code, without being asked. "Code" is anything but `.md` files,
-so the email templates count.
 1. Wait for the GitHub checks to pass.
-2. Run `/code-review high <PR number>`. If you don't have that command (a Claude chat doesn't),
-   ask Matt to run it in Claude Code and paste what it finds. Don't review it by hand instead.
-3. Fix clear bugs. If a fix would change a rule or a permission, ask Matt first, with an example.
-4. If you changed code, wait for the checks and review again. If a third round is needed, stop and tell Matt.
-5. Comment on the pull request: "Code review: <latest commit>", what it found, and what you did about
-   each finding. Tell Matt the same in plain words.
-6. Mark that commit as reviewed. `main` is locked until its latest commit has this mark:
-   `gh api repos/OrangeTee-Education/call-schedule/statuses/<full commit hash> -f state=success -f context=code-review -f description="Reviewed"`
+2. Tell Matt in plain words what changed and that it's ready.
 
-If only `.md` files changed, skip 2 to 5, and set the mark with the description "Documents only".
-Never set the mark for any other reason.
+Matt does the code review himself, when he wants one. Don't hold up a merge for it, and don't ask him to install
+anything for it. If he shares what a review found, fix clear bugs. If a fix would change a rule or a permission,
+ask him first, with an example.
 
 ## Checks
 `npm run test:rules` for rules. `npm run test:browsers` for screens.

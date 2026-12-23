@@ -304,12 +304,7 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 
 ## Merging
 
-`main` is locked on GitHub (#70). A pull request can be merged, from anywhere and by anyone, only when its latest commit has:
-
-- **the six checks** above, all green, and
-- **the `code-review` mark**, which Claude sets after `/code-review high` has run and its findings are dealt with. A pull request with only `.md` files gets the mark without a review. A new commit starts without one, so it needs a new review.
-
-The steps are in `CLAUDE.md`. The mark is a reminder nobody can miss, not proof: anyone who can write to this repo can set it. The lock is under **Settings → Branches** on GitHub, where it can also be switched off in an emergency. GitHub offers it free on public repos only.
+`main` is locked on GitHub (#70): a pull request can be merged only when the six checks above are green on its latest commit. Nothing else is required. Matt does code reviews himself, when he wants one. The lock is under **Settings → Branches** on GitHub, where it can also be switched off. GitHub offers it free on public repos only.
 
 ## Deploying
 
