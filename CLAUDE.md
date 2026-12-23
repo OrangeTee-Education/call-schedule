@@ -9,6 +9,8 @@ Issue #1 is the roadmap.
 - One issue at a time, one branch each: `call-schedule-<issue>-<topic>`.
 - Plan first: the goal, "done when", and every open question.
   Build only after Matt says "go", then post the plan on the issue.
+- In a Claude chat, "go" means post the plan on the issue and stop. Don't build there.
+  End with the prompt Matt pastes into Claude Code to build it.
 - Ask each question with a specific example (real dates, who has which day), your recommendation,
   and answers to pick from, plus room for free text. In Claude Code, use the question picker. In a Claude chat,
   show a form to tap (a calendar if it's about dates), with an "Anything else to change?" box that goes with
