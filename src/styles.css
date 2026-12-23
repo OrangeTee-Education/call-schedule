@@ -255,3 +255,36 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .vac-card { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 15; max-height: 60vh; overflow-y: auto; gap: 8px; border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 24px rgba(20, 30, 50, .18); }
   .vac-card input { font-size: 16px; } /* smaller text makes iPhones zoom in */
 }
+
+/* the rules, and an example of each (#9) */
+.rules { max-width: 920px; }
+.rules h2 { font-size: 18px; }
+.rules-note { margin: 0; }
+.rule-list { margin: 0; padding-left: 28px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.5; }
+.rule-list li { padding-left: 4px; scroll-margin-top: 16px; }
+.rule-list li:focus, .example h3:focus { outline: none; }
+.rule-list li:focus-visible, .example h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.rule-list .link-btn { padding: 0; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.rule-now { color: var(--muted); }
+.examples-title { margin-top: 14px; }
+.examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 18px; align-items: start; }
+.example h3 { font-size: 15px; scroll-margin-top: 28px; }
+.example p { margin: 0; font-size: 14px; line-height: 1.5; }
+.ex-cal { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.ex-cal th { padding: 4px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ex-cal td { height: 62px; padding: 3px; vertical-align: top; border: 1px solid var(--line); }
+.ex-date { display: block; font-size: 12px; color: var(--muted); }
+.ex-hol { display: block; font-size: 11px; font-weight: 600; color: var(--accent); }
+.ex-tag { display: block; margin-top: 2px; border-radius: 4px; padding: 1px 2px; font-size: 11.5px; line-height: 1.3; text-align: center; }
+.ex-tag.call { background: #e6f4ea; color: #14532d; }
+.ex-tag.ask { background: #fdecec; color: #8a1c12; }
+.ex-tag.vacation { background: #e6effa; color: var(--accent-dark); }
+.ex-tag.off { background: #efe8fb; color: #47237f; }
+.ex-tag.open { background: #fff4e0; color: #7a4a00; }
+@media (max-width: 640px) {
+  .example { padding: 14px 8px; }
+  .example h3, .example p, .example .link-btn { margin-left: 6px; margin-right: 6px; }
+  .ex-cal td { padding: 2px 1px; }
+  .ex-tag { padding: 1px 0; font-size: 11px; }
+  .rule-list .link-btn, .example .link-btn { display: block; min-height: 44px; }
+}
