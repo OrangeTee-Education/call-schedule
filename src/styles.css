@@ -164,7 +164,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .sheet-backdrop { display: none; }
 @media (max-width: 840px) {
   .sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(20, 30, 50, .35); }
-  .day-popup { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 85vh; max-height: 85dvh; border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .2s ease-out; }
+  .day-popup { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 85vh; max-height: min(85dvh, max(60dvh, 100dvh - 132px)); /* 132px: the day's box shows above it */ border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .2s ease-out; }
   .day-panel { width: min(560px, 100%); margin: 0 auto; }
   .day-popup input:not([type=radio]), .day-popup select { font-size: 16px; } /* smaller text makes iPhones zoom in */
   .day-popup .link-btn, .day-choices label { min-height: 44px; }

@@ -1,6 +1,6 @@
 // Opens the app on a practice copy of the schedule: npm run practice
 // Nothing in it is real. It builds a throwaway database from supabase/migrations (the same one the checks use), with
-// the 2027 starting schedule, and the purple bar at the top signs you in as any of the six. Stopping it forgets everything.
+// the 2026 schedule and the 2027 starting one, and the purple bar at the top signs you in as any of the six. Stopping it forgets everything.
 import { createServer } from 'vite'
 import { openDatabase } from '../tests/support/database.js'
 import { startSupabase } from '../tests/support/supabase-server.js'

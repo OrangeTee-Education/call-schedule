@@ -804,6 +804,29 @@ test('deciding on a phone-sized screen (#44) (phone)', async () => {
   assert.equal(await sideways(pc), 0, 'no sideways scrolling')
 })
 
+// ---------- Looking back at 2026 (#66) ----------
+const countsRow = (page, who) => page.locator('.side .t tr', { hasText: who }).locator('td').allInnerTexts()
+test('the counts are for the whole year of the month on screen, and the Counts page opens on that year (#66) (phone)', async () => {
+  const pc = await signIn('PC', PHONE)
+  const shown = async () => [await pc.innerText('.side h2'), await countsRow(pc, 'TC')]
+  const all2026 = ['28', '11', '3', '63']
+  await month(pc, 'December 2026'); assert.deepEqual(await shown(), ['2026 counts', all2026])
+  assert.match(await day(pc, 'Dec 25').innerText(), /Christmas[\s\S]*PD/); assert.match(await day(pc, 'Dec 31').getAttribute('aria-label'), /on call PD/)
+  await tab(pc, 'Counts'); await see(pc, 'Call counts by day of week — 2026')
+  await month(pc, 'June 2026'); assert.deepEqual(await shown(), ['2026 counts', all2026], 'June shows the whole year too')
+  assert.equal(await pc.locator('.day:not(.out) .open-slot').count(), 0, 'every day has someone'); await tour(pc, '2026 1 June')
+  await month(pc, 'January 2027'); const [title, tc] = await shown(); assert.equal(title, '2027 counts'); assert.equal(tc[3], '12')
+  await tab(pc, 'Counts'); await see(pc, 'Call counts by day of week — 2027')
+  await pc.getByLabel('Year').selectOption('2026'); await see(pc, 'Call counts by day of week — 2026'); await tour(pc, '2026 2 Counts page')
+})
+test('a 2026 month has no Build button, and building January 2027 stops there (#66)', async () => {
+  const pc = await signIn('PC'); await month(pc, 'December 2026')
+  assert.equal(await pc.getByRole('button', { name: /^(Build|Change|Continue building) / }).count(), 0); await tour(pc, '2026 3 December')
+  await month(pc, 'January 2027'); await button(pc, 'Build January').click(); await see(pc, 'of 32 days filled')
+  assert.ok(await pc.locator('[aria-label="Previous month"]').isDisabled())
+  await button(pc, 'Stop building').click(); assert.ok(await pc.locator('[aria-label="Previous month"]').isEnabled())
+})
+
 // ---------- Building the month on the calendar (#32) ----------
 test('building February (#32): a Friday fills its package, the counts follow each click, and nobody else sees it until it is saved', async () => {
   await itIs('2027-01-15')
@@ -1051,6 +1074,7 @@ test("a trade from their day: offer yours in return, a whole package for one day
 })
 
 test('a trade warns about time off on either side, and says so when there is nothing to trade (#36)', async () => {
+  await itIs('2027-01-01') // PC's last call of 2026 has passed, and PC has none in 2027
   const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 27').click(); await button(jg, 'Request no call').click(); await see(jg, 'No-call request sent')
   await approveAll(await signIn('PC')); await confirmDays({ '2027-04-20': 'JG', '2027-04-27': 'TC' })
   await refresh(jg); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await jg.selectOption('.swap-box select', { label: 'TC' })

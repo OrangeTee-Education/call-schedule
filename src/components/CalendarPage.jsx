@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { monthGrid, monthName, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
+import { iso, monthGrid, monthName, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
 import { daysGivenUp, waitingInMonth } from '../timeOff.js'
 import { countChanges, holderOf, monthDays, place, placedText, problemsIn, tidy, waitingOn } from '../build.js'
 import { RequestChip, StatusChip } from './Chip.jsx'
@@ -82,6 +82,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const [busy, setBusy] = useState(false)
   const saving = useRef(Promise.resolve())
   const buildDays = useMemo(() => monthDays(ym, data), [ym, data.holidays, data.settings]) // eslint-disable-line react-hooks/exhaustive-deps
+  const noneBefore = building && monthDays(iso(new Date(view.y, view.m - 1, 1)).slice(0, 7), data).length === 0 // 2026 is only to look at (#66)
   const inBuild = useMemo(() => new Set(buildDays), [buildDays])
 
   // Start from the draft kept in the database, when building starts or moves to another month.
@@ -164,7 +165,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const focused = open?.requestId ? data.requests.find((r) => r.id === open.requestId) : null
   const month = monthName(view.y, view.m).split(' ')[0]
   const entered = buildDays.length > 0 && buildDays.every((d) => data.assignments[d]?.source === 'confirmed')
-  const countYear = data.counts.some((c) => c.year === view.y) ? view.y : 2027
+  const countYear = view.y // the counts are always for the whole year of the month on screen (#66)
   const changes = building && scope === 'anticipated' ? countChanges(data, draft, countYear) : null
   const problemDays = building ? new Set(problemsIn(data, draft).map((p) => p.day)) : new Set()
   const myDraft = data.drafts[ym]
@@ -176,13 +177,13 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     <div className="stack">
       <div className="toolbar">
         <div className="month-nav">
-          <button className="icon-btn" aria-label="Previous month" onClick={() => move(-1)}>‹</button>
+          <button className="icon-btn" aria-label="Previous month" disabled={noneBefore} onClick={() => move(-1)}>‹</button>
           <h1 className="month-title">{monthName(view.y, view.m)}</h1>
           <button className="icon-btn" aria-label="Next month" onClick={() => move(1)}>›</button>
           <span className={accepting ? 'deadline open' : 'deadline closed'}>
             {accepting ? `Requests for ${monthName(view.y, view.m).split(' ')[0]} close ${long(deadline)}` : 'Requests closed · changes are swaps'}
           </span>
-          {isScheduler && !building && <button className="btn primary" onClick={startBuilding}>{buildLabel}</button>}
+          {isScheduler && !building && buildDays.length > 0 && <button className="btn primary" onClick={startBuilding}>{buildLabel}</button>}
         </div>
         <div className="key">
           <span className="key-title">Key</span>
