@@ -39,8 +39,8 @@ export async function openDatabase({ emailSafety = false } = {}) {
 
   await db.exec(readFileSync(here('./supabase-stubs.sql'), 'utf8'))
   for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()) {
-    // pg_net only exists on Supabase; the stubs stand in for it
-    const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8').replace(/^create extension if not exists pg_net.*$/m, '')
+    // pg_net and pg_cron only exist on Supabase; the stubs stand in for them
+    const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8').replace(/^create extension if not exists pg_(net|cron).*$/gm, '')
     try { await db.exec(sql) } catch (e) { throw new Error(`${file}: ${e.message}`) }
   }
   // A sign-in for each of the six people, MW as admin, and a "today" the checks can move.

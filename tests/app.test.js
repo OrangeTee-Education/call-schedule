@@ -1166,6 +1166,57 @@ test("the practice copy's Emails button shows every email the app would have sen
   } finally { address = testSite; await practice.close() }
 })
 
+// ---------- Reminder emails (#7) ----------
+test("the link in a reminder opens its month, after signing in and while the app is open; a bad one opens the current month (#7) (phone)", async () => {
+  const jg = await openApp('JG', PHONE, '/#month=2027-02'); await enterPassword(jg, 'JG'); await jg.waitForSelector('.topbar')
+  await see(jg, 'February 2027'); assert.equal(await jg.innerText('h1'), 'February 2027'); assert.equal(new URL(jg.url()).hash, '')
+  await tap(day(jg, 'Feb 24').locator('.dn')); await button(jg, 'Close').waitFor()
+  await jg.evaluate(() => { window.location.hash = '#month=2027-04' }); await see(jg, 'April 2027'); assert.equal(await jg.innerText('h1'), 'April 2027')
+  assert.equal(await button(jg, 'Close').count(), 0, 'the day that was open closes')
+  await tap(jg.locator('[aria-label="Next month"]')); assert.equal(await jg.innerText('h1'), 'May 2027', 'it moves on as usual')
+  await tab(jg, 'Settings'); await jg.evaluate(() => { window.location.hash = '#month=2027-02' }); await see(jg, 'February 2027')
+  const sc = await openApp('SC', PHONE, '/#month=2027-13'); await enterPassword(sc, 'SC'); await sc.waitForSelector('.topbar')
+  assert.equal(await sc.innerText('h1'), 'December 2026')
+})
+
+test('Settings names the days the two reminders go out, and they follow the deadline (#7)', async () => {
+  const pc = await signIn('PC'); await tab(pc, 'Settings')
+  assert.ok(await pc.getByLabel("Reminder that next month's requests are due, five days before (the 10th)").isChecked())
+  assert.ok(await pc.getByLabel('Round-up of everything still waiting, on the day requests are due (the 15th)').isChecked())
+  await db.exec('update settings set request_deadline_day = 28'); await refresh(pc); await tab(pc, 'Settings')
+  await pc.getByLabel(/five days before \(the 23rd\)/).waitFor(); await pc.getByLabel(/requests are due \(the 28th\)/).waitFor()
+  await pc.getByLabel(/five days before/).uncheck(); await see(pc, 'Saved.')
+  assert.deepEqual((await db.query("select notify from people where initials = 'PC'")).rows[0].notify, { reminder_10th: false })
+})
+
+test('the practice copy sends either reminder on demand, every time, and its links work (#7)', async () => {
+  process.env.VITE_PRACTICE = '1'
+  const practice = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
+  delete process.env.VITE_PRACTICE
+  await practice.listen()
+  const testSite = address; address = `http://127.0.0.1:${practice.httpServer.address().port}`
+  try {
+    await itIs('2026-12-23')
+    const jgUser = await userOf('JG'); await db.exec('begin')
+    for (const [p_type, p_start] of [['call', '2027-02-26'], ['no_call', '2027-02-09'], ['vacation', '2027-03-16']]) await callAs(db, jgUser, 'submit_request', { p_type, p_start })
+    await db.exec('commit; delete from net.sent')
+    const pc = await openApp('PC'); await button(pc, 'PC').click(); await pc.waitForSelector('.topbar')
+    const outbox = pc.getByRole('region', { name: 'Emails the app would have sent' })
+    const email = (who, text) => outbox.locator('.email', { hasText: `${who}@test` }).filter({ hasText: text })
+    await button(pc, "Send the 10th's reminder").click(); await email('jg', 'February requests are due Fri Jan 15').waitFor()
+    assert.equal(await outbox.locator('.email').count(), 6)
+    assert.match(await email('jg', 'So far for February').innerText(), /So far for February:\s+1\. No call Tue Feb 9: waiting for a decision\s+2\. Call Mon Feb 22, /)
+    await email('jg', 'So far for February').scrollIntoViewIfNeeded(); await snapEmail(pc, 'reminder on the 10th')
+    await button(pc, "Send the 10th's reminder").click(); await outbox.locator('.email').nth(11).waitFor()
+    await email('jg', 'So far for February').first().getByRole('link', { name: 'Open February on the calendar' }).click()
+    await see(pc, 'February 2027'); assert.equal(await pc.innerText('h1'), 'February 2027'); assert.equal(await outbox.count(), 0)
+    await button(pc, "Send the 15th's round-up").click(); await email('pd', '2 requests to decide for February, 1 for later').waitFor()
+    await snapEmail(pc, 'round-up on the 15th')
+    await email('pc', '2 requests to decide').getByRole('link', { name: 'Open it on the calendar' }).click()
+    await deciding(pc).waitFor(); await see(pc, 'JG · no call')
+  } finally { address = testSite; await practice.close() }
+})
+
 // ---------- The Rules page (#9) ----------
 const whole = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled' }) }
 const focusedId = (page) => page.evaluate(() => document.activeElement?.id)

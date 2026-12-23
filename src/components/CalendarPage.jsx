@@ -32,7 +32,7 @@ function dayToOpen(data, r) {
 // `building` is true while a scheduler builds the month on screen (#32): clicking a day puts someone on it in a draft
 // only they can see, and Save shows the month to everyone.
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
-// "Next" after deciding one (`openRequest`).
+// "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
 export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
@@ -124,8 +124,15 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     setBusy(false)
   }
 
-  // Go to the request's month, then open its day once that month is on screen.
+  // Go to the request's month, then open its day once that month is on screen. Or just to a month (#7).
   useEffect(() => {
+    if (focus?.month) {
+      close()
+      setVacation(null)
+      setMonth({ y: Number(focus.month.slice(0, 4)), m: Number(focus.month.slice(5, 7)) - 1 })
+      focusDone()
+      return
+    }
     const r = focus && data.requests.find((x) => x.id === focus.id)
     if (!r) return
     const d = dayToOpen(data, r)

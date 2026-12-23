@@ -1,5 +1,6 @@
 // Sends one email through Resend. Only the database calls this (public.send_email in supabase/migrations/).
-// Optional extras (#6): link ('#request=<id>', so the email's link opens that request on the calendar), reply_to (one
+// Optional extras (#6): link ('#request=<id>', so the email's link opens that request on the calendar, or '#month=2027-02',
+// so it opens that month, #7), reply_to (one
 // address: Reply then reaches the person who caused the email) and contact (their initials, for the footer).
 //
 // Closed to the public: every call must carry the secret that the database made for itself and keeps in its Vault.
@@ -10,6 +11,7 @@
 
 const FROM = 'Anesthesia Schedule <anesthesia-schedule@mail.orangeteelabs.com>'
 const APP_URL = 'https://call.orangeteelabs.com/'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status })
 const isAddress = (s: unknown) => typeof s === 'string' && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s)
@@ -38,7 +40,7 @@ Deno.serve(async (req: Request) => {
     if (typeof subject !== 'string' || !subject.trim() || /[\r\n]/.test(subject)) return reply(400, { error: 'subject must be one line of text' })
     if (typeof text !== 'string' || !text.trim()) return reply(400, { error: 'text is missing' })
     // The extras are optional (#6), so callers that send only to, subject and text keep working.
-    if (link != null && (typeof link !== 'string' || !/^#request=[0-9a-f-]{36}$/.test(link))) return reply(400, { error: 'link must be #request=<id>' })
+    if (link != null && (typeof link !== 'string' || !/^#(request=[0-9a-f-]{36}|month=\d{4}-(0[1-9]|1[0-2]))$/.test(link))) return reply(400, { error: 'link must be #request=<id> or #month=<YYYY-MM>' })
     if (reply_to != null && !isAddress(reply_to)) return reply(400, { error: 'reply_to must be one email address' })
     if (contact != null && (typeof contact !== 'string' || !/^[A-Z]{2,3}$/.test(contact))) return reply(400, { error: 'contact must be initials' })
 
@@ -49,7 +51,8 @@ Deno.serve(async (req: Request) => {
     // so it gets past workplace filters and reads well on a phone. src/emailLook.js shows the same in the practice outbox.
     const paragraphs = text.trim().split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`).join('\n')
     const url = APP_URL + (link ?? '')
-    const linkText = link ? 'Open it on the calendar' : 'Open the Call Schedule'
+    const month = link?.match(/^#month=\d{4}-(\d\d)$/)?.[1]
+    const linkText = month ? `Open ${MONTHS[Number(month) - 1]} on the calendar` : link ? 'Open it on the calendar' : 'Open the Call Schedule'
     const footer = reply_to ? `Reply to this email to reach ${contact ?? 'them'}.`
       : contact ? `This address only sends email. To talk it over, contact ${contact}.`
       : "This address only sends email, so please don't reply."

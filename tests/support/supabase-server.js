@@ -36,6 +36,14 @@ export async function startSupabase(db, now) { // now() is the time the checks p
       const { rows } = await db.query("select id, body from net.sent order by id desc")
       return rows.map((r) => ({ id: r.id, ...r.body }))
     }
+    // The practice copy's two reminder buttons (#7): the next open month's reminder or round-up, for everyone it goes to.
+    // Forgets that it went out first, so the button works every time.
+    if (url.pathname === '/practice/reminder') {
+      const kind = body.which === '10th' ? 'reminder_10th' : 'roundup_15th'
+      await db.query('delete from public.reminders_sent where kind = $1 and month = public.next_open_month()', [kind])
+      const { rows } = await db.query('select public.send_month_reminder($1, public.next_open_month()) as who', [kind])
+      return { emailed: rows[0].who }
+    }
     if (!/^\w+$/.test(name)) throw new Error(`Unexpected table ${name}`)
     const order = url.searchParams.get('order')?.match(/^(\w+)(\.desc)?/)
     const where = url.searchParams.get('status') === 'eq.pending' ? "where status = 'pending'" : ''

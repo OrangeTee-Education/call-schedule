@@ -15,6 +15,11 @@ import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 const CHECK_EVERY = 60_000 // how often to look for other people's changes while the app is on screen
 const ACTIVE = ['pending', 'approved', 'withdrawal_pending']
 
+function readLink() {
+  const [, id, month] = window.location.hash.match(/^#(?:request=([\w-]+)|month=(\d{4}-(?:0[1-9]|1[0-2])))$/) ?? []
+  return id ? { id } : month ? { month } : null
+}
+
 async function fetchAll() {
   const q = (p) => p.then(({ data, error }) => {
     if (error) throw new Error(error.message)
@@ -70,11 +75,12 @@ export default function App() {
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
-  const [focus, setFocus] = useState(null) // a request to open on the calendar: { id }
-  // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use. Read once, then dropped.
-  const [linked, setLinked] = useState(() => window.location.hash.match(/^#request=([\w-]+)$/)?.[1] ?? null)
+  const [focus, setFocus] = useState(null) // what to open on the calendar: a request { id }, or a month { month: '2027-02' }
+  // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use, or to a month (#month=2027-02), as
+  // the reminder emails do (#7). Read once, then dropped.
+  const [linked, setLinked] = useState(readLink)
   useEffect(() => { // and a link followed while the app is open (the practice outbox)
-    const follow = () => { const id = window.location.hash.match(/^#request=([\w-]+)$/)?.[1]; if (id) setLinked(id) }
+    const follow = () => { const to = readLink(); if (to) setLinked(to) }
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
   }, [])
@@ -146,7 +152,8 @@ export default function App() {
     if (!linked || !data?.me) return
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setLinked(null)
-    if (data.requests.some((r) => r.id === linked)) openRequest(linked)
+    if (linked.month) { setTab('calendar'); setFocus({ month: linked.month }) }
+    else if (data.requests.some((r) => r.id === linked.id)) openRequest(linked.id)
   }, [linked, data, openRequest])
 
   const approvalsCount = useMemo(() => {

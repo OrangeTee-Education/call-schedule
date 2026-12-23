@@ -16,6 +16,11 @@ export default function PracticeBar() {
     const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/outbox`, { method: 'POST' })
     setOutbox(await res.json())
   }
+  // The two monthly emails (#7), without waiting for the date: sends the next open month's, then shows them.
+  async function remind(which) {
+    await fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/reminder`, { method: 'POST', body: JSON.stringify({ which }) })
+    openOutbox()
+  }
   return (
     <>
       <div className="practice" role="region" aria-label="Practice copy">
@@ -23,6 +28,8 @@ export default function PracticeBar() {
         {['MW', 'PC', 'PD', 'JG', 'SC', 'TC'].map((p) => (
           <button key={p} aria-pressed={who === p} onClick={() => signIn(p)}>{p}</button>
         ))}
+        <button className="remind-btn" onClick={() => remind('10th')}>Send the 10th's reminder</button>
+        <button onClick={() => remind('15th')}>Send the 15th's round-up</button>
         <button className="outbox-btn" aria-expanded={outbox !== null} onClick={() => (outbox ? setOutbox(null) : openOutbox())}>
           Emails
         </button>
