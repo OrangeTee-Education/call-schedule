@@ -5,7 +5,9 @@ import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
-import { blockedWeekendDays, packageDays, scheduleMonth } from '../src/dates.js'
+import { openSendEmail } from './support/send-email.js'
+import { blockedWeekendDays, dayCredit, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
+import { emailLook } from '../src/emailLook.js'
 import { monthDays } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
@@ -109,6 +111,16 @@ describe('Requests and deadlines', () => {
     await itIs('2027-03-16'); await refused(withdraw('JG', id), /Arrange a swap instead/)
     await itIs('2027-03-15'); assert.equal(await withdraw('JG', id), 'withdrawal_pending')
     await approve('PC', id); assert.equal(await onCall('2027-04-20'), null)
+  })
+  test('the app and the database agree on the deadline of every day of 2027 and its whole package, on the 15th or another day (#70)', async () => {
+    const holidays = Object.fromEntries((await rows('select observed_date::text as d, rule::text from holidays')).map((h) => [h.d, h]))
+    for (const deadlineDay of [15, 8]) {
+      await db.query('update settings set request_deadline_day = $1', [deadlineDay])
+      const settings = Object.fromEntries((await rows('select * from settings')).map((x) => [x.year, x]))
+      const year = await rows("select days::text[] as days, days_deadline(days)::text as closes from generate_series('2027-01-01'::date, '2027-12-31', interval '1 day') g, lateral (values (array[g::date]), (package_days(g::date, 'call')), (package_days(g::date, 'no_call'))) v (days)")
+      assert.equal(year.length, 365 * 3)
+      for (const { days, closes } of year) assert.equal(daysDeadline(days, { holidays, settings }), closes, `${days.join()}, closing on the ${deadlineDay}th`)
+    }
   })
   test("you can't take back someone else's request", async () => refused(withdraw('SC', await request('JG', 'call', '2027-04-20')), /not found/))
 })
@@ -923,6 +935,17 @@ describe('Counts', () => {
   test("Fri Dec 31, 2027 is a call day but not a weekend, and 2026 days don't count", async () => {
     await confirmDays({ '2027-12-31': 'PC', '2026-12-30': 'PC' }); assert.deepEqual(await counts('PC'), { weekdays: 0, weekends: 0, holidays: 1, total: 1 })
   })
+  test('the app and the database agree on what every day of 2027 counts for, and the January days built with December (#70)', async () => {
+    const holidays = Object.fromEntries((await rows('select observed_date::text as d, rule::text from holidays')).map((h) => [h.d, h]))
+    await db.query("insert into assignments (day, person_id, source) select g::date, $1, 'confirmed' from generate_series('2027-01-01'::date, '2028-01-06', interval '1 day') g on conflict (day) do nothing", [person.TC])
+    const credits = await rows("select day::text, is_weekday, weekend_credit::float as weekend, is_holiday from day_credits where day between '2027-01-01' and '2028-01-06' order by day")
+    assert.equal(credits.length, 371)
+    for (const { day, is_weekday, weekend, is_holiday } of credits) {
+      const inApp = dayCredit(day, holidays)
+      assert.ok(Math.abs(inApp.weekend_blocks - weekend) < 1e-9, `${day}: weekend ${inApp.weekend_blocks} in the app, ${weekend} in the database`)
+      assert.deepEqual({ ...inApp, weekend_blocks: 0 }, { weekdays: Number(is_weekday), weekend_blocks: 0, holidays: Number(is_holiday), total: 1 }, day)
+    }
+  })
   test("a full month matches a tally made here, separately from the database", async () => {
     const order = ['JG', 'MW', 'PC', 'PD', 'SC', 'TC']
     const before = {}
@@ -1492,6 +1515,27 @@ describe('Emails (#6)', () => {
     assert.equal((await look('JG', "select * from audit_log where table_name = 'people'")).length, 0)
     assert.ok((await look('PD', "select * from audit_log where table_name = 'people'")).length > 0)
     assert.ok((await look('JG', "select * from audit_log where table_name = 'requests'")).length >= 0)
+  })
+})
+
+describe('How an email looks (#6, #70)', () => {
+  let sendEmail
+  before(async () => { sendEmail = await openSendEmail() })
+  after(() => sendEmail?.close())
+  const unescaped = (html) => html.replace(/<br>/g, '\n').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+
+  test('the practice outbox shows what send-email really sends: the paragraphs, each kind of link, each footer', async () => {
+    const request = '#request=00000000-0000-4000-8000-000000000001'
+    const months = Array.from({ length: 12 }, (_, i) => ({ link: `#month=2027-${String(i + 1).padStart(2, '0')}` }))
+    const footers = [{ reply_to: 'pc@test.org', contact: 'PC' }, { reply_to: 'pc@test.org' }, { contact: 'PC' }]
+    for (const extras of [{}, { link: request }, ...months, ...footers, { link: request, ...footers[0] }]) {
+      const body = { to: 'jg@test.org', subject: 'Call schedule: a check', text: ' So far for February:\n1. Call Fri Feb 26\n2. No call Tue Feb 9\n \nTC & SC said "after < before > now".\n\nThe end. ', ...extras }
+      const look = emailLook(body), real = await sendEmail.send(body), what = JSON.stringify(extras)
+      const html = [...real.html.matchAll(/<p>(.*?)<\/p>/gs)].map((m) => m[1])
+      const [, url, linkText] = html.at(-2).match(/^<a href="(.*)">(.*)<\/a>$/)
+      assert.deepEqual(look, { paragraphs: html.slice(0, -2).map(unescaped), url, linkText, footer: unescaped(html.at(-1)) }, what)
+      assert.ok(real.text.endsWith(`\n\n${look.linkText}: ${look.url}\n\n${look.footer}`), `the plain-text version, ${what}`)
+    }
   })
 })
 
