@@ -51,11 +51,12 @@ function Breakdown({ data, year, scope, title, subtitle }) {
   )
 }
 
-export default function CountsPage({ data }) {
+// `year` is the year to open on: the one of the month on the calendar (#66).
+export default function CountsPage({ data, year: opensOn }) {
   const years = [...new Set(data.counts.filter((c) => Number(c.total) > 0).map((c) => c.year))]
-  if (!years.includes(2027)) years.push(2027)
+  if (!years.includes(opensOn)) years.push(opensOn)
   years.sort()
-  const [year, setYear] = useState(years[0])
+  const [year, setYear] = useState(opensOn)
   return (
     <div className="stack">
       <div className="toolbar">
@@ -71,7 +72,7 @@ export default function CountsPage({ data }) {
         subtitle="Confirmed days plus approved commitments, such as holiday sign-ups." />
       <p className="muted small">
         Weekends are Fri–Sun blocks. When a swap splits a block, each person gets the share of its three days they worked.
-        A Monday holiday earns a holiday credit, not weekend credit; a Friday holiday counts as both. Fri Dec 31, 2027 is a call day but not a 2027 weekend block.
+        A Monday holiday earns a holiday credit, not weekend credit; a Friday holiday counts as both.{year === 2027 && ' Fri Dec 31, 2027 is a call day but not a 2027 weekend block.'}
       </p>
     </div>
   )

@@ -8,6 +8,7 @@ import MyRequests from './components/MyRequests.jsx'
 import RulesPage from './components/RulesPage.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
 import Settings from './components/Settings.jsx'
+import { todayIso } from './dates.js'
 import { isWaiting } from './timeOff.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
@@ -217,7 +218,7 @@ export default function App() {
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
           isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
-        {tab === 'counts' && <CountsPage data={data} />}
+        {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'rules' && <RulesPage data={data} />}

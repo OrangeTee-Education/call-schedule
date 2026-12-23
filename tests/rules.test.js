@@ -1,6 +1,6 @@
 // The scheduling rules, checked in the database, which is where they're enforced.
 // Run with: npm run test:rules
-// Each check starts from the 2027 starting schedule and undoes everything it did.
+// Each check starts from the 2026 schedule and the 2027 starting one, and undoes everything it did.
 import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
@@ -69,7 +69,7 @@ describe('Weekend and holiday packages', () => {
     }
   })
   test('the same for all six Monday holidays of 2027, and no call still covers only Fri–Mon (#45)', async () => {
-    const holidays = (await rows("select observed_date::text as d from holidays where rule = 'monday' order by 1")).map((h) => h.d)
+    const holidays = (await rows("select observed_date::text as d from holidays where rule = 'monday' and observed_date >= '2027-01-01' order by 1")).map((h) => h.d)
     assert.equal(holidays.length, 6)
     for (const h of holidays) {
       const [{ call, block }] = await rows('select array(select ($1::date + x)::text from unnest(array[-7, -3, -2, -1, 0, 3]) x) as call, array(select ($1::date + x)::text from unnest(array[-3, -2, -1, 0]) x) as block', [h])
@@ -423,7 +423,7 @@ describe('Weekends blocked by vacation (#40)', () => {
     }
   })
   test("holidays don't extend it: Tue–Fri after a Monday holiday, Mon–Thu before a Friday one, the Wednesday before Thanksgiving", async () => {
-    await db.query('delete from assignments') // the holiday weekends are signed up for
+    await db.query("delete from assignments where day >= '2027-01-01'") // the holiday weekends are signed up for
     assert.deepEqual(await blockedBy('2027-07-06', '2027-07-09'), ['2027-07-10', '2027-07-11'])
     await approve('PD', await request('SC', 'vacation', '2027-06-14', '2027-06-17')); assert.deepEqual(await daysOff('SC', 'blackout'), ['2027-06-11', '2027-06-12', '2027-06-13'])
     await approve('PD', await request('TC', 'vacation', '2027-11-24')); assert.deepEqual(await daysOff('TC', 'blackout'), [])
@@ -950,6 +950,48 @@ describe('Counts', () => {
   })
 })
 
+// The confirmed 2026 totals (Nov 28, 2026), typed in from Matt's table and not worked out from the days:
+// Sun, Mon, Tue, Wed, Thu, Fri, Sat, total, weekends, then holidays.
+const FINAL_2026 = {
+  JG: [7, 6, 8, 11, 10, 7, 7, 56, 7, 0],
+  MW: [7, 9, 8, 10, 8, 7, 7, 56, 7, 2],
+  PC: [9, 7, 2, 12, 10, 9, 9, 58, 9, 0],
+  PD: [9, 9, 14, 6, 7, 9, 9, 63, 9, 3],
+  SC: [9, 9, 17, 9, 7, 9, 9, 69, 9, 3],
+  TC: [11, 12, 3, 4, 11, 11, 11, 63, 11, 3],
+}
+describe('The 2026 schedule (#66)', () => {
+  const totals = async (year, scope) => Object.fromEntries((await rows('select initials, sun, mon, tue, wed, thu, fri, sat, total, weekend_blocks, holidays from counts where year = $1 and scope = $2 order by initials', [year, scope]))
+    .map(({ initials, ...n }) => [initials, Object.values(n).map(Number)]))
+
+  test('every day of 2026 has someone, and the counts match the confirmed totals', async () => {
+    assert.equal((await rows("select 1 from generate_series('2026-01-01'::date, '2026-12-31', interval '1 day') g join assignments a on a.day = g::date and a.source = 'confirmed'")).length, 365)
+    assert.deepEqual(await totals(2026, 'actual'), FINAL_2026); assert.deepEqual(await totals(2026, 'anticipated'), FINAL_2026)
+  })
+  test('one person has each weekend, with its Monday holiday or Thanksgiving', async () => {
+    const split = await rows("select block_friday(day) as friday from assignments where day < '2027-01-01' and block_friday(day) is not null group by 1 having count(distinct person_id) > 1")
+    assert.deepEqual(split, [])
+    assert.deepEqual(await Promise.all(['2026-01-01', '2026-01-19', '2026-05-25', '2026-07-03', '2026-11-11', '2026-11-26', '2026-12-13', '2026-12-25', '2026-12-31'].map(onCall)), ['PD', 'SC', 'PD', 'TC', 'SC', 'MW', 'PC', 'PD', 'PD'])
+  })
+  test('2026 adds nothing to 2027', async () => {
+    const before = await totals(2027, 'anticipated')
+    await db.exec("set local call_schedule.change_past = 'on'; delete from assignments where day < '2027-01-01'")
+    assert.deepEqual(await totals(2027, 'anticipated'), before)
+  })
+  test('2026 months have no days to build, and once it is 2027 nothing in 2026 can change', async () => {
+    const data = { holidays: {}, settings: { 2027: {} } }
+    for (const ym of ['2026-01', '2026-06', '2026-12']) {
+      assert.deepEqual((await rows('select month_days($1) as d', [`${ym}-01`]))[0].d, []); assert.deepEqual(monthDays(ym, data), [])
+    }
+    await itIs('2027-01-01')
+    await refused(offer('MW', 'TC', ['2026-12-29']), /passed/)
+    await refused(request('SC', 'vacation', '2026-12-30'), /passed/)
+    await db.exec('savepoint past')
+    await refused(db.query("update assignments set person_id = $1 where day = '2026-12-31'", [person.TC]), /has passed, so it can't be changed/)
+    await db.exec('rollback to savepoint past')
+  })
+})
+
 describe('Building a month on the calendar (#32)', () => {
   const days = async (month) => (await rows('select array(select unnest(month_days($1))::text) as d', [`${month}-01`]))[0].d
   const draftOf = async (who, month) => (await rows("select days from month_drafts where person_id = $1 and month = $2", [person[who], `${month}-01`]))[0]?.days ?? null
@@ -1179,7 +1221,7 @@ describe('Post-call: nobody is on call the day after a call (#60, #62)', () => {
     for (const [from, to] of [['2027-06-10', '2027-07-15'], ['2027-11-04', '2027-12-12']]) {
       const days = year.map((x) => x.d).filter((d) => d >= from && d <= to)
       for (let i = 0; i < 100; i++) {
-        await db.exec('delete from assignments')
+        await db.exec("delete from assignments where day >= '2027-01-01'") // 2026 has passed, so it can't change
         const has = Object.fromEntries(days.map((d) => [d, pickOne(['JG', 'JG', 'SC', null])]).filter(([, w]) => w))
         await confirmDays(has)
         const take = days.filter((d) => has[d] !== 'JG' && pickOne([1, 0, 0, 0])), gone = days.filter((d) => has[d] === 'JG' && pickOne([1, 0, 0]))
