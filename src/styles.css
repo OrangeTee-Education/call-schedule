@@ -27,7 +27,8 @@ h3 { font-size: 14px; }
 .practice button { min-height: 36px; min-width: 44px; border: 1px solid #fff; border-radius: 8px; background: none; color: #fff; font-weight: 600; cursor: pointer; }
 .practice button[aria-pressed=true] { background: #fff; color: #47237f; }
 .practice button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.practice .outbox-btn { margin-left: auto; padding: 0 12px; }
+.practice .remind-btn { margin-left: auto; }
+.practice .remind-btn, .practice .remind-btn + button, .practice .outbox-btn { padding: 0 12px; }
 .outbox { background: #fff; border-bottom: 3px solid #47237f; padding: 16px 32px; display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; }
 .outbox .email { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; max-width: 720px; }
 .email-head { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }

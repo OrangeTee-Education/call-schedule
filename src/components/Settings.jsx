@@ -1,20 +1,31 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
+import { addDays, parse, requestDeadline, todayIso } from '../dates.js'
 
 // Every email is on unless switched off here (a missing key means on). The database checks these before each email
 // (public.email_person), so unticking one stops it straight away.
 const FOR_EVERYONE = [
   ['decisions', 'When one of my requests is approved or denied, or a decision on it changes'],
-  ['reminder_10th', 'Reminder on the 10th that next month\'s requests are due'],
+  ['reminder_10th', (d) => `Reminder that next month's requests are due, five days before (the ${d.reminder})`],
   ['swaps', 'Swaps I\'m part of'],
 ]
 const FOR_SCHEDULERS = [
   ['new_requests', 'Each new request waiting for me'],
-  ['roundup_15th', 'Round-up on the 15th of everything still waiting'],
+  ['roundup_15th', (d) => `Round-up of everything still waiting, on the day requests are due (the ${d.deadline})`],
   ['withdrawals', 'When someone asks to withdraw an approved request'],
   ['others_swaps', 'Swaps between other people, once confirmed'],
   ['new_accounts', 'New account requests'],
 ]
+
+const nth = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th')
+
+// The days of the month the two reminder emails go out (#7), from the deadline day for next month. Mirrors send_reminders.
+function reminderDays(settings) {
+  const today = todayIso()
+  const next = addDays(`${today.slice(0, 7)}-28`, 7) // a day in next month
+  const deadline = requestDeadline(next, settings[Number(next.slice(0, 4))]?.request_deadline_day ?? 15)
+  return { deadline: nth(parse(deadline).getDate()), reminder: nth(parse(addDays(deadline, -5)).getDate()) }
+}
 
 export default function Settings({ data, reload }) {
   const me = data.me
@@ -23,6 +34,8 @@ export default function Settings({ data, reload }) {
   if (!me) return <p className="muted">Your sign-in isn't linked to a call taker yet.</p>
   const scheduler = ['call_scheduler', 'vacation_scheduler', 'admin'].some((r) => data.myRoles.has(r))
   const options = scheduler ? [...FOR_EVERYONE, ...FOR_SCHEDULERS] : FOR_EVERYONE
+
+  const days = reminderDays(data.settings)
 
   async function toggle(key, on) {
     const next = { ...notify, [key]: on }
@@ -49,7 +62,7 @@ export default function Settings({ data, reload }) {
         <p className="muted small">Emails go to {me.email ?? 'your address'}.</p>
         <fieldset className="checks">
           <legend className="sr">Emails to receive</legend>
-          {options.map(([key, label]) => box(key, label))}
+          {options.map(([key, label]) => box(key, typeof label === 'function' ? label(days) : label))}
         </fieldset>
       </div>
       <div className="card">

@@ -1495,6 +1495,197 @@ describe('Emails (#6)', () => {
   })
 })
 
+describe('Reminder emails on the 10th and the 15th (#7)', () => {
+  const mail = async () => rows("select body->>'to' as to, body->>'subject' as subject, body->>'text' as text, body->>'link' as link, body->>'reply_to' as reply_to from net.sent order by id")
+  const to = async () => (await mail()).map((m) => m.to.split('@')[0].toUpperCase())
+  const fresh = () => db.exec('delete from net.sent')
+  // The hourly job, on this day at this hour, in Central time. Nobody is signed in when it runs.
+  const nobody = () => db.exec("select set_config('request.jwt.claim.sub', '', true)")
+  const job = async (day, hour = 7) => { await nobody(); await itIs(day); await db.query('select send_reminders($1)', [hour]) }
+  const mailTo = async (who) => (await mail()).find((m) => m.to === `${who.toLowerCase()}@test`)
+  const remindersWentOut = () => db.exec("insert into reminders_sent select 'reminder_10th', '2027-02-01', id from people on conflict do nothing")
+  // A waiting request for the round-up, sent at a time we choose so the text is always the same.
+  const waiting = async (who, type, start, end, sentAt) => { const id = await request(who, type, start, end); await db.query('update requests set created_at = $2 where id = $1', [id, sentAt]); await fresh(); return id }
+  const EVERYONE = ['JG', 'MW', 'PC', 'PD', 'SC', 'TC']
+  const confirmMonth = (month) => db.query("insert into assignments (day, person_id, source) select x, $2, 'confirmed' from unnest(month_days($1)) x on conflict (day) do update set source = 'confirmed'", [month, person.TC])
+
+  test('the job runs every hour', async () =>
+    assert.deepEqual(await rows('select * from cron.job'), [{ jobname: 'reminders', schedule: '0 * * * *', command: 'select public.send_reminders()' }]))
+
+  test('7 AM means Central time, in winter and in summer', async () => {
+    const hour = async (at) => (await rows('select local_hour($1) as h', [at]))[0].h
+    assert.equal(await hour('2027-01-10T13:00Z'), 7); assert.equal(await hour('2027-01-10T12:59Z'), 6)
+    assert.equal(await hour('2027-07-10T12:00Z'), 7); assert.equal(await hour('2027-07-10T11:59Z'), 6)
+  })
+
+  test('on the 10th, from 7 AM, every call taker gets the reminder once, on a Sunday too', async () => {
+    await job('2027-01-09', 23); await job('2027-01-10', 6); assert.deepEqual(await to(), [])
+    await job('2027-01-10'); assert.deepEqual(await to(), EVERYONE)
+    for (const h of [7, 8, 23]) await job('2027-01-10', h)
+    await job('2027-01-11'); await job('2027-01-14')
+    assert.equal((await mail()).length, 6, 'nobody gets it twice')
+    for (const m of await mail()) {
+      assert.equal(m.subject, 'Call schedule: February requests are due Fri Jan 15')
+      assert.equal(m.link, '#month=2027-02'); assert.equal(m.reply_to, null)
+    }
+    assert.equal((await mailTo('TC')).text, `Call and no-call requests for February 2027 close at the end of Fri Jan 15. A weekend that starts in February counts as February.
+
+Vacation has no deadline, but ask by then if you can, because the schedule is made around it.
+
+You haven't asked for anything in February yet. If any days work for you, there's nothing to do.`)
+  })
+
+  test('the reminder says what you have so far: one thing is a line, more are a numbered list', async () => {
+    await request('JG', 'call', '2027-02-26')
+    await approve('PC', await request('JG', 'no_call', '2027-02-09'))
+    await request('JG', 'vacation', '2027-02-17')
+    await deny('PC', await request('JG', 'no_call', '2027-02-23')) // not theirs, so not listed
+    await request('JG', 'no_call', '2027-03-09') // another month's
+    await fresh(); await job('2027-01-10')
+    assert.match((await mailTo('JG')).text, /\n\nSo far for February:\n1\. No call Tue Feb 9: approved\n2\. Vacation Wed Feb 17: waiting for a decision\n3\. Call Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4: waiting for a decision$/)
+    assert.match((await mailTo('SC')).text, /\n\nSo far for February:\nOn call Mon Feb 8, Fri Feb 12 – Mon Feb 15, Thu Feb 18$/) // the holiday sign-up
+  })
+
+  test('approved call is listed once, as call you are on, with each package on its own line; asking to withdraw it shows too', async () => {
+    const id = await request('SC', 'call', '2027-02-26'); await approve('PC', id)
+    await fresh(); await job('2027-01-10')
+    assert.match((await mailTo('SC')).text, /So far for February:\n1\. On call Mon Feb 8, Fri Feb 12 – Mon Feb 15, Thu Feb 18\n2\. On call Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4$/)
+    await withdraw('SC', id); await db.exec('delete from reminders_sent'); await fresh(); await job('2027-01-10')
+    assert.match((await mailTo('SC')).text, /\n3\. Withdraw call Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4: waiting for a decision$/)
+  })
+
+  test('on the 15th, PC, PD and MW get everything still waiting: the month being made first, then later ones', async () => {
+    await waiting('JG', 'call', '2027-02-26', null, '2027-01-08T02:12Z')
+    const first = await waiting('JG', 'vacation', '2027-02-17', '2027-02-17', '2027-01-08T13:30Z')
+    await waiting('TC', 'no_call', '2027-02-23', null, '2027-01-12T12:40Z')
+    const pcs = await waiting('PC', 'vacation', '2027-03-15', '2027-03-19', '2027-01-11T15:05Z')
+    await remindersWentOut()
+    await job('2027-01-15', 6); assert.deepEqual(await to(), [])
+    await job('2027-01-15'); await job('2027-01-15', 8); await job('2027-01-16')
+    assert.deepEqual(await to(), ['MW', 'PC', 'PD'])
+    const pd = await mailTo('PD')
+    assert.equal(pd.subject, 'Call schedule: 3 requests to decide for February, 1 for later')
+    assert.equal(pd.link, `#request=${first}`)
+    assert.equal(pd.text, `Waiting for February. The month can't be saved until each one is decided:
+1. JG: vacation Wed Feb 17. Sent Fri Jan 8 at 7:30 AM.
+2. JG: call Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4. Sent Thu Jan 7 at 8:12 PM.
+3. TC: no call Tue Feb 23. Sent Tue Jan 12 at 6:40 AM.
+
+Later months:
+PC: vacation Mon Mar 15 – Fri Mar 19. Sent Mon Jan 11 at 9:05 AM.
+
+Requests for February stay open until the end of today. Anything new still emails you right away.`)
+    assert.match((await mailTo('PC')).text, /at 9:05 AM\. Yours, so another scheduler decides\./)
+    // with only your own waiting, the link opens the month instead of a request you can't decide
+    await db.query('delete from requests where id <> $1', [pcs]); await db.exec("delete from reminders_sent where kind = 'roundup_15th'"); await fresh(); await job('2027-01-15')
+    assert.equal((await mailTo('PC')).link, '#month=2027-02'); assert.equal((await mailTo('MW')).link, `#request=${pcs}`)
+    assert.equal((await mailTo('MW')).subject, 'Call schedule: 1 request to decide, none for February')
+  })
+
+  test('the requests listed for the month are exactly the ones Save month stops for', async () => {
+    await request('JG', 'vacation', '2027-03-01') // a Monday off blocks Feb 27–28, so it holds up February
+    await request('TC', 'vacation', '2027-03-02') // a Tuesday off doesn't
+    await fresh(); await remindersWentOut(); await job('2027-01-15')
+    const { text } = await mailTo('MW')
+    assert.match(text, /until it's decided:\nJG: vacation Mon Mar 1\. [^\n]*\n\nLater months:\nTC: vacation Tue Mar 2\./)
+    await refused(saveMonth('MW', '2027-02'), /These requests need a decision first:\n• JG: vacation Mon Mar 1$/)
+  })
+
+  test('an approved request someone asks to withdraw is on the list', async () => {
+    const id = await request('JG', 'call', '2027-02-23'); await approve('PC', id); await withdraw('JG', id)
+    await fresh(); await remindersWentOut(); await job('2027-01-15')
+    assert.match((await mailTo('PD')).text, /JG: withdraw call Tue Feb 23\.\n/)
+  })
+
+  test('nothing waiting: a short all clear, which also says if the month is already saved', async () => {
+    await job('2027-01-15'); const pc = (await mail()).filter((m) => m.to === 'pc@test').at(-1)
+    assert.equal(pc.subject, 'Call schedule: nothing is waiting for February'); assert.equal(pc.link, '#month=2027-02')
+    assert.equal(pc.text, 'Nothing is waiting for February, so the month is ready to build.\n\nRequests for February stay open until the end of today. Anything new still emails you right away.')
+    await confirmMonth('2027-02-01'); await db.exec('delete from reminders_sent'); await fresh(); await job('2027-01-15')
+    assert.match((await mailTo('PC')).text, /^Nothing is waiting for February, and its schedule is already saved\./)
+  })
+
+  test('the reminder is skipped once the month is saved, and for people who have left or have not started', async () => {
+    await db.exec("update people set active_to = '2027-01-31' where initials = 'TC'; update people set active_from = '2027-03-01' where initials = 'SC'")
+    await job('2027-01-10'); assert.deepEqual(await to(), ['JG', 'MW', 'PC', 'PD'])
+    await db.exec('delete from reminders_sent'); await fresh(); await confirmMonth('2027-02-01')
+    await job('2027-01-10'); assert.deepEqual(await to(), [])
+  })
+
+  test('a missed run catches up: the reminder until requests close, the round-up for five days', async () => {
+    await db.exec('savepoint start')
+    const back = () => db.exec('rollback to savepoint start')
+    await job('2027-01-12'); assert.deepEqual(await to(), EVERYONE); await back()
+    await job('2027-01-15'); assert.equal((await mail()).length, 9, 'both, on the last day'); await back()
+    await job('2027-01-20'); assert.deepEqual(await to(), ['MW', 'PC', 'PD'], 'no reminder after requests close')
+    assert.match((await mailTo('PC')).text, /Requests for February closed at the end of Fri Jan 15\.$/); await back()
+    await job('2027-01-21'); assert.deepEqual(await to(), [])
+  })
+
+  test('if the deadline day changes, both move with it', async () => {
+    await db.exec('update settings set request_deadline_day = 8')
+    await job('2027-01-02'); assert.deepEqual(await to(), [])
+    await job('2027-01-03'); assert.deepEqual(await to(), EVERYONE); assert.match((await mail())[0].subject, /February requests are due Fri Jan 8$/)
+    await fresh(); await job('2027-01-08'); assert.deepEqual(await to(), ['MW', 'PC', 'PD'])
+    await db.exec('update settings set request_deadline_day = 3; delete from reminders_sent'); await fresh()
+    await job('2027-02-26'); assert.deepEqual(await to(), EVERYONE); assert.match((await mail())[0].subject, /April requests are due Wed Mar 3$/)
+  })
+
+  test('across the new year, and every month of 2027: one reminder each and one round-up per scheduler', async () => {
+    await db.exec("select set_config('test.today', '2026-12-31', true)")
+    for (let t = Date.parse('2027-01-01'); t <= Date.parse('2027-12-31'); t += 864e5) await job(new Date(t).toISOString().slice(0, 10))
+    const got = await rows('select kind, month::text, count(*)::int as n from reminders_sent group by 1, 2 order by 1, 2')
+    const months = [...Array.from({ length: 11 }, (_, i) => `2027-${String(i + 2).padStart(2, '0')}-01`), '2028-01-01']
+    assert.deepEqual(got, [...months.map((month) => ({ kind: 'reminder_10th', month, n: 6 })), ...months.map((month) => ({ kind: 'roundup_15th', month, n: 3 }))])
+    assert.deepEqual(await rows('select * from email_problems'), [])
+  })
+
+  test('unticking either one in Settings stops it, and ticking it again later does not send an old one', async () => {
+    await as('JG', 'update_my_notifications', { p_notify: { reminder_10th: false } }); await as('PC', 'update_my_notifications', { p_notify: { roundup_15th: false, new_requests: false } })
+    await as('MW', 'update_my_notifications', { p_notify: { new_requests: false } })
+    await job('2027-01-10'); assert.deepEqual(await to(), ['MW', 'PC', 'PD', 'SC', 'TC'])
+    await as('JG', 'update_my_notifications', { p_notify: {} }); await fresh(); await job('2027-01-11'); assert.deepEqual(await to(), [])
+    await job('2027-01-15'); assert.deepEqual(await to(), ['MW', 'PD'], 'and PC gets no round-up')
+    assert.doesNotMatch((await mailTo('MW')).text, /still emails you/, "MW gets no email for each new request, so it doesn't say so")
+  })
+
+  test('someone without a sign-in gets both, with how to sign up; signing up with that address links them right away', async () => {
+    await db.exec("update people set auth_user_id = null where initials in ('JG', 'PC')")
+    await job('2027-01-10')
+    const line = (who) => `\n\nYou don't have a sign-in yet. Open the link, choose "Create an account" and use this email address. That links you to ${who} right away.`
+    assert.ok((await mailTo('JG')).text.endsWith(line('JG'))); assert.doesNotMatch((await mailTo('SC')).text, /sign-in/)
+    await fresh(); await job('2027-01-15'); assert.ok((await mailTo('PC')).text.endsWith(line('PC'))); assert.doesNotMatch((await mailTo('PD')).text, /sign-in/)
+    await db.exec("update people set email = 'JG@home.test' where initials = 'JG'; insert into auth.users (email) values ('jg@home.test')")
+    assert.equal((await rows("select auth_user_id is not null as linked from people where initials = 'JG'"))[0].linked, true)
+  })
+
+  test('with the safety switch on, every copy goes to MW, marked with who it was for, and counts as sent', async () => {
+    await db.exec("update email_safety set send_all_to = 'MW'")
+    await job('2027-01-10')
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), EVERYONE.map((p) => ['mw@test', `[for ${p}] Call schedule: February requests are due Fri Jan 15`]))
+    await db.exec('update email_safety set send_all_to = null'); await fresh(); await job('2027-01-11'); assert.deepEqual(await to(), [])
+  })
+
+  test("one person's email failing is kept in email_problems and doesn't stop the others", async () => {
+    await db.exec("alter function send_email(text, text, text, jsonb) rename to really_send")
+    await db.exec("create function send_email(p_to text, p_subject text, p_text text, p_extras jsonb) returns bigint language plpgsql as $$ begin if p_to = 'jg@test' then raise exception 'Bad address'; end if; return public.really_send(p_to, p_subject, p_text, p_extras); end $$")
+    await job('2027-01-10'); assert.deepEqual(await to(), ['MW', 'PC', 'PD', 'SC', 'TC'])
+    assert.deepEqual(await rows('select problem from email_problems'), [{ problem: 'Bad address' }])
+    assert.deepEqual(await rows('select p.initials from reminders_sent r join people p on p.id = person_id where not emailed'), [{ initials: 'JG' }])
+  })
+
+  test('a test on any day emails only MW, whatever Settings say, and does not count as the real one', async () => {
+    const say = async (which) => (await rows('select test_reminder($1) as s', [which]))[0].s
+    await as('MW', 'update_my_notifications', { p_notify: { reminder_10th: false, roundup_15th: false } })
+    await nobody(); await itIs('2026-12-23')
+    assert.equal(await say('10th'), 'Sent MW a test of the email for February 2027. Nobody else was emailed.'); await say('15th')
+    assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['mw@test', '[test] Call schedule: February requests are due Fri Jan 15'], ['mw@test', '[test] Call schedule: nothing is waiting for February']])
+    assert.match((await mail())[1].text, /stay open until the end of Fri Jan 15\./)
+    assert.deepEqual(await rows('select * from reminders_sent'), [])
+    await db.exec('savepoint bad'); await refused(say('12th'), /Say which one: '10th' or '15th'\./); await db.exec('rollback to savepoint bad')
+  })
+})
+
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
     for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['give_back_day', { p_id: person.JG, p_day: '2027-04-20' }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
@@ -1504,7 +1695,7 @@ describe('Getting in', () => {
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
   test("the functions that skip the checks can't be called from the website", async () => {
-    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'taken_back_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request']) {
+    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'taken_back_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request', 'local_hour', 'next_open_month', 'month_is_saved', 'numbered', 'sign_up_line', 'month_so_far', 'email_reminder', 'email_roundup', 'send_month_reminder', 'send_reminders', 'test_reminder']) {
       const found = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
       assert.ok(found.length > 0, fn)
       for (const { open } of found) assert.equal(open, false, fn) // send_email has two forms
@@ -1664,6 +1855,21 @@ test('taking a call in a swap at the very moment your vacation is approved: neve
     await db.query('delete from requests where id = $1', [vacationId])
     await db.exec("delete from assignments where day = '2027-08-18'; begin")
   }
+})
+
+// Also needs two connections: the job overlapping with itself, or with someone running it by hand.
+test('two runs of the reminders at the same moment send each email once (#7)', { skip: !process.env.TEST_DATABASE_URL && 'runs on GitHub' }, async (t) => {
+  const [a, b] = [await db.connect(), await db.connect()]
+  t.after(() => Promise.all([a.end(), b.end()]))
+  await db.exec('delete from net.sent; commit; begin') // left by the check before, which saves for real
+  const run = async (c) => {
+    await c.query('begin'); await c.query("select set_config('test.today', '2027-01-10', true)"); await c.query('select send_reminders(7)')
+    await new Promise((r) => setTimeout(r, 40)); await c.query('commit')
+  }
+  await Promise.all([run(a), run(b)])
+  const got = await rows("select body->>'to' as to from net.sent order by 1")
+  await db.exec('delete from net.sent; delete from reminders_sent; commit; begin') // really sent, so clear them for real
+  assert.deepEqual(got.map((m) => m.to), ['jg', 'mw', 'pc', 'pd', 'sc', 'tc'].map((p) => `${p}@test`))
 })
 
 // Known bugs: each one describes what the app should do, and passes for as long as it doesn't do it yet.
