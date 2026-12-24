@@ -24,7 +24,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
 
   const place = useCallback(() => {
     const el = ref.current
-    if (!el) return
+    if (!el?.offsetWidth) return // hidden while the month prints (#12): leave it where it is
     if (isPhone()) {
       el.style.left = el.style.top = el.style.position = ''
       return

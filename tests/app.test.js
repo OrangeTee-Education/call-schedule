@@ -2031,7 +2031,11 @@ test('printing from a phone: the button is under the calendar, and the page fits
   assert.ok(print.height >= 44 && print.y >= cal.y + cal.height, JSON.stringify([print, cal])); assert.equal(await sideways(pc), 0)
   await pc.evaluate(() => { window.print = () => { window.printed = true } }); await tap(button(pc, 'Print')); assert.ok(await pc.evaluate(() => window.printed))
   await tap(cell(pc, '2027-05-25').locator('.dn')); await pc.locator('.day-popup').waitFor() // the sheet leaves room under the page, on the screen only
-  for (const sheet of [[1056, 816], [816, 1056]]) await asPaper(pc, async () => { assert.deepEqual(await misfits(pc), []); assert.ok(await pc.locator('#root').isHidden()) }, sheet)
+  for (const sheet of [[1056, 816], [816, 1056]]) await asPaper(pc, async () => {
+    assert.deepEqual(await misfits(pc), []); assert.ok(await pc.locator('#root').isHidden())
+    await pc.waitForTimeout(100); assert.equal(await pc.locator('.day-popup').evaluate((el) => el.style.left), '', "it doesn't move while it's off the paper, so it's still a sheet afterwards")
+  }, sheet)
+  assert.equal((await pc.locator('.day-popup').boundingBox()).x, 0)
   if (BROWSER === 'chrome') assert.equal((await pdfPages(pc)).length, 1)
 })
 
