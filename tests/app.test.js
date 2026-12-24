@@ -919,6 +919,121 @@ test("waiting requests are listed in the bar, open on the calendar, and Save wai
   await cell(pd, '2027-02-10').locator('.dn').click(); await see(pd, 'JG has this day from a swap, so it stays with them.')
 })
 
+// ---------- Each person's days that month, and the counts in view (#74) ----------
+const row = async (page, who) => (await page.locator('.t tbody tr', { hasText: who }).locator('td').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')) // ['4 +2', '2 +1', …]
+const inPicker = async (page, who) => (await pick(page, who).innerText()).replace(/\s+/g, ' ')
+const popupBox = (page) => page.locator('.day-popup').boundingBox()
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const closePopup = async (page) => { await button(page, 'Close').click(); await page.locator('.day-popup').waitFor({ state: 'detached' }) }
+async function drag(page, x, y) { // by the heading, to where the pointer lets go
+  const h = await page.locator('.day-popup h2').first().boundingBox()
+  await page.mouse.move(h.x + 40, h.y + 8); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 }); await page.mouse.up()
+}
+
+test("while building, the blue numbers are each person's days that month, assigned ones included, in the counts and the picker (#74)", async () => {
+  const pc = await signIn('PC'); await build(pc, 'January 2027'); await see(pc, '10 of 32 days filled')
+  assert.deepEqual(await row(pc, 'SC'), ['4 +2', '2 +1', '3 +1', '13 +6'], 'before anything is filled in'); assert.deepEqual(await row(pc, 'JG'), ['1 +1', '1 +1', '1 +1', '4 +4'])
+  assert.deepEqual(await row(pc, 'TC'), ['4', '2', '2', '12'], 'no days in January, no blue number'); await see(pc, 'The blue number is how many of those days are in January, your draft included.'); await tour(pc, 'month counts 1 before')
+  await cell(pc, '2027-01-22').locator('.dn').click()
+  assert.match(await inPicker(pc, 'TC'), /0 days in Jan · 4 wkdy · 2 wknd · 12 total/); assert.match(await inPicker(pc, 'SC'), /\+6 days in Jan · Can't: /); await pick(pc, 'TC').click()
+  assert.deepEqual(await row(pc, 'TC'), ['5 +1', '3 +1', '2', '16 +4'], 'the Monday is MLK Day, and stays with SC') // Fri Jan 22 – Sun Jan 24, Thu Jan 28
+  // From one person to another: both change, and Undo puts both back.
+  await cell(pc, '2027-01-07').locator('.dn').click(); assert.match(await inPicker(pc, 'JG'), /\+4 days in Jan · /); assert.match(await inPicker(pc, 'TC'), /\+4 days in Jan · 5 wkdy · 3 wknd · 16 total/); await closePopup(pc)
+  await put(pc, '2027-01-07', 'PC', { just: true }); assert.deepEqual(await row(pc, 'JG'), ['0', '1 +1', '1 +1', '3 +3']); assert.deepEqual(await row(pc, 'PC'), ['1 +1', '0', '0', '1 +1'])
+  await button(pc, 'Undo').click(); assert.deepEqual(await row(pc, 'JG'), ['1 +1', '1 +1', '1 +1', '4 +4']); assert.deepEqual(await row(pc, 'PC'), ['0', '0', '0', '0'])
+  await put(pc, '2027-01-23', 'MW', { just: true }); assert.equal((await row(pc, 'MW'))[1], '1.33 +0.33', 'a third of a weekend')
+  await button(pc, 'Actual').click(); assert.equal(await pc.locator('.t .delta').count(), 0, 'Actual has none'); await button(pc, 'Anticipated').click()
+  await button(pc, 'Stop building').click(); assert.equal(await pc.locator('.t .delta').count(), 0)
+  // December goes on into January 2028: those days are in the month, and the line says which year they count in.
+  await build(pc, 'December 2027'); await see(pc, 'are in December, your draft included (with Sat Jan 1 – Sun Jan 2, Thu Jan 6, which count in 2028).')
+})
+
+test("while building, the pop-up stays off the counts for every day, at any computer width (#74)", async () => {
+  const pc = await signIn('PC'); await build(pc, 'January 2027')
+  const side = pc.locator('.side .card')
+  const days = ['03', '04', '05', '06', '07', '08', '09', '27', '28', '29', '30'].map((d) => `2027-01-${d}`)
+  for (const width of [1680, 1360, 1200]) {
+    await pc.setViewportSize({ width, height: 900 })
+    for (const d of days) {
+      await cell(pc, d).locator('.dn').click(); const box = await popupBox(pc)
+      assert.ok(!overlap(box, await side.boundingBox()), `${d} at ${width}`); assert.ok(!overlap(box, await cell(pc, d).boundingBox()), `${d} at ${width}: the day shows too`)
+      if (d === '2027-01-08' && width === 1360) await tour(pc, 'month counts 2 Friday')
+      await closePopup(pc)
+    }
+  }
+  await pc.setViewportSize({ width: 1000, height: 1300 }) // the counts are below the calendar here
+  for (const d of days) { await cell(pc, d).locator('.dn').click(); assert.ok(!overlap(await popupBox(pc), await side.boundingBox()), `${d} at 1000`); await closePopup(pc) }
+  // Not building: on the right, as before.
+  await pc.setViewportSize({ width: 1360, height: 900 }); await button(pc, 'Stop building').click()
+  await cell(pc, '2027-01-08').locator('.dn').click(); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x)
+  await drag(pc, 300, 300); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x, 'and it stays there')
+})
+
+test('the picker can be dragged by its heading, and stays there for the next days until Stop building (#74)', async () => {
+  await askAs('TC', 'no_call', '2027-02-09')
+  const pc = await signIn('PC'); await pc.setViewportSize({ width: 1360, height: 1200 }) // room for the longest list wherever it's put
+  await build(pc, 'February 2027'); const { width, height } = pc.viewportSize()
+  const usual = async (d) => { await cell(pc, d).locator('.dn').click(); const b = await popupBox(pc); await closePopup(pc); return b }
+  const near = (a, b, what) => assert.ok(Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2, `${what}: ${JSON.stringify([a, b])}`)
+  const wed = await usual('2027-02-03')
+  await cell(pc, '2027-02-02').locator('.dn').click(); await pc.locator('.day-popup h2').click(); await see(pc, 'Tuesday, Feb 2'); await closePopup(pc)
+  near(await usual('2027-02-03'), wed, 'a click on the heading moves nothing')
+
+  // Let go over another day: still open, same day, nobody picked.
+  await cell(pc, '2027-02-02').locator('.dn').click(); const over = await cell(pc, '2027-02-15').boundingBox(); await drag(pc, over.x + 60, over.y + 40)
+  await see(pc, 'Tuesday, Feb 2'); assert.equal(await cell(pc, '2027-02-02').getAttribute('aria-expanded'), 'true'); await see(pc, '6 of 28 days filled')
+  const put1 = await popupBox(pc); assert.ok(Math.abs(put1.x + 40 - over.x - 60) < 30, 'it followed the pointer'); await tour(pc, 'month counts 3 dragged')
+  // The next days open there, by click or straight from one to the next, and after a pick, a scroll, another page, and with a request.
+  await cell(pc, '2027-02-26').locator('.dn').click(); await see(pc, 'Friday, Feb 26'); near(await popupBox(pc), put1, 'the next day')
+  await pick(pc, 'MW').click(); await cell(pc, '2027-02-05').locator('.dn').click(); near(await popupBox(pc), put1, 'after a pick')
+  await pc.evaluate(() => window.scrollBy(0, 80)); near(await popupBox(pc), put1, 'when the page scrolls'); await closePopup(pc)
+  await tab(pc, 'Counts'); await tab(pc, 'Calendar'); near(await usual('2027-02-03'), put1, 'after a look at another page')
+  await pill(pc, 'Feb 9', 'TC no call').click(); await deciding(pc).waitFor(); near(await popupBox(pc), put1, 'a request, too'); await closePopup(pc)
+
+  // It can't leave the window, and letting go over someone's name picks nobody.
+  await cell(pc, '2027-02-02').locator('.dn').click()
+  for (const [x, y] of [[-200, -200], [width + 200, height + 200], [width + 200, -200], [-200, height + 200]]) {
+    await drag(pc, x, y); const b = await popupBox(pc); assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `inside the window: ${JSON.stringify(b)}`)
+  }
+  await drag(pc, 300, 100); const h = await pc.locator('.day-popup h2').first().boundingBox(); const name = await pick(pc, 'PD').boundingBox()
+  await pc.mouse.move(h.x + 40, h.y + 8); await pc.mouse.down(); await pc.mouse.move(name.x + 30, name.y + 20, { steps: 6 }); await pc.mouse.up()
+  await see(pc, 'Tuesday, Feb 2'); assert.match(await cell(pc, '2027-02-02').innerText(), /Open/); await closePopup(pc)
+
+  await button(pc, 'Stop building').click(); await build(pc, 'February 2027'); assert.ok(Math.abs((await usual('2027-02-03')).x - wed.x) < 2, 'back in its usual place')
+})
+
+test('building with the keyboard alone, without dragging: the picker is off the counts, and both numbers follow (#74)', async () => {
+  const pc = await signIn('PC'); await build(pc, 'January 2027')
+  await cell(pc, '2027-01-08').focus(); await pc.keyboard.press('Enter'); await see(pc, 'Friday, Jan 8')
+  assert.ok(!overlap(await popupBox(pc), await pc.locator('.side .card').boundingBox()))
+  const at = () => pc.evaluate(() => document.activeElement.matches('.pick') && document.activeElement.querySelector('b').textContent)
+  for (let i = 0; i < 10 && await at() !== 'PC'; i++) await pc.keyboard.press('Tab')
+  assert.equal(await at(), 'PC'); await pc.keyboard.press('Enter'); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  assert.deepEqual((await row(pc, 'PC')).at(-1), '5 +5'); assert.equal(await pc.evaluate(() => document.activeElement.dataset.day), '2027-01-08', 'back on the day')
+})
+
+test("the phone's build bar shows each person's days that month, whole at 390 and 360 px, and the picker stays a sheet (#74) (phone)", async () => {
+  for (const width of [PHONE, SMALL]) {
+    const pc = await signIn('PC', width); await build(pc, 'January 2027'); await see(pc, '10 of 32 filled')
+    const totals = async () => (await pc.locator('.strip-line').nth(1).locator(':scope > span').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))
+    assert.deepEqual(await totals(), ['Total', '4 +4', '6', '0', '11', '13 +6', '12']); assert.match(await strip(pc), /SC 13 total, 2 weekends, 6 days in January/)
+    await tour(pc, `month counts phone ${width} 1 before`)
+    await tap(pc.locator('.counts-strip')); assert.deepEqual((await row(pc, 'SC')).slice(0, 4), ['4 +2', '2 +1', '3 +1', '13 +6']); await tap(pc.locator('.counts-strip'))
+    await tap(cell(pc, '2027-01-22').locator('.dn')); assert.match(await inPicker(pc, 'TC'), /0 days in Jan · 4 wkdy/)
+    const box = (await onScreen(pc)).sheet; const { height } = pc.viewportSize(); await tour(pc, `month counts phone ${width} 2 Friday`)
+    if (!touch.has(pc)) await drag(pc, 100, 100)
+    const now = (await onScreen(pc)).sheet; assert.deepEqual([Math.round(now.left), Math.round(now.right), Math.round(now.bottom), now.top], [0, width, height, box.top], 'still across the bottom')
+    await tap(pick(pc, 'TC')); await see(pc, '14 of 32 filled'); assert.equal((await totals()).at(-1), '16 +4')
+    // Two digits in both, the widest it gets.
+    await db.query("insert into assignments (day, person_id, source) select d::date, id, 'committed' from people, generate_series('2027-03-01'::date, '2027-04-20', '1 day') d where initials = 'PC' on conflict do nothing")
+    await db.query("insert into month_drafts (person_id, month, days) select id, '2027-01-01', (select jsonb_object_agg(d::date::text, id) from generate_series('2027-01-19'::date, '2027-01-31', '1 day') d where d::date <> '2027-01-21') from people where initials = 'PC' on conflict (person_id, month) do update set days = excluded.days")
+    await refresh(pc); await build(pc, 'January 2027'); await see(pc, '22 of 32 filled'); assert.equal((await totals())[3], '63 +12')
+    assert.deepEqual(await pc.locator('.strip-line > span').evaluateAll((l) => l.filter((x) => x.scrollWidth > x.clientWidth || x.getBoundingClientRect().height > 20).map((x) => x.innerText)), [], `one line each, not cut off at ${width}`)
+    assert.equal(await sideways(pc), 0); await tour(pc, `month counts phone ${width} 3 widest`)
+    await db.query("delete from month_drafts"); await db.query("delete from assignments where day between '2027-03-01' and '2027-04-20'")
+  }
+})
+
 test('a phone screen can build a month without sideways scrolling, and call takers have no Build button (#32) (phone)', async () => {
   const jg = await signIn('JG'); await month(jg, 'February 2027')
   assert.equal(await jg.getByRole('button', { name: /^Build / }).count(), 0)

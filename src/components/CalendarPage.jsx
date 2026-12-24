@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { iso, monthGrid, monthName, phoneGrid, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
 import { daysGivenUp, waitingInMonth } from '../timeOff.js'
-import { countChanges, holderOf, monthDays, place, placedText, problemsIn, tidy, waitingOn } from '../build.js'
+import { countChanges, holderOf, monthCounts, monthDays, place, placedText, problemsIn, tidy, waitingOn } from '../build.js'
 import { RequestChip, StatusChip, Words } from './Chip.jsx'
 import CountsTable from './CountsTable.jsx'
 import DayPanel from './DayPanel.jsx'
@@ -34,12 +34,14 @@ function dayToOpen(data, r) {
 // only they can see, and Save shows the month to everyone.
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
-export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
+// `popupSpot` is a ref to where the pop-up was dragged to while building (#74), or null: see DayPopup.jsx.
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, popupSpot, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const phone = usePhone()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
   const [pending, setPending] = useState(null) // a request to open once its month is on screen: { day, requestId }
   const [scope, setScope] = useState('anticipated')
+  const countsCard = useRef(null) // while building, the pop-up stays off it (#74)
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
   // Asking for vacation (#40): { start, days, note, refused, sent }. `start` is the day it was asked from, `days` the ones
@@ -178,6 +180,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const countYear = view.y // the counts are always for the whole year of the month on screen (#66)
   const draftChanges = building ? countChanges(data, draft, countYear) : null
   const changes = scope === 'anticipated' ? draftChanges : null
+  const builtMonth = building ? { name: month, counts: monthCounts(data, draft, buildDays) } : null // each person's days in it (#74)
+  const nextYear = buildDays.filter((d) => Number(d.slice(0, 4)) > countYear) // the Dec 31 weekend's days in January
   const problemDays = building ? new Set(problemsIn(data, draft).map((p) => p.day)) : new Set()
   const myDraft = data.drafts[ym]
   const lastSave = data.monthSaves.filter((x) => x.month.startsWith(ym)).at(-1)
@@ -197,9 +201,9 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           <button className={scope === 'actual' ? 'on' : ''} aria-pressed={scope === 'actual'} onClick={() => setScope('actual')}>Actual</button>
         </div>
       </div>
-      <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} />
+      <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} builtMonth={scope === 'anticipated' ? builtMonth : null} />
       <p className="muted small">
-        {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? ', plus your draft: the small numbers show what it changes' : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
+        {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? `, plus your draft. The blue number is how many of those days are in ${month}, your draft included${nextYear.length ? ` (with ${dayList(nextYear)}, which ${nextYear.length === 1 ? 'counts' : 'count'} in ${countYear + 1})` : ''}` : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
       </p>
     </>
   )
@@ -229,7 +233,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       {building && (
         <BuildBar data={data} draft={draft} days={buildDays} waiting={waiting} monthLabel={monthName(view.y, view.m)} last={last}
           canUndo={undo.length > 0} busy={busy} error={buildMsg && !buildMsg.ok ? buildMsg.text : ''} draftState={draftState}
-          openRequest={openRequest} staleBy={staleBy} counts={counts} year={countYear} changes={draftChanges}
+          openRequest={openRequest} staleBy={staleBy} counts={counts} year={countYear} changes={draftChanges} builtMonth={builtMonth}
           onUndo={() => { const u = undo.at(-1); setUndo(undo.slice(0, -1)); setDraft(u.draft); setLast(u.last ? `Undone. ${u.last}` : 'Undone.'); keep(u.draft) }}
           onStartOver={() => change({}, 'Started over.')}
           onSave={saveMonth} onStop={stopBuilding} />
@@ -294,7 +298,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             })}
           </div>
           {building ? (
-            <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day. Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
+            <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day.{!phone && ' Drag the pop-up by its heading to move it.'} Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
           ) : <p className="muted small">Click any day to request call, no call or vacation, or to take back a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
         </section>
 
@@ -303,7 +307,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             <VacationCard data={data} days={vacation.days} firstNote={vacation.note} refused={vacation.refused} reload={reload}
               onSent={() => setVacation((v) => v && { ...v, sent: true })} onCancel={leaveVacation} />
           )}
-          <div className="card">
+          <div className="card" ref={countsCard}>
             {counts}
             <button className="link-btn strong" onClick={openCounts}>Full day-of-week breakdown →</button>
           </div>
@@ -311,9 +315,9 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       </div>
 
       {open && building && !open.requestId && (
-        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
+        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close} avoid={countsCard} spot={popupSpot}>
           <BuildPanel key={`${open.day} ${JSON.stringify(draft)}`} reload={reload} data={data} draft={draft} day={open.day} inMonth={inBuild.has(open.day)}
-            buildingYm={ym} year={countYear} preview={setPreview}
+            buildingYm={ym} year={countYear} builtMonth={builtMonth} preview={setPreview}
             onPick={(requestId) => setOpen({ ...open, requestId })}
             onClose={() => { close(); open.anchor.focus() }}
             onPlace={(fill, personId, kept) => {
@@ -325,7 +329,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
         </DayPopup>
       )}
       {open && !(building && !open.requestId) && (
-        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
+        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close} {...(building && { avoid: countsCard, spot: popupSpot })}>
           <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId}
             onPick={(requestId) => setOpen({ ...open, requestId })} next={toDecide(data)[0] ?? null}

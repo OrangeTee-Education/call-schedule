@@ -8,10 +8,10 @@ import { usePhone } from '../phone.js'
 // The bar above the calendar while a month is being built (#32): how far along it is, what still stops it being saved,
 // and Undo, Start over, Save and Stop. The draft is kept for you alone until you save.
 // On a phone (#11) only what still stops the month being saved stays above the calendar. The rest is in a bar that stays
-// at the bottom of the screen (PhoneBar). `counts` is the counts table with its switch, and `year` and `changes` are for
-// the short counts in that bar.
+// at the bottom of the screen (PhoneBar). `counts` is the counts table with its switch, and `year`, `changes` and
+// `builtMonth` are for the short counts in that bar.
 export default function BuildBar({ data, draft, days, waiting, monthLabel, last, canUndo, onUndo, onStartOver, onSave, onStop,
-  draftState, busy, error, openRequest, staleBy, counts, year, changes: countsMoved }) {
+  draftState, busy, error, openRequest, staleBy, counts, year, changes: countsMoved, builtMonth }) {
   const phone = usePhone()
   const [asking, setAsking] = useState(null) // 'save' or 'start over', while asking to make sure. On a phone, also what else is open in its bar
   const ini = (id) => data.peopleById[id]?.initials ?? '?'
@@ -88,7 +88,7 @@ export default function BuildBar({ data, draft, days, waiting, monthLabel, last,
         {waiting.length > 0 && <WaitingFold title={waiting.length === 1 ? decideFirst : `Decide ${waiting.length} requests before you can save`} requests={waiting} data={data} openRequest={openRequest} />}
         {cantSave}
         <PhoneBar panel={panels[asking]} setAsking={setAsking} error={error} draftState={draftState}>
-          <CountsStrip data={data} year={year} changes={countsMoved} open={asking === 'counts'} onClick={() => setAsking(asking === 'counts' ? null : 'counts')} />
+          <CountsStrip data={data} year={year} changes={countsMoved} builtMonth={builtMonth} open={asking === 'counts'} onClick={() => setAsking(asking === 'counts' ? null : 'counts')} />
           <div className="bar-row">
             <button className="btn progress" aria-expanded={asking === 'open'} onClick={() => setAsking(asking === 'open' ? null : 'open')}>
               <span role="status">{filled} of {days.length} filled</span></button>
