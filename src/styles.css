@@ -291,7 +291,14 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 /* the phone layout (#11): the same calendar with smaller boxes. "screen", so it never ends up on paper (#12). Same width as
    PHONE in phone.js. Last in the file, so it comes after what it changes. */
 @media screen and (max-width: 840px) {
-  .topbar { padding: 6px 12px; }
+  .topbar { position: relative; padding: 6px 8px 6px 12px; }
+  .menu-btn { display: inline-flex; align-items: center; }
+  .menu-backdrop { position: fixed; inset: 0; z-index: 17; }
+  .phone-menu { position: absolute; z-index: 18; top: calc(100% - 2px); right: 8px; width: min(300px, calc(100% - 16px)); padding: 6px; background: #fff; border: 2px solid var(--accent); border-radius: 12px; box-shadow: 0 10px 30px rgba(20, 30, 50, .22); }
+  .phone-menu .nav { flex-direction: column; gap: 0; }
+  .phone-menu .nav-link { min-height: 48px; padding: 0 12px; border-bottom: 0; border-radius: 8px; font-size: 16px; text-align: left; color: var(--ink); }
+  .phone-menu .nav-link.active { background: #eef4fc; color: var(--accent-dark); font-weight: 700; }
+  .phone-menu .whoami { margin-top: 6px; padding: 6px 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
   .main { padding: 10px 8px 32px; }
   .stack { gap: 10px; }
 
@@ -333,5 +340,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .link-btn, .seg button, .main input:not([type=radio], [type=checkbox]), .main select { min-height: 44px; }
   .main input:not([type=radio], [type=checkbox]), .main select, .main textarea { font-size: 16px; }
   .seg button { padding: 6px 12px; }
+  .radios label, .checks label { min-height: 44px; }
+  .radios input, .checks input { flex: none; }
   .chip-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
 }
