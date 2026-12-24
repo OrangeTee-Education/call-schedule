@@ -1030,7 +1030,7 @@ test('styles.css and the app agree on what a phone is, and none of it is for pap
 test('a busy month fits a 390 and a 360 px screen with no tag cut off, and starts in the top half of the screen (#11) (phone)', async () => {
   await busyFebruary()
   for (const width of [PHONE, SMALL]) {
-    const pc = await signIn('PC', width); await fits(pc, `December at ${width}`)
+    const pc = await signIn('PC', width); await fits(pc, `December at ${width}`); await whole(pc, `phone ${width} December`)
     await month(pc, 'February 2027'); await pc.evaluate(() => document.fonts.ready); await fits(pc, `February at ${width}`)
     assert.match(await cell(pc, '2027-02-09').innerText(), /PD\s+no call/); assert.match(await cell(pc, '2027-02-26').innerText(), /JG\s+call/); assert.match(await cell(pc, '2027-02-24').innerText(), /SC\s+vac/)
     assert.match(await cell(pc, '2027-02-23').innerText(), /Vac\s+(TC, MW|MW, TC)/); assert.match(await cell(pc, '2027-02-15').innerText(), /Holiday/)
@@ -1038,7 +1038,7 @@ test('a busy month fits a 390 and a 360 px screen with no tag cut off, and start
     const todo = button(pc, '5 requests to decide'); assert.equal(await pc.locator('.todo .waiting').count(), 0); assert.deepEqual(await short(pc, '.main'), [])
     await whole(pc, `phone ${width} February`)
     await tap(todo); await pc.locator('.todo .waiting li').nth(4).waitFor(); assert.deepEqual(await short(pc, '.todo'), []); await tap(todo)
-    await build(pc, 'February 2027'); await fits(pc, `building at ${width}`); assert.ok(await top(pc) < 332, `building: starts ${await top(pc)} px down`)
+    await build(pc, 'February 2027'); await fits(pc, `building at ${width}`); assert.ok(await top(pc) < 332, `building: starts ${await top(pc)} px down`); await tour(pc, `phone ${width} building February`)
     await month(pc, 'July 2027'); await fits(pc, `July at ${width}`); await month(pc, 'November 2027'); await fits(pc, `building November at ${width}`)
     await tap(cell(pc, '2027-11-25').locator('.dn')); await pc.locator('.day-popup').getByText('Thanksgiving').waitFor(); await tap(button(pc, 'Close')) // the day's sheet gives the name
     const jg = await signIn('JG', width); await startVacation(jg, '2027-04-12'); await tap(cell(jg, '2027-04-16').locator('.dn')); await cell(jg, '2027-04-17').getByText('Blocked').waitFor(); await fits(jg, `asking for vacation at ${width}`)
