@@ -903,8 +903,8 @@ test('building February (#32): a Friday fills its package, the counts follow eac
   await pick(pc, 'TC').click(); await see(pc, 'TC: Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4.')
   for (const d of ['2027-02-22', '2027-02-26', '2027-02-27', '2027-02-28', '2027-03-04']) assert.match(await cell(pc, d).getAttribute('aria-label'), /on call TC in your draft/, d)
   await see(pc, '11 of 28 days filled')
-  assert.equal(await tc().locator('td').last().innerText(), `${Number(before) + 5}\n+5`, 'total goes up 5, and says so')
-  assert.match(await tc().locator('td').nth(1).innerText(), /\+1/, 'one weekend')
+  assert.deepEqual((await row(pc, 'TC')).at(-1), `${before} +5 = ${Number(before) + 5}`, 'total goes up 5, and shows the addition')
+  assert.equal((await row(pc, 'TC'))[1], '2 +1 = 3', 'one weekend')
 
   // Clicking the same weekend again moves the whole package; Undo puts it back.
   await put(pc, '2027-02-27', 'MW'); assert.match(await cell(pc, '2027-03-04').getAttribute('aria-label'), /on call MW/)
@@ -974,7 +974,15 @@ test("waiting requests are listed in the bar, open on the calendar, and Save wai
 })
 
 // ---------- Each person's days that month, and the counts in view (#74) ----------
-const row = async (page, who) => (await page.locator('.t tbody tr', { hasText: who }).locator('td').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')) // ['4 +2', '2 +1', …]
+// A row of the counts: ['4', '2 +2 = 4', …]. Wherever there's a blue number, the top two have to add up to the bold one.
+const row = async (page, who) => {
+  const cells = await page.locator('.t tbody tr', { hasText: who }).locator('td').evaluateAll((l) => l.map((td) => [...td.querySelectorAll('.adding > span, :scope > span:not(.adding, .sr)')].map((x) => x.textContent)))
+  return cells.map((c) => {
+    if (c.length === 1) return c[0]
+    assert.equal(c.length, 3); assert.ok(Math.abs(Number(c[0]) + Number(c[1]) - Number(c[2])) < 0.001, `${who}: ${c}`); assert.ok(Number(c[0]) >= 0, `${who}: ${c}`)
+    return `${c[0]} ${c[1]} = ${c[2]}`
+  })
+}
 const inPicker = async (page, who) => (await pick(page, who).innerText()).replace(/\s+/g, ' ')
 const popupBox = (page) => page.locator('.day-popup').boundingBox()
 const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -984,26 +992,30 @@ async function drag(page, x, y) { // by the heading, to where the pointer lets g
   await page.mouse.move(h.x + 40, h.y + 8); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 }); await page.mouse.up()
 }
 
-test("while building, the blue numbers are each person's days that month, assigned ones included, in the counts and the picker (#74)", async () => {
+test("while building, the blue numbers are each person's days that month, assigned ones included, in the counts and the picker, and every addition adds up (#74)", async () => {
   const pc = await signIn('PC'); await build(pc, 'January 2027'); await see(pc, '10 of 32 days filled')
-  assert.deepEqual(await row(pc, 'SC'), ['4 +2', '2 +1', '3 +1', '13 +6'], 'before anything is filled in'); assert.deepEqual(await row(pc, 'JG'), ['1 +1', '1 +1', '1 +1', '4 +4'])
-  assert.deepEqual(await row(pc, 'TC'), ['4', '2', '2', '12'], 'no days in January, no blue number'); await see(pc, 'The blue number is how many of those days are in January, your draft included.'); await tour(pc, 'month counts 1 before')
+  assert.deepEqual(await row(pc, 'SC'), ['2 +2 = 4', '1 +1 = 2', '2 +1 = 3', '7 +6 = 13'], 'before anything is filled in'); assert.deepEqual(await row(pc, 'JG'), ['0 +1 = 1', '0 +1 = 1', '0 +1 = 1', '0 +4 = 4'])
+  assert.deepEqual(await row(pc, 'TC'), ['4', '2', '2', '12'], 'no days in January, no blue number'); await see(pc, 'The blue number is how many of those days are in January, your draft included, and above it is the rest of 2027.'); await tour(pc, 'month counts 1 before')
   await cell(pc, '2027-01-22').locator('.dn').click()
-  assert.match(await inPicker(pc, 'TC'), /0 days in Jan · 4 wkdy · 2 wknd · 12 total/); assert.match(await inPicker(pc, 'SC'), /\+6 days in Jan · Can't: /); await pick(pc, 'TC').click()
-  assert.deepEqual(await row(pc, 'TC'), ['5 +1', '3 +1', '2', '16 +4'], 'the Monday is MLK Day, and stays with SC') // Fri Jan 22 – Sun Jan 24, Thu Jan 28
+  assert.match(await inPicker(pc, 'TC'), /12 total \(0 days in Jan\) · 4 wkdy · 2 wknd/); assert.match(await inPicker(pc, 'SC'), /^SC 6 days in Jan · Can't: /); await pick(pc, 'TC').click()
+  assert.deepEqual(await row(pc, 'TC'), ['4 +1 = 5', '2 +1 = 3', '2', '12 +4 = 16'], 'the Monday is MLK Day, and stays with SC') // Fri Jan 22 – Sun Jan 24, Thu Jan 28
   // From one person to another: both change, and Undo puts both back.
-  await cell(pc, '2027-01-07').locator('.dn').click(); assert.match(await inPicker(pc, 'JG'), /\+4 days in Jan · /); assert.match(await inPicker(pc, 'TC'), /\+4 days in Jan · 5 wkdy · 3 wknd · 16 total/); await closePopup(pc)
-  await put(pc, '2027-01-07', 'PC', { just: true }); assert.deepEqual(await row(pc, 'JG'), ['0', '1 +1', '1 +1', '3 +3']); assert.deepEqual(await row(pc, 'PC'), ['1 +1', '0', '0', '1 +1'])
-  await button(pc, 'Undo').click(); assert.deepEqual(await row(pc, 'JG'), ['1 +1', '1 +1', '1 +1', '4 +4']); assert.deepEqual(await row(pc, 'PC'), ['0', '0', '0', '0'])
-  await put(pc, '2027-01-23', 'MW', { just: true }); assert.equal((await row(pc, 'MW'))[1], '1.33 +0.33', 'a third of a weekend')
+  await cell(pc, '2027-01-07').locator('.dn').click(); assert.match(await inPicker(pc, 'JG'), /^JG 4 days in Jan · On it now/); assert.match(await inPicker(pc, 'TC'), /16 total \(4 days in Jan\) · 5 wkdy · 3 wknd/); await closePopup(pc)
+  await put(pc, '2027-01-07', 'PC', { just: true }); assert.deepEqual(await row(pc, 'JG'), ['0', '0 +1 = 1', '0 +1 = 1', '0 +3 = 3']); assert.deepEqual(await row(pc, 'PC'), ['0 +1 = 1', '0', '0', '0 +1 = 1'])
+  await button(pc, 'Undo').click(); assert.deepEqual(await row(pc, 'JG'), ['0 +1 = 1', '0 +1 = 1', '0 +1 = 1', '0 +4 = 4']); assert.deepEqual(await row(pc, 'PC'), ['0', '0', '0', '0'])
+  await put(pc, '2027-01-23', 'MW', { just: true }); assert.equal((await row(pc, 'MW'))[1], '1 +0.33 = 1.33', 'a third of a weekend')
   await button(pc, 'Actual').click(); assert.equal(await pc.locator('.t .delta').count(), 0, 'Actual has none'); await button(pc, 'Anticipated').click()
   await button(pc, 'Stop building').click(); assert.equal(await pc.locator('.t .delta').count(), 0)
-  // December goes on into January 2028: those days are in the month, and the line says which year they count in.
-  await build(pc, 'December 2027'); await see(pc, 'are in December, your draft included (with Sat Jan 1 – Sun Jan 2, Thu Jan 6, which count in 2028).')
+  // December goes on into January 2028: those days are built with it, and the line says which year they count in.
+  // They aren't in the 2027 counts, so the blue number leaves them out too. PC gets Mon Dec 27, Fri Dec 31 – Sun Jan 2 and Thu Jan 6.
+  await build(pc, 'December 2027'); await see(pc, 'are in December, your draft included, and above it is the rest of 2027. Sat Jan 1 – Sun Jan 2, Thu Jan 6 count in 2028, so not here.')
+  await put(pc, '2027-12-31', 'PC'); assert.deepEqual(await row(pc, 'PC'), ['0 +1 = 1', '0', '0 +1 = 1', '0 +2 = 2'], 'two of the five days are in 2027')
 })
 
 test("while building, the pop-up opens beside every day and off the counts, at any computer width (#74)", async () => {
-  const pc = await signIn('PC'); await build(pc, 'January 2027')
+  // Everyone has a day in January, so every row is an addition and the counts are as tall as they get.
+  await db.query("insert into month_drafts (person_id, month, days) select id, '2027-01-01', (select jsonb_object_agg(d, p.id) from (values ('2027-01-05', 'MW'), ('2027-01-13', 'PC'), ('2027-01-19', 'TC'), ('2027-01-26', 'PD')) v(d, who) join people p on p.initials = v.who) from people where initials = 'PC'")
+  const pc = await signIn('PC'); await build(pc, 'January 2027'); await see(pc, '14 of 32 days filled'); assert.equal(await pc.locator('.t .delta').count(), 16)
   const card = pc.locator('.side .card')
   const days = ['03', '04', '05', '06', '07', '08', '09', '27', '28', '29', '30'].map((d) => `2027-01-${d}`)
   for (const width of [1680, 1360, 1200]) {
@@ -1067,25 +1079,25 @@ test('building with the keyboard alone, without dragging: the picker is off the 
   const at = () => pc.evaluate(() => document.activeElement.matches('.pick') && document.activeElement.querySelector('b').textContent)
   for (let i = 0; i < 10 && await at() !== 'PC'; i++) await pc.keyboard.press('Tab')
   assert.equal(await at(), 'PC'); await pc.keyboard.press('Enter'); await pc.locator('.day-popup').waitFor({ state: 'detached' })
-  assert.deepEqual((await row(pc, 'PC')).at(-1), '5 +5'); assert.equal(await pc.evaluate(() => document.activeElement.dataset.day), '2027-01-08', 'back on the day')
+  assert.deepEqual((await row(pc, 'PC')).at(-1), '0 +5 = 5'); assert.equal(await pc.evaluate(() => document.activeElement.dataset.day), '2027-01-08', 'back on the day')
 })
 
 test("the phone's build bar shows each person's days that month, whole at 390 and 360 px, and the picker stays a sheet (#74) (phone)", async () => {
   for (const width of [PHONE, SMALL]) {
     const pc = await signIn('PC', width); await build(pc, 'January 2027'); await see(pc, '10 of 32 filled')
-    const totals = async () => (await pc.locator('.strip-line').nth(1).locator(':scope > span').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))
-    assert.deepEqual(await totals(), ['Total', '4 +4', '6', '0', '11', '13 +6', '12']); assert.match(await strip(pc), /SC 13 total, 2 weekends, 6 days in January/)
+    const lines = async () => (await pc.locator('.strip-line').evaluateAll((l) => l.map((x) => [...x.children].map((y) => y.textContent)))).slice(1, 4)
+    assert.deepEqual(await lines(), [['Other', '0', '6', '0', '11', '7', '12'], ['+ Jan', '+4', '', '', '', '+6', ''], ['Total', '4', '6', '0', '11', '13', '12']]); assert.match(await strip(pc), /SC 13 total, 2 weekends, 6 days in January/)
     await tour(pc, `month counts phone ${width} 1 before`)
-    await tap(pc.locator('.counts-strip')); assert.deepEqual((await row(pc, 'SC')).slice(0, 4), ['4 +2', '2 +1', '3 +1', '13 +6']); await tap(pc.locator('.counts-strip'))
-    await tap(cell(pc, '2027-01-22').locator('.dn')); assert.match(await inPicker(pc, 'TC'), /0 days in Jan · 4 wkdy/)
+    await tap(pc.locator('.counts-strip')); assert.deepEqual((await row(pc, 'SC')).slice(0, 4), ['2 +2 = 4', '1 +1 = 2', '2 +1 = 3', '7 +6 = 13']); await tap(pc.locator('.counts-strip'))
+    await tap(cell(pc, '2027-01-22').locator('.dn')); assert.match(await inPicker(pc, 'TC'), /12 total \(0 days in Jan\) · 4 wkdy/)
     const box = (await onScreen(pc)).sheet; const { height } = pc.viewportSize(); await tour(pc, `month counts phone ${width} 2 Friday`)
     if (!touch.has(pc)) await drag(pc, 100, 100)
     const now = (await onScreen(pc)).sheet; assert.deepEqual([Math.round(now.left), Math.round(now.right), Math.round(now.bottom), now.top], [0, width, height, box.top], 'still across the bottom')
-    await tap(pick(pc, 'TC')); await see(pc, '14 of 32 filled'); assert.equal((await totals()).at(-1), '16 +4')
+    await tap(pick(pc, 'TC')); await see(pc, '14 of 32 filled'); assert.deepEqual((await lines()).map((l) => l.at(-1)), ['12', '+4', '16'])
     // Two digits in both, the widest it gets.
     await db.query("insert into assignments (day, person_id, source) select d::date, id, 'committed' from people, generate_series('2027-03-01'::date, '2027-04-20', '1 day') d where initials = 'PC' on conflict do nothing")
     await db.query("insert into month_drafts (person_id, month, days) select id, '2027-01-01', (select jsonb_object_agg(d::date::text, id) from generate_series('2027-01-19'::date, '2027-01-31', '1 day') d where d::date <> '2027-01-21') from people where initials = 'PC' on conflict (person_id, month) do update set days = excluded.days")
-    await refresh(pc); await build(pc, 'January 2027'); await see(pc, '22 of 32 filled'); assert.equal((await totals())[3], '63 +12')
+    await refresh(pc); await build(pc, 'January 2027'); await see(pc, '22 of 32 filled'); assert.deepEqual((await lines()).map((l) => l[3]), ['51', '+12', '63'])
     assert.deepEqual(await pc.locator('.strip-line > span').evaluateAll((l) => l.filter((x) => x.scrollWidth > x.clientWidth || x.getBoundingClientRect().height > 20).map((x) => x.innerText)), [], `one line each, not cut off at ${width}`)
     assert.equal(await sideways(pc), 0); await tour(pc, `month counts phone ${width} 3 widest`)
     await db.query("delete from month_drafts"); await db.query("delete from assignments where day between '2027-03-01' and '2027-04-20'")
@@ -1332,7 +1344,7 @@ test('building on a phone: a bar stays at the bottom with the counts, how far al
   await put(pc, '2027-02-26', 'TC'); await see(pc, '11 of 28 filled'); assert.match(await strip(pc), /TC 17 total, 3 weekends/); await clear('after a sheet has closed'); await tour(pc, 'phone build bar')
 
   await tap(pc.locator('.counts-strip')); const panel = pc.locator('.bar-panel'); await panel.getByRole('button', { name: 'Actual' }).waitFor(); assert.deepEqual(await short(pc, '.phone-bar'), [])
-  assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /17\s*\+5/); await tap(button(panel, 'Actual')); assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /0$/)
+  assert.deepEqual((await row(pc, 'TC')).slice(0, 4), ['4 +2 = 6', '2 +1 = 3', '2', '12 +5 = 17']); await tap(button(panel, 'Actual')); assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /0$/)
   await tour(pc, 'phone build bar counts'); assert.match(await strip(pc), /TC 17 total/, 'the bar always counts the draft'); await tap(pc.locator('.counts-strip')); await panel.waitFor({ state: 'detached' })
   await tap(pc.locator('.bar-row .progress')); assert.match(await panel.innerText(), /Still open: Mon Feb 1 – Wed Feb 3, .*Tue Feb 23/); await pc.keyboard.press('Escape'); await panel.waitFor({ state: 'detached' })
 
