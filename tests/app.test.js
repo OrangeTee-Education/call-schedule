@@ -1755,6 +1755,71 @@ test("the practice copy's Emails button shows every email the app would have sen
   } finally { address = testSite; await practice.close() }
 })
 
+// ---------- The calendar feed for phones (#10) ----------
+const linkCard = (page) => page.getByRole('region', { name: 'Calendar on your phone' })
+const linkIn = (page) => linkCard(page).getByLabel('Your calendar link').inputValue()
+const NOTICE = 'This calendar link was turned off. Get a new one in Settings.'
+// What a phone gets from a link: the words of each entry, from the real function.
+const phoneGets = async (link) => { const res = await fetch(link); assert.equal(res.status, 200); return [...(await res.text()).matchAll(/SUMMARY:(.*)\r/g)].map((m) => m[1]) }
+
+test('Settings: make your calendar link, copy it, and reset it, which asks first; the old link then shows only the notice (#10)', async () => {
+  const jg = await openApp('JG'); const asked = []; jg.on('request', (r) => { if (/calendar/.test(r.url())) asked.push(r.url().split('/').pop()) })
+  await jg.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { if (window.noCopying) throw new Error('no'); window.copied = t } } })); await jg.reload()
+  await enterPassword(jg, 'JG'); await jg.waitForSelector('.topbar'); assert.deepEqual(asked.filter((a) => a === 'my_calendar_link'), [], 'only Settings asks for it')
+  await tab(jg, 'Settings'); await button(jg, 'Make my link').waitFor(); await snapFeed(jg, 'no link yet')
+  assert.equal((await db.query('select 1 from calendar_links')).rows.length, 0, 'looking makes nothing')
+  await button(jg, 'Make my link').click(); await see(jg, 'Your link is ready.')
+  const old = await linkIn(jg); assert.match(old, new RegExp(`^${supabase.url}/functions/v1/calendar/[0-9a-f]{64}\\.ics$`))
+  await button(jg, 'Copy').click(); await see(jg, 'Copied.'); assert.equal(await jg.evaluate(() => window.copied), old)
+  await jg.evaluate(() => { window.noCopying = true }); await button(jg, 'Copy').click(); await see(jg, "This browser won't copy it for you"); assert.equal(await jg.evaluate(() => { const b = document.activeElement; return b.value.slice(b.selectionStart, b.selectionEnd) }), old)
+  await see(jg, 'Changes can take a day or more to show. For the next two days, trust the Call Schedule.')
+  for (const app of ['iPhone', 'Google Calendar', 'Outlook']) await jg.getByText(`Add it to ${app}`).click()
+  await see(jg, 'Add Subscription Calendar'); await see(jg, 'From URL'); await see(jg, 'Subscribe from web'); await snapFeed(jg, 'link and steps')
+  const days = await phoneGets(old); assert.ok(days.length > 0 && days.every((d) => d === 'On call'))
+
+  await button(jg, 'Reset my link').click(); await button(jg, 'Keep it').click(); assert.equal(await linkIn(jg), old)
+  await button(jg, 'Reset my link').click(); await see(jg, 'The old one stops showing your days'); await snapFeed(jg, 'reset asks first')
+  await button(jg, 'Reset it').click(); await see(jg, 'This is your new link.')
+  const now = await linkIn(jg); assert.notEqual(now, old); assert.deepEqual(await phoneGets(old), [NOTICE]); assert.deepEqual(await phoneGets(now), days)
+  await refresh(jg); await tab(jg, 'Settings'); await linkCard(jg).getByLabel('Your calendar link').waitFor(); assert.equal(await linkIn(jg), now, 'and it is still there next time')
+})
+const snapFeed = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}calendar feed - ${name}.png`, fullPage: true, animations: 'disabled' }) }
+
+test("someone whose last day has passed sees that their calendar link is off, and can't make one (#10)", async () => {
+  await db.exec("update people set active_to = '2026-12-15' where initials = 'TC'; update people set active_to = '2026-12-16' where initials = 'SC'")
+  const tc = await signIn('TC'); await tab(tc, 'Settings'); await see(tc, 'Your last day on the schedule was Tue Dec 15, so your calendar link is off.'); assert.equal(await button(tc, 'Make my link').count(), 0)
+  const sc = await signIn('SC'); await tab(sc, 'Settings'); await button(sc, 'Make my link').click(); await see(sc, 'Your link is ready.')
+})
+
+test('the calendar link on a phone: make it, copy it and reset it at 390 and 360 px (#10) (phone)', async () => {
+  for (const [who, width] of [['JG', PHONE], ['SC', SMALL]]) {
+    const page = await signIn(who, width); await tab(page, 'Settings'); await tap(button(page, 'Make my link')); await see(page, 'Your link is ready.')
+    for (const app of ['iPhone', 'Google Calendar', 'Outlook']) await tap(page.getByText(`Add it to ${app}`))
+    const fits = async () => { assert.equal(await sideways(page), 0); assert.deepEqual(await short(page, '.main'), []); const card = await linkCard(page).boundingBox(); assert.ok(card.x >= 0 && card.x + card.width <= width) }
+    await fits(); await snapFeed(page, `phone ${width}`)
+    const old = await linkIn(page); await tap(button(page, 'Reset my link')); await see(page, 'Reset your link?'); await fits(); await snapFeed(page, `phone ${width} reset`)
+    await tap(button(page, 'Reset it')); await see(page, 'This is your new link.'); assert.notEqual(await linkIn(page), old); assert.deepEqual(await phoneGets(old), [NOTICE])
+  }
+})
+
+test("the practice copy's Phone calendar shows what each person's phone would get, and follows a change by itself (#10)", async () => {
+  process.env.VITE_PRACTICE = '1'
+  const practice = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
+  delete process.env.VITE_PRACTICE
+  await practice.listen()
+  const testSite = address; address = `http://127.0.0.1:${practice.httpServer.address().port}`
+  try {
+    const jg = await openApp('JG'); await button(jg, 'JG').click(); await jg.waitForSelector('.topbar'); await tab(jg, 'Settings'); await button(jg, 'Make my link').click(); await see(jg, 'Your link is ready.'); const link = await linkIn(jg)
+    await button(jg, 'Phone calendar').click(); const phone = (who) => jg.getByRole('region', { name: `${who}'s phone` })
+    await phone('TC').waitFor(); assert.equal(await jg.locator('.phones section').count(), 6)
+    await phone('SC').getByText('Fri Feb 12, 2027 On call').waitFor(); await phone('SC').getByText('No link yet.').waitFor(); assert.equal(await phone('JG').getByText('No link yet.').count(), 0)
+    assert.deepEqual((await db.query('select secret from calendar_links')).rows.map((r) => link.includes(r.secret)), [true], 'looking makes no links')
+    await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
+    await phone('JG').getByText('Tue Apr 20, 2027 Asked: call').waitFor(); assert.equal(await phone('SC').getByText('Apr 20').count(), 0) // nobody pressed anything
+    await snapFeed(jg, 'practice')
+  } finally { address = testSite; await practice.close() }
+})
+
 // ---------- Reminder emails (#7) ----------
 test("the link in a reminder opens its month, after signing in and while the app is open; a bad one opens the current month (#7) (phone)", async () => {
   const jg = await openApp('JG', PHONE, '/#month=2027-02'); await enterPassword(jg, 'JG'); await jg.waitForSelector('.topbar')

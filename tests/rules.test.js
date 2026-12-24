@@ -6,12 +6,15 @@ import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
 import { openSendEmail } from './support/send-email.js'
+import { openCalendar } from './support/calendar.js'
 import { blockedWeekendDays, dayCredit, dayList, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
 import { emailLook } from '../src/emailLook.js'
 import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
 import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
+import { daysGivenUp } from '../src/timeOff.js'
+import ICAL from 'ical.js' // a calendar reader that isn't ours, the one Thunderbird uses
 
 let db, user, person
 before(async () => {
@@ -1808,6 +1811,154 @@ Requests for February stay open until the end of today. Anything new still email
   })
 })
 
+describe('The calendar feed for phones (#10)', () => {
+  const NOTICE = 'This calendar link was turned off. Get a new one in Settings.'
+  let calendar
+  before(async () => { calendar = await openCalendar(db) })
+  const link = (who) => as(who, 'my_calendar_link', { p_make: true })
+  const at = (secret) => `http://supabase.test/calendar/${secret}.ics`
+  // What a calendar app gets from a link, read by a real calendar reader: ['2027-04-24 On call', ...], in order.
+  const read = async (secret) => {
+    const res = await calendar(at(secret)); assert.equal(res.status, 200)
+    return new ICAL.Component(ICAL.parse(await res.text())).getAllSubcomponents('vevent').map((e) => new ICAL.Event(e)).map((e) => `${e.startDate} ${e.summary}`)
+  }
+  const feed = async (who) => read(await link(who))
+  const has = async (who, day) => (await feed(who)).filter((e) => e.startsWith(day)).map((e) => e.slice(11))
+
+  // Something of every kind, for several people: used by the first two checks.
+  async function busyYear() {
+    await approve('PC', await request('JG', 'call', '2027-04-24')); await request('SC', 'call', '2027-05-15')
+    await approve('PD', await request('TC', 'vacation', '2027-04-12', '2027-04-16')); await request('TC', 'vacation', '2027-07-06', '2027-07-07')
+    await approve('PC', await request('SC', 'no_call', '2027-04-20')); await request('PD', 'no_call', '2027-04-21')
+    await withdraw('JG', await request('JG', 'call', '2027-03-10')); await deny('PC', await request('JG', 'call', '2027-03-16'))
+    await withdraw('MW', await request('MW', 'vacation', '2027-08-04').then(async (id) => { await approve('PC', id); return id }))
+    await swap('JG', 'TC', ['2027-04-25']); await request('PC', 'vacation', '2027-09-14')
+    await as('PC', 'save_draft', { p_month: '2027-02-01', p_days: { '2027-02-02': person.PC } })
+  }
+  test('it matches the app for all six people: who is on call, who is on vacation, and the red tags that are waiting', async () => {
+    await busyYear() // and the rest of 2026 is in there too, days that have passed included
+    // The same lists the calendar draws from (src/App.jsx, CalendarPage.jsx).
+    const assignments = Object.fromEntries((await rows('select day::text, person_id, source, request_id from assignments')).map((a) => [a.day, a]))
+    const unavailable = await rows('select day::text, person_id, reason, request_id from unavailable_days')
+    const requests = await rows('select id, person_id, type, status, days::text[] as days from requests')
+    const seen = new Set()
+    for (const who of Object.keys(person)) {
+      const mine = (x) => x.person_id === person[who]
+      const app = [
+        ...Object.values(assignments).filter(mine).map((a) => `${a.day} On call`),
+        ...unavailable.filter((u) => mine(u) && u.reason === 'vacation').map((u) => `${u.day} Vacation`),
+        ...requests.filter((r) => mine(r) && r.status === 'pending' && r.type !== 'no_call')
+          .flatMap((r) => r.days.filter((d) => !daysGivenUp({ assignments, unavailable }, r).includes(d)).map((d) => `${d} Asked: ${r.type}`)),
+      ].filter((e) => e >= '2026-12-16').sort()
+      assert.deepEqual((await feed(who)).sort(), app, who); assert.ok(app.length > 0, who)
+      for (const e of app) seen.add(e.slice(11))
+    }
+    assert.deepEqual([...seen].sort(), ['Asked: call', 'Asked: vacation', 'On call', 'Vacation'], 'every kind was in it')
+  })
+  test('each entry is one whole day marked free, with nothing in the file but the date and the words', async () => {
+    await busyYear(); await db.exec("update requests set note = 'Family trip', decision_note = 'Enjoy'; update people set full_name = 'Robin B'")
+    const allowed = ['uid', 'dtstamp', 'dtstart', 'dtend', 'summary', 'transp', 'x-microsoft-cdo-busystatus']
+    for (const who of Object.keys(person)) {
+      const res = await calendar(at(await link(who))); const text = await res.text()
+      assert.equal(res.headers.get('content-type'), 'text/calendar; charset=utf-8'); assert.match(res.headers.get('cache-control'), /no-store/)
+      assert.doesNotMatch(text, /Family|Enjoy|Robin|@test|\b(TC|SC|JG|PC|PD|MW)\b|[0-9a-f]{8}-/); assert.doesNotMatch(text, /[^\r]\n/, 'lines end the way calendar files should')
+      for (const line of text.split('\r\n')) assert.ok(line.length <= 75, line)
+      const events = new ICAL.Component(ICAL.parse(text)).getAllSubcomponents('vevent')
+      assert.equal(new Set(events.map((e) => e.getFirstPropertyValue('uid'))).size, events.length, 'no two entries share an id')
+      for (const e of events) {
+        assert.deepEqual(e.getAllProperties().map((p) => p.name), allowed); assert.equal(e.getFirstPropertyValue('transp'), 'TRANSPARENT')
+        const { startDate, duration } = new ICAL.Event(e); assert.ok(startDate.isDate); assert.equal(duration.toSeconds(), 86400)
+      }
+    }
+  })
+  test('a request from asking to approved to released: asked, on call before the month is saved, on call until it is released, then gone', async () => {
+    const id = await request('JG', 'call', '2027-04-20'); assert.deepEqual(await has('JG', '2027-04-20'), ['Asked: call'])
+    await approve('PC', id); assert.deepEqual(await has('JG', '2027-04-20'), ['On call'])
+    await withdraw('JG', id); assert.deepEqual(await has('JG', '2027-04-20'), ['On call'], 'still theirs while it waits')
+    await approve('PC', id); assert.deepEqual(await has('JG', '2027-04-20'), [])
+    await deny('PC', await request('JG', 'call', '2027-04-21')); assert.deepEqual(await has('JG', '2027-04-21'), [])
+  })
+  test('a waiting request is on all its days, like its red tag, even one someone else has taken since', async () => {
+    await request('JG', 'call', '2027-04-24'); await confirmDays({ '2027-04-19': 'SC' })
+    for (const d of await pkg('2027-04-24')) assert.deepEqual(await has('JG', d), ['Asked: call'], d)
+    assert.deepEqual(await has('SC', '2027-04-19'), ['On call'])
+  })
+  test('vacation: on it until a day given back is released, or a scheduler takes it back; the weekends it blocks are never on it', async () => {
+    const id = await request('TC', 'vacation', '2027-04-12', '2027-04-16'); assert.deepEqual(await has('TC', '2027-04-16'), ['Asked: vacation']); await approve('PD', id)
+    const day = await giveBack('TC', id, '2027-04-13'); assert.deepEqual(await has('TC', '2027-04-13'), ['Vacation']); await approve('PC', day); assert.deepEqual(await has('TC', '2027-04-13'), [])
+    await as('PC', 'take_back_vacation', { p_person: person.TC, p_days: ['2027-04-16'] })
+    assert.deepEqual((await feed('TC')).filter((e) => /2027-04-(09|1\d)/.test(e)), ['2027-04-12 Vacation', '2027-04-14 Vacation', '2027-04-15 Vacation'])
+    assert.ok((await daysOff('TC', 'blackout')).length > 0)
+  })
+  test('withdrawing a call and asking for vacation that day shows both', async () => {
+    const id = await request('JG', 'call', '2027-04-20'); await approve('PC', id); await withdraw('JG', id); await request('JG', 'vacation', '2027-04-20')
+    assert.deepEqual(await has('JG', '2027-04-20'), ['Asked: vacation', 'On call'])
+  })
+  test("a swap: an offer changes nothing, and once it's confirmed the day is on the other person's phone", async () => {
+    await confirmDays({ '2027-04-24': 'JG' }); const id = await offer('JG', 'TC', ['2027-04-24'])
+    assert.deepEqual([await has('JG', '2027-04-24'), await has('TC', '2027-04-24')], [['On call'], []])
+    await confirm('TC', id); assert.deepEqual([await has('JG', '2027-04-24'), await has('TC', '2027-04-24')], [[], ['On call']])
+  })
+  test('a draft is never on it; saving the month moves an approved day to whoever got it', async () => {
+    await itIs('2027-01-15'); await approve('PC', await request('SC', 'call', '2027-02-09')); const draft = { '2027-02-09': person.JG }
+    await as('PC', 'save_draft', { p_month: '2027-02-01', p_days: draft }); assert.deepEqual([await has('SC', '2027-02-09'), await has('JG', '2027-02-09')], [['On call'], []])
+    await saveMonth('PC', '2027-02', { '2027-02-09': 'JG' }); assert.deepEqual([await has('SC', '2027-02-09'), await has('JG', '2027-02-09')], [[], ['On call']])
+  })
+  test('from today on: yesterday is off the phone, today is still there', async () => {
+    await confirmDays({ '2027-01-16': 'SC', '2027-01-17': 'SC' })
+    await itIs('2027-01-16'); assert.deepEqual(await has('SC', '2027-01-16'), ['On call'])
+    await itIs('2027-01-17'); assert.deepEqual([await has('SC', '2027-01-16'), await has('SC', '2027-01-17')], [[], ['On call']])
+  })
+  test('a link that works with nothing coming up is an empty calendar, not the notice', async () => {
+    await db.query('delete from assignments where person_id = $1 and day >= public.today_local()', [person.TC]); assert.deepEqual(await feed('TC'), [])
+  })
+  test('nobody has a link until they ask; then it is 64 random characters, the same one every time, and only theirs', async () => {
+    assert.equal(await as('JG', 'my_calendar_link'), null); assert.equal((await rows('select 1 from calendar_links')).length, 0)
+    const jg = await link('JG'); assert.match(jg, /^[0-9a-f]{64}$/); assert.equal(await link('JG'), jg); assert.equal(await as('JG', 'my_calendar_link'), jg)
+    assert.equal(await as('SC', 'my_calendar_link'), null); assert.notEqual(await link('SC'), jg)
+  })
+  test('a reset, wrong or missing link shows only the notice, today; the new link has the days', async () => {
+    const old = await link('JG'), days = await read(old); assert.ok(days.length > 1)
+    const now = await as('JG', 'reset_calendar_link'); assert.match(now, /^[0-9a-f]{64}$/); assert.notEqual(now, old)
+    for (const wrong of [old, 'nope', '', now.toUpperCase() + 'x', now.slice(0, 63), "' or 1=1 --", '%00%ff']) assert.deepEqual(await read(wrong), [`2026-12-16 ${NOTICE}`], wrong)
+    assert.deepEqual(await read(now), days); await refused(as('SC', 'reset_calendar_link'), /don't have a calendar link/)
+    assert.equal(await as('SC', 'my_calendar_link'), null)
+  })
+  test('someone who leaves: the link works through their last day, shows the notice the day after, and no new one can be made', async () => {
+    const tc = await link('TC'); await db.exec("update people set active_to = '2027-01-31' where initials in ('TC', 'SC')")
+    await confirmDays({ '2027-01-31': 'TC' }); await itIs('2027-01-31'); assert.equal((await read(tc))[0], '2027-01-31 On call')
+    await itIs('2027-02-01'); assert.deepEqual(await read(tc), [`2027-02-01 ${NOTICE}`]); await refused(link('SC'), /Your last day on the schedule was Sun Jan 31/)
+    assert.deepEqual(await read(await as('TC', 'reset_calendar_link')), [`2027-02-01 ${NOTICE}`], 'a reset is no way around it')
+  })
+  test('removing a person removes their link', async () => {
+    const { rows: [zz] } = await db.query("insert into auth.users (email, raw_user_meta_data) values ('zz@test', '{\"initials\":\"ZZ\"}') returning id")
+    const [{ id }] = await rows("select id from account_requests where initials = 'ZZ'"); await refused(callAs(db, zz.id, 'my_calendar_link', { p_make: true }), /not linked/)
+    await as('PC', 'decide_account', { p_id: id, p_approve: true }); const secret = await callAs(db, zz.id, 'my_calendar_link', { p_make: true }); assert.deepEqual(await read(secret), [])
+    await db.exec("delete from people where initials = 'ZZ'"); assert.deepEqual(await read(secret), [`2026-12-16 ${NOTICE}`]); assert.equal((await rows('select 1 from calendar_links')).length, 0)
+  })
+  test('if something fails on our side it is an error, never a calendar', async (t) => {
+    t.mock.method(console, 'error', () => {})
+    const failures = { 'an error': () => Response.json({ message: 'no' }, { status: 500 }), 'nothing at all': () => { throw new Error('unreachable') }, null: () => Response.json(null),
+      'not a list': () => Response.json({}), 'a web page': () => new Response('<html>'), 'a kind it does not know': () => Response.json([{ day: '2027-04-24', kind: 'no_call' }]), 'no date': () => Response.json([{ day: null, kind: 'call' }]) }
+    for (const [what, answer] of Object.entries(failures)) {
+      const res = await (await openCalendar(db, answer))(at('a'.repeat(64))); assert.equal(res.status, 500, what); assert.doesNotMatch(await res.text(), /VCALENDAR/, what)
+    }
+    for (const { arguments: said } of console.error.mock.calls) assert.doesNotMatch(String(said[1]?.stack ?? said), /a{64}/, 'the link is never in our own logs')
+    assert.equal((await calendar(new Request(at('x'), { method: 'POST' }))).status, 405); const head = await calendar(new Request(at('x'), { method: 'HEAD' })); assert.deepEqual([head.status, await head.text()], [200, ''])
+  })
+  test('the secret is never in the log, and no website role can read the table or the days behind a link', async () => {
+    const old = await link('JG'), now = await as('JG', 'reset_calendar_link'); await db.query('delete from calendar_links where person_id = $1', [person.JG]); const sc = await link('SC')
+    for (const s of [old, now, sc]) assert.equal((await rows('select 1 from audit_log where old_row::text like $1 or new_row::text like $1', [`%${s}%`])).length, 0)
+    assert.deepEqual(await rows("select tgname from pg_trigger where tgrelid = 'calendar_links'::regclass and not tgisinternal"), [], 'no log trigger, ever')
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      await db.exec('savepoint peek'); await db.query("select set_config('request.jwt.claim.sub', $1, true)", [user.MW]); await db.exec(`set local role ${role}`)
+      await refused(db.query('select * from calendar_links'), /permission denied/); await db.exec('rollback to savepoint peek')
+    }
+    await refused(as('MW', 'calendar_days', { p_secret: sc }), /permission denied/); await refused(callAs(db, null, 'calendar_days', { p_secret: sc }), /permission denied/); await refused(callAs(db, null, 'my_calendar_link'), /permission denied/)
+    assert.deepEqual([...new Set((await callAs(db, null, 'calendar_days', { p_secret: sc }, 'service_role')).flatMap(Object.keys))].sort(), ['day', 'kind'])
+  })
+})
+
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
     for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['give_back_day', { p_id: person.JG, p_day: '2027-04-20' }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
@@ -1817,7 +1968,7 @@ describe('Getting in', () => {
   test('every table has its access rules on', async () =>
     assert.deepEqual(await rows("select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and not relrowsecurity"), []))
   test("the functions that skip the checks can't be called from the website", async () => {
-    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'taken_back_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request', 'local_hour', 'next_open_month', 'month_is_saved', 'numbered', 'sign_up_line', 'month_so_far', 'email_reminder', 'email_roundup', 'send_month_reminder', 'send_reminders', 'test_reminder']) {
+    for (const fn of ['grant_request', 'release_request', 'notes_for', 'request_days', 'request_clash', 'live_days', 'refresh_blocked_weekends', 'split_request', 'taken_back_request', 'weekends_opened', 'days_being_released', 'newly_blocked', 'vacation_days', 'send_email', 'email_person', 'email_schedulers', 'email_new_request', 'local_hour', 'next_open_month', 'month_is_saved', 'numbered', 'sign_up_line', 'month_so_far', 'email_reminder', 'email_roundup', 'send_month_reminder', 'send_reminders', 'test_reminder', 'calendar_days']) {
       const found = await rows("select has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute') as open from pg_proc where proname = $1", [fn])
       assert.ok(found.length > 0, fn)
       for (const { open } of found) assert.equal(open, false, fn) // send_email has two forms

@@ -7,6 +7,9 @@ const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_KUi
 
 export const supabase = createClient(url, key)
 
+// The address a calendar app subscribes to (#10): the `calendar` Edge Function, with someone's own secret in it.
+export const calendarLink = (secret) => `${url}/functions/v1/calendar/${secret}.ics`
+
 // Call a database function and throw its message on failure.
 export async function rpc(name, args) {
   const { data, error } = await supabase.rpc(name, args)

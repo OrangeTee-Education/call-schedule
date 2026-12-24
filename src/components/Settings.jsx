@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
+import CalendarLink from './CalendarLink.jsx'
 import { addDays, parse, requestDeadline, todayIso } from '../dates.js'
 
 // Every email is on unless switched off here (a missing key means on). The database checks these before each email
@@ -78,6 +79,7 @@ export default function Settings({ data, reload }) {
         </p>
       </div>
       {saved && <p className="muted small" role="status">{saved}</p>}
+      <CalendarLink me={me} />
     </div>
   )
 }
