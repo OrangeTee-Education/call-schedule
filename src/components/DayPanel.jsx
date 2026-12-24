@@ -11,6 +11,7 @@ import DecideRequest from './DecideRequest.jsx'
 import SwapBox from './SwapBox.jsx'
 import SwapOffer from './SwapOffer.jsx'
 import VacationDays from './VacationDays.jsx'
+import DayHistory from './DayHistory.jsx'
 import { isOverruler, isScheduler, opensFor } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
 
@@ -40,7 +41,7 @@ export function linkedStatus(r, data) {
 // any request on the calendar, `onVacation(note)` starts asking for vacation with this day (#40), and `shown` is the days on the calendar page.
 // `swapId` is a swap offer opened from My requests or its email (#75), shown first like a request; `onSwapDay(d)` opens it at
 // its day in another month.
-export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, swapId = null, onSwapDay, onPick, next, onOpen, onVacation, shown = [] }) {
+export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, swapId = null, onSwapDay, onPick, next, onOpen, onVacation, openHistory, shown = [] }) {
   const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
@@ -267,6 +268,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
       {holder && <SwapBox key={`${day} ${holder}`} data={data} day={day} holder={holder} pkg={pkg.whole} note={note} noteField={!canRequest && noteField} busy={busy} act={act} />}
 
       {msg && !msg.top && result}
+      <DayHistory data={data} day={day} openHistory={openHistory} />
     </div>
   )
 }

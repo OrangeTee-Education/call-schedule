@@ -265,6 +265,34 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .vac-card input { font-size: 16px; } /* smaller text makes iPhones zoom in */
 }
 
+/* the history: a card for each request, and a day's own trail in its pop-up (#8) */
+.history { max-width: 860px; }
+.history-month { min-width: 128px; text-align: center; }
+.history-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.history-pick .btn { min-width: 48px; padding: 0 12px; font-size: 14px; }
+.story { gap: 10px; padding: 14px 18px; }
+.story p { margin: 0; font-size: 15px; }
+.story .heads-up { font-size: 14px; }
+.story .heads-up .link-btn { color: var(--accent-dark); font-size: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.story-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.story-head h2:focus { outline: none; }
+.story-head h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.story-head .status { flex: none; }
+.status.confirmed { background: #e6f4ea; color: #14532d; }
+.status.proposed { background: #fdecec; color: #8a1c12; }
+.story .status.approved.vacation { background: #e6effa; color: var(--accent-dark); }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 14px; }
+.steps > li { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 0 12px; }
+.steps time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.steps summary { width: max-content; min-height: 28px; color: var(--accent); cursor: pointer; }
+.steps details .plain { gap: 4px; margin-bottom: 4px; }
+.day-history { border-top: 1px solid var(--line); padding-top: 4px; display: flex; flex-direction: column; gap: 8px; }
+.day-history .steps > li { grid-template-columns: 128px minmax(0, 1fr); }
+.trail { display: flex; flex-direction: column; gap: 8px; }
+.day-history time { font-size: 12.5px; }
+.fold-line { all: unset; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; cursor: pointer; }
+.fold-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
 /* the rules, and an example of each (#9) */
 .rules { max-width: 920px; }
 .rules h2 { font-size: 18px; }
@@ -420,6 +448,19 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .bar-row { display: flex; gap: 6px; }
   .bar-row .btn { padding: 0 12px; }
   .bar-row .progress { flex: 1; padding: 0 4px; font-size: 13.5px; white-space: nowrap; }
+
+  /* the history: the month beside the page's name, two lists to pick from, and each step's time above its words */
+  .history .month-title { font-size: 22px; }
+  .history .month-nav { gap: 4px; }
+  .history .history-month { min-width: 116px; }
+  .history-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
+  .history-pick .link-btn { grid-column: 1 / -1; }
+  .story { padding: 12px; }
+  .story .heads-up .link-btn { display: block; }
+  .steps { gap: 8px; }
+  .story .steps > li { grid-template-columns: minmax(0, 1fr); }
+  .story .steps time { font-size: 12.5px; }
+  .steps summary { min-height: 44px; display: flex; align-items: center; }
 
   /* the Counts page's two tables */
   .main .stack > .card > .t { table-layout: fixed; font-size: 13.5px; }

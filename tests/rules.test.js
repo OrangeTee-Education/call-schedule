@@ -11,6 +11,7 @@ import { emailLook } from '../src/emailLook.js'
 import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
+import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
 
 let db, user, person
 before(async () => {
@@ -1583,7 +1584,7 @@ describe('Emails (#6)', () => {
     await db.exec("update people set full_name = 'Jo G' where initials = 'JG'") // a change to people, logged with the whole row
     assert.equal((await look('JG', "select * from audit_log where table_name = 'people'")).length, 0)
     assert.ok((await look('PD', "select * from audit_log where table_name = 'people'")).length > 0)
-    assert.ok((await look('JG', "select * from audit_log where table_name = 'requests'")).length >= 0)
+    assert.equal((await look('JG', 'select * from audit_log')).length, 0, 'the log itself is for the schedulers: its rows have the notes in them (#8)')
   })
 })
 
@@ -2000,3 +2001,155 @@ const knownBug = (issue, name, check) => test(`${issue}, not fixed yet: ${name}`
   assert.ok(!fixed, `${issue} looks fixed. In tests/rules.test.js, change knownBug('${issue}', ...) to test(...) so this rule is checked from now on.`)
 })
 // None are known right now. To add one: describe('Known bugs', () => { knownBug('#NN', 'what it should do', async () => { ... }) })
+
+// The history goes by what was done in one action, and every row of an action has the same time. The checks above each run
+// as one action, so these have a database of their own, where every action is saved for real.
+describe('The history (#8)', () => {
+  let h, uid, pid, data
+  const all = async (sql, args) => (await h.query(sql, args)).rows
+  const act = async (who, fn, args) => { // one action, in its own transaction, with a time of its own
+    await new Promise((r) => setTimeout(r, 3)); await h.exec('begin')
+    try { const got = await callAs(h, uid[who], fn, args); await h.exec('commit'); return got } catch (e) { await h.exec('rollback'); throw e }
+  }
+  const ask = (who, type, days, note) => act(who, 'submit_request', { p_type: type, ...(type === 'vacation' ? { p_days: days } : { p_start: days }), ...(note && { p_note: note }) })
+  const say = (who, id, yes, note) => act(who, 'decide_request', { p_id: id, p_approve: yes, ...(note && { p_note: note }) })
+  const cards = async (who, month) => { const got = historyCards(await act(who, 'history', month ? { p_month: `${month}-01` } : {}), data); return month ? cardsIn(got, month) : got }
+  const steps = (list, title) => list.filter((c) => c.title === title).flatMap((c) => c.steps.map((x) => x.text))
+  const today = (d) => h.query("select set_config('test.today', $1, false)", [d])
+  const WEEKEND = '2027-04-23'
+  beforeEach(async () => {
+    h = await openDatabase()
+    const people = await all('select id, initials, auth_user_id from people')
+    uid = Object.fromEntries(people.map((p) => [p.initials, p.auth_user_id])); pid = Object.fromEntries(people.map((p) => [p.initials, p.id]))
+    data = { peopleById: Object.fromEntries(people.map((p) => [p.id, p])) }
+  })
+  afterEach(() => h.close())
+
+  test('one card per request, in the order people asked, with its steps oldest first, and whoever asked for the same days', async () => {
+    const jg = await ask('JG', 'call', WEEKEND); const sc = await ask('SC', 'call', WEEKEND); await ask('TC', 'vacation', ['2027-04-19'])
+    await say('PC', jg, true); await say('PC', sc, false)
+    const swap = await act('JG', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-24'] }); await act('TC', 'respond_swap', { p_id: swap, p_accept: true })
+    const list = await cards('MW', '2027-04')
+    assert.deepEqual(list.map((c) => [c.title, c.status]), [['JG asked for call', 'approved'], ['SC asked for call', 'denied'], ['TC asked for vacation', 'pending']])
+    assert.deepEqual(steps(list, 'JG asked for call'), ['JG asked', 'PC approved it', 'JG asked TC to take Sat Apr 24', "TC confirmed JG's swap. Now TC has Sat Apr 24"])
+    assert.deepEqual(list[0].days, ['2027-04-19', '2027-04-23', '2027-04-24', '2027-04-25', '2027-04-29'])
+    assert.match(list[0].others[0].text, /^SC asked for the same days on .+, after JG\. PC denied it\.$/); assert.match(list[1].others[0].text, /^JG asked for the same days on .+, before SC\. PC approved it\.$/)
+    assert.deepEqual([list[0].others.length, list[2].others.length], [1, 0], "time off doesn't compete with call")
+    assert.deepEqual(cardsFor(list, { person: pid.SC }).map((c) => c.title), ['SC asked for call']); assert.deepEqual(cardsFor(list, { kind: 'swap' }).map((c) => c.title), ['JG asked for call'])
+    assert.deepEqual(dayTrail(list, '2027-04-24').map((s) => s.text), ['JG asked for call', 'SC asked for call', "PC approved JG's call request", "PC denied SC's call request", 'JG asked TC to take Sat Apr 24', "TC confirmed JG's swap. Now TC has Sat Apr 24"])
+    assert.deepEqual(dayTrail(list, '2027-04-23').map((s) => s.text), ['JG asked for call', 'SC asked for call', "PC approved JG's call request", "PC denied SC's call request"], "the swap wasn't about Friday")
+  })
+  test("a request that came after the decision, or was taken back before this one, didn't get in its way", async () => {
+    const jg = await ask('JG', 'no_call', '2027-04-20'); await act('JG', 'withdraw_request', { p_id: jg })
+    const sc = await ask('SC', 'no_call', '2027-04-20'); await say('PC', sc, true); await ask('TC', 'vacation', ['2027-04-20', '2027-04-21'])
+    const [a, b, c] = await cards('JG', '2027-04')
+    assert.deepEqual([a.others, b.others], [[], []]); assert.deepEqual(steps([a], a.title), ['JG asked', 'JG took the request back']); assert.equal(a.status, 'withdrawn')
+    assert.match(c.others[0].text, /^SC asked for no call on Tue Apr 20 too, on .+, before TC\. PC approved it\.$/)
+  })
+  test('a month is the days asked for: a weekend that runs into May is in both, whenever it was decided', async () => {
+    const id = await ask('JG', 'call', '2027-04-30'); await say('PC', id, true) // Mon Apr 26, Fri Apr 30 – Sun May 2, Thu May 6
+    for (const m of ['2027-04', '2027-05']) assert.deepEqual(steps(await cards('SC', m), 'JG asked for call'), ['JG asked', 'PC approved it'], m)
+    assert.deepEqual(steps(await cards('SC', '2026-12'), 'JG asked for call'), [])
+  })
+  test('overruling, and withdrawing: every decision stays, and it says which days came off', async () => {
+    const mw = await ask('MW', 'no_call', '2027-04-06'); await say('PC', mw, true); await act('PD', 'overrule_request', { p_id: mw, p_approve: false }); await act('PD', 'overrule_request', { p_id: mw, p_approve: true })
+    await h.query("insert into assignments (day, person_id, source) values ('2027-04-19', $1, 'confirmed')", [pid.JG])
+    const jg = await ask('JG', 'call', WEEKEND); await say('PC', jg, true); await act('JG', 'withdraw_request', { p_id: jg }); await say('PC', jg, false); await act('JG', 'withdraw_request', { p_id: jg }); await say('PC', jg, true)
+    const list = await cards('TC', '2027-04')
+    assert.deepEqual(steps(list, 'MW asked for no call'), ['MW asked', 'PC approved it', 'PD overruled PC and denied it', 'PD changed the decision and approved it'])
+    assert.deepEqual(steps(list, 'JG asked for call'), ['JG asked', 'PC approved it', 'JG asked to withdraw it', 'PC kept it as it was', 'JG asked to withdraw it',
+      'PC released it. Only Fri Apr 23 – Sun Apr 25, Thu Apr 29 came off the schedule'])
+    assert.deepEqual(steps(list, 'A change to the schedule'), ['A fix in the database put JG on Mon Apr 19'])
+  })
+  test('one vacation is one card, however many days are given back, taken back, put back or worked', async () => {
+    const id = await ask('TC', 'vacation', ['2027-04-12', '2027-04-13', '2027-04-14', '2027-04-15', '2027-04-16']); await say('PD', id, true)
+    await act('TC', 'give_back_day', { p_id: id, p_day: '2027-04-13' })
+    const [{ id: part }] = await all("select id from requests where status = 'withdrawal_pending'"); await say('PC', part, true)
+    await act('PC', 'take_back_vacation', { p_person: pid.TC, p_days: ['2027-04-14', '2027-04-16'] }); await act('PD', 'put_back_vacation', { p_person: pid.TC, p_days: ['2027-04-16'] })
+    await h.query("insert into assignments (day, person_id, source) values ('2027-04-15', $1, 'confirmed')", [pid.SC])
+    const swap = await act('SC', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-15'] }); await act('TC', 'respond_swap', { p_id: swap, p_accept: true, p_give_up: ['2027-04-15'] })
+    const list = await cards('JG', '2027-04')
+    assert.deepEqual(steps(list, 'TC asked for vacation'), ['TC asked', 'PD approved it', 'TC asked to give back Tue Apr 13', 'PC released Tue Apr 13', 'PC took back Wed Apr 14, Fri Apr 16', 'PD put back Fri Apr 16',
+      'TC is no longer off Thu Apr 15, because of a call taken in a swap'])
+    assert.equal(list.filter((c) => c.kind === 'vacation').length, 1); assert.equal(list.flatMap((c) => c.steps).filter((s) => /Apr (9|10|11|17|18)/.test(s.text)).length, 0, 'blocked weekends are left out')
+    assert.deepEqual(steps(list, 'SC offered TC a swap'), ['SC asked TC to take Thu Apr 15', "TC confirmed SC's swap. Now TC has Thu Apr 15"], 'a day that came from no request has a card of its own')
+    assert.deepEqual(dayTrail(list, '2027-04-13').map((s) => s.text), ['TC asked for vacation', "PD approved TC's vacation request", 'TC asked to give back Tue Apr 13 of the vacation', "PC released TC's vacation"])
+  })
+  test('a swap: trades, declined and cancelled offers are there for everyone, and a click on Acknowledge is not', async () => {
+    await h.query("insert into assignments (day, person_id, source) values ('2027-04-20', $1, 'confirmed'), ('2027-04-22', $2, 'confirmed')", [pid.JG, pid.SC])
+    const offer = () => act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-20'], p_take: ['2027-04-22'] })
+    const no = await offer(); await act('SC', 'respond_swap', { p_id: no, p_accept: false }); await act('JG', 'acknowledge_swap', { p_id: no }); await act('JG', 'cancel_swap', { p_id: await offer() })
+    const list = (await cards('TC', '2027-04')).filter((c) => c.kind === 'swap')
+    assert.deepEqual(list.map((c) => [c.status, c.steps.map((s) => s.text)]), [
+      ['declined', ['JG offered SC a trade: SC takes Tue Apr 20, and JG takes Thu Apr 22', "SC declined JG's trade"]],
+      ['cancelled', ['JG offered SC a trade: SC takes Tue Apr 20, and JG takes Thu Apr 22', 'JG cancelled the offer to SC']]])
+  })
+  test('a saved month is one card: how many days were filled in, who lost one, and nothing for a day it only confirmed', async () => {
+    const id = await ask('JG', 'call', '2027-02-26'); await say('PC', id, true); await today('2027-01-15')
+    await act('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(h, '2027-02-01', { '2027-02-27': pid.TC }) })
+    const list = await cards('SC', '2027-02'); const n = (await all("select changed from month_saves"))[0].changed
+    assert.deepEqual(steps(list, 'February 2027 schedule'), [`PC saved it: ${n - 1} open days filled in. Sat Feb 27 went from JG to TC`])
+    assert.deepEqual(steps(list, 'JG asked for call'), ['JG asked', 'PC approved it', 'PC gave Sat Feb 27 to TC when saving February 2027'])
+    assert.equal(dayTrail(list, '2027-02-27').at(-1).text, 'PC saved February 2027, with TC on this day'); assert.equal(dayTrail(list, '2027-02-27').length, 3, 'the save is there once')
+    assert.deepEqual(dayTrail(list, '2027-02-13').map((s) => s.text), ['Loaded with the 2027 holiday sign-up, with SC on this day'], 'SC had it already')
+    // Thu Mar 4 goes with February, so its trail in March says so, and February's card isn't in March.
+    const march = historyCards(await act('SC', 'history', { p_month: '2027-03-01' }), data)
+    assert.match(dayTrail(march, '2027-03-04').at(-1).text, /^PC approved JG's call request$/); assert.equal(cardsIn(march, '2027-03').filter((c) => c.month).length, 0)
+  })
+  test('2026 and the holiday sign-up: one card each, and a line on each day', async () => {
+    assert.deepEqual(steps(await cards('JG', '2026-06'), '2026 schedule'), ['Loaded into the app: 365 days'])
+    assert.deepEqual(dayTrail(await cards('JG', '2026-12'), '2026-12-01').map((s) => s.text), ['Loaded with the 2026 schedule, with JG on this day'])
+    assert.deepEqual(steps(await cards('JG'), '2027 holiday sign-up'), ['Loaded into the app: 40 days', 'Loaded into the app: 6 days'])
+    assert.equal((await cards('JG')).filter((c) => c.title === '2026 schedule').length, 1)
+  })
+  test('January 2027, entered on the old Enter schedule page before #32, says who entered it', async () => {
+    await h.exec('begin'); await h.query("select set_config('request.jwt.claim.sub', $1, true)", [uid.MW])
+    await h.query("insert into assignments (day, person_id, source) select g::date, $1, 'confirmed' from generate_series('2027-01-01'::date, '2027-02-04', '1 day') g on conflict (day) do update set source = 'confirmed'", [pid.PD]); await h.exec('commit')
+    const n = 35 - 10 // JG's 4 days and SC's 6 were there already
+    assert.deepEqual(steps(await cards('JG', '2027-01'), 'January 2027 schedule'), [`MW entered it: ${n} days filled in`])
+    assert.deepEqual(dayTrail(historyCards(await act('JG', 'history', { p_month: '2027-02-01' }), data), '2027-02-04').map((s) => s.text), ['MW entered January 2027, with PD on this day'])
+  })
+  test('settings and holidays are logged now, in the month they changed and the month of the holiday', async () => {
+    await h.exec("update settings set request_deadline_day = 12 where year = 2027"); await h.exec("update holidays set name = 'Indigenous Peoples'' Day' where observed_date = '2027-10-11'")
+    const everything = await cards('TC')
+    assert.deepEqual(steps(everything, 'Settings for 2027'), ['A fix in the database moved the request deadline from the 15th to the 12th'])
+    assert.deepEqual(steps(await cards('TC', '2027-10'), "Holiday: Indigenous Peoples' Day"), ["A fix in the database changed Indigenous Peoples' Day, Monday, Oct 11"])
+  })
+  test("notes are for the person and the schedulers; a swap's note is for its two people and the schedulers", async () => {
+    const id = await ask('TC', 'vacation', ['2027-04-12'], 'Family trip'); await say('PD', id, true, 'Enjoy')
+    await h.query("insert into assignments (day, person_id, source) values ('2027-04-20', $1, 'confirmed')", [pid.JG]); const swap = await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-20'], p_note: 'Dentist' })
+    await act('PC', 'take_back_vacation', { p_person: pid.TC, p_days: ['2027-04-12'], p_note: 'Short that week' })
+    for (const [who, requests, swaps] of [['TC', 3, 0], ['JG', 0, 1], ['SC', 0, 1], ['PC', 3, 1], ['PD', 3, 1], ['MW', 3, 1]]) {
+      const text = JSON.stringify(await act(who, 'history', { p_month: '2027-04-01' })); const has = (l) => l.filter((n) => text.includes(n)).length
+      assert.deepEqual([has(['Family trip', 'Enjoy', 'Short that week']), has(['Dentist'])], [requests, swaps], who)
+      const notes = await act(who, 'visible_notes'); assert.deepEqual([Object.keys(notes.requests[id] ?? {}).length, notes.swaps[swap] ? 1 : 0], [requests, swaps], `${who}: visible_notes`)
+      // And not from the tables either.
+      for (const sql of ['select note from requests', 'select decision_note from requests', 'select taken_back_note from requests', 'select * from requests', 'select note from swaps', 'select * from swaps']) {
+        await h.exec('begin'); await h.query("select set_config('request.jwt.claim.sub', $1, true)", [uid[who]]); await h.exec('set local role authenticated')
+        await refused(h.query(sql), /permission denied/); await h.exec('rollback')
+      }
+    }
+  })
+  test("accounts are for the schedulers, and nobody gets an email address or someone's email settings from it", async () => {
+    await h.query("insert into auth.users (email, raw_user_meta_data) values ('rb@private', '{\"initials\":\"RB\",\"full_name\":\"Robin B\"}')")
+    const [{ id }] = await all("select id from account_requests where initials = 'RB'"); await act('PC', 'decide_account', { p_id: id, p_approve: true }); await act('JG', 'update_my_notifications', { p_notify: { swaps: false } })
+    assert.deepEqual(steps(await cards('PD'), 'RB asked for an account'), ['RB (Robin B) signed up', "PC approved it. They're RB on the schedule"])
+    assert.equal((await cards('JG')).filter((c) => c.kind === 'account').length, 0)
+    for (const who of ['JG', 'PC']) assert.doesNotMatch(JSON.stringify(await act(who, 'history')), /@|notify/)
+  })
+  test('an account waiting for approval can read none of it, or which months were saved; the log itself is for the schedulers', async () => {
+    await today('2027-01-15'); await act('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(h, '2027-02-01') })
+    const { rows: [stranger] } = await h.query("insert into auth.users (email, raw_user_meta_data) values ('xx@test', '{\"initials\":\"XX\"}') returning id"); uid.XX = stranger.id
+    await refused(act('XX', 'history'), /not linked/); assert.deepEqual(await act('XX', 'visible_notes'), { requests: {}, swaps: {} }); await refused(act(null, 'history'), /permission denied/)
+    const count = async (who, table) => {
+      await h.exec('begin'); await h.query("select set_config('request.jwt.claim.sub', $1, true)", [uid[who]]); await h.exec('set local role authenticated')
+      try { return (await all(`select count(*)::int as n from ${table}`))[0].n } finally { await h.exec('rollback') }
+    }
+    assert.deepEqual([await count('XX', 'month_saves'), await count('JG', 'month_saves'), await count('PC', 'month_saves')], [0, 1, 1])
+    assert.deepEqual([await count('XX', 'audit_log'), await count('JG', 'audit_log')], [0, 0]); assert.ok(await count('PC', 'audit_log') > 0)
+  })
+  test('a line written into the log by hand is there for everyone', async () => {
+    await h.query("insert into audit_log (table_name, action, new_row) values ('history', 'NOTE', '{\"text\": \"Test entries from before launch were removed.\"}')")
+    assert.deepEqual(steps(await cards('JG'), 'About this history'), ['Test entries from before launch were removed.'])
+  })
+})
