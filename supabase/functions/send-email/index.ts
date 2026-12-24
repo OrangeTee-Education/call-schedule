@@ -1,6 +1,6 @@
 // Sends one email through Resend. Only the database calls this (public.send_email in supabase/migrations/).
-// Optional extras (#6): link ('#request=<id>', so the email's link opens that request on the calendar, or '#month=2027-02',
-// so it opens that month, #7), reply_to (one
+// Optional extras (#6): link ('#request=<id>' or '#swap=<id>', so the email's link opens that request or swap offer (#75) on
+// the calendar, or '#month=2027-02', so it opens that month, #7), reply_to (one
 // address: Reply then reaches the person who caused the email) and contact (their initials, for the footer).
 //
 // Closed to the public: every call must carry the secret that the database made for itself and keeps in its Vault.
@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
     if (typeof subject !== 'string' || !subject.trim() || /[\r\n]/.test(subject)) return reply(400, { error: 'subject must be one line of text' })
     if (typeof text !== 'string' || !text.trim()) return reply(400, { error: 'text is missing' })
     // The extras are optional (#6), so callers that send only to, subject and text keep working.
-    if (link != null && (typeof link !== 'string' || !/^#(request=[0-9a-f-]{36}|month=\d{4}-(0[1-9]|1[0-2]))$/.test(link))) return reply(400, { error: 'link must be #request=<id> or #month=<YYYY-MM>' })
+    if (link != null && (typeof link !== 'string' || !/^#((request|swap)=[0-9a-f-]{36}|month=\d{4}-(0[1-9]|1[0-2]))$/.test(link))) return reply(400, { error: 'link must be #request=<id>, #swap=<id> or #month=<YYYY-MM>' })
     if (reply_to != null && !isAddress(reply_to)) return reply(400, { error: 'reply_to must be one email address' })
     if (contact != null && (typeof contact !== 'string' || !/^[A-Z]{2,3}$/.test(contact))) return reply(400, { error: 'contact must be initials' })
 

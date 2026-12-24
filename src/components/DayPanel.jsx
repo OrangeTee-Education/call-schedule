@@ -9,6 +9,7 @@ import OwnRequest from './OwnRequest.jsx'
 import DecidedRequest from './DecidedRequest.jsx'
 import DecideRequest from './DecideRequest.jsx'
 import SwapBox from './SwapBox.jsx'
+import SwapOffer from './SwapOffer.jsx'
 import VacationDays from './VacationDays.jsx'
 import { isOverruler, isScheduler, opensFor } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
@@ -37,7 +38,9 @@ export function linkedStatus(r, data) {
 // `requestId` is the request whose tag was clicked (#44): a waiting one to decide, or a decided one to overrule, shown
 // first. `onPick(id)` opens another request on this day, `next` is the next request waiting for you, `onOpen(id)` opens
 // any request on the calendar, `onVacation(note)` starts asking for vacation with this day (#40), and `shown` is the days on the calendar page.
-export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, onPick, next, onOpen, onVacation, shown = [] }) {
+// `swapId` is a swap offer opened from My requests or its email (#75), shown first like a request; `onSwapDay(d)` opens it at
+// its day in another month.
+export default function DayPanel({ data, day, reload, onClose, preview, requestId = null, swapId = null, onSwapDay, onPick, next, onOpen, onVacation, shown = [] }) {
   const [pkg, setPkg] = useState({ whole: [day], call: [day], no_call: [day] })
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState(null)
@@ -48,6 +51,8 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const resultRef = useRef(null)
   const focused = requestId ? data.requests.find((r) => r.id === requestId) : null
   const mode = decided ? null : opensFor(focused, data)
+  const swap = swapId && !decided ? data.swaps.find((s) => s.id === swapId) : null
+  const opened = requestId || swapId // what this day was opened for: its own buttons stay out of the way
 
   // The whole package this day goes with, and what a request from you would cover (public.request_covers: the same
   // rule that saves it). Asked again when the schedule changes, because who has which day decides it.
@@ -90,7 +95,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const alreadyDecided = overrulable.filter((r) => !(mode === 'overrule' && r.id === requestId))
   // While a request is open to decide or overrule, or vacation days are being ticked, your own request buttons stay out
   // of the way (#44, #54).
-  const canRequest = me && open && mineHere.length === 0 && !requestId && !ticking
+  const canRequest = me && open && mineHere.length === 0 && !opened && !ticking
   // Vacation has no deadline, and can start on a day of a vacation they already have, to add days to it (#40). A day they
   // have call or another request on needs that taken care of first; for an approved call, asking to withdraw it is enough.
   const releasing = me ? daysBeingReleased(data, me.id).includes(day) : false
@@ -99,12 +104,12 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const inTheWay = hereNow.some((r) => r.type !== 'vacation') && !releasing
   // What to do about it first, when it's something they haven't done already.
   const callHere = hereNow.find((r) => r.type === 'call' && r.status === 'approved')
-  const firstThis = !me || passed || requestId || releasing ? ''
+  const firstThis = !me || passed || opened || releasing ? ''
     : callHere && a?.source === 'committed' && todayIso() <= daysDeadline(callHere.days, data)
       ? 'To ask for vacation on this day, ask to withdraw this call first, or swap it. Once you have, Request vacation shows here.'
       : mine ? 'To ask for vacation on this day, swap this call with someone first.'
         : hereNow.some((r) => r.type !== 'vacation' && r.status !== 'withdrawal_pending') ? 'To ask for something else on this day, take this request back first.' : ''
-  const canVacation = me && !passed && !requestId && !ticking && !inTheWay && (!mine || releasing)
+  const canVacation = me && !passed && !opened && !ticking && !inTheWay && (!mine || releasing)
   const covers = (type) => pkg[type]
   // A Monday before that someone else has: they keep it, and a call request covers the other days.
   const kept = pkg.call.length > 1 ? pkg.whole.filter((d) => !pkg.call.includes(d) && data.assignments[d]) : []
@@ -125,7 +130,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const postCall = me && heldByOthers.length === 0 ? postCallAfter(data, me.id, covers('call')) : []
 
   // Whoever has this day, you included: it can be swapped up to the day itself, after the deadline too.
-  const holder = me && a && !passed && !requestId && !ticking ? a.person_id : null
+  const holder = me && a && !passed && !opened && !ticking ? a.person_id : null
 
   // The button just used is often gone by now, so hand keyboard users the Done button.
   // In a tall pop-up, what happened can land below the part that shows, so bring it into view.
@@ -161,7 +166,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
     </label>
   )
 
-  const nextUp = next && next.id !== requestId ? next : null
+  const nextUp = next && !swapId && next.id !== requestId ? next : null
   const result = msg && (
     <div ref={resultRef} className={msg.top ? 'result top' : 'result'}>
       <p className={msg.ok ? 'ok' : 'error'} role="status">{msg.text}</p>
@@ -186,6 +191,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
       {hol && <p className="hol-line">{hol.name}</p>}
       {msg?.top && result}
       {mode === 'decide' && <DecideRequest key={focused.id + focused.status} request={focused} data={data} run={act} busy={busy} preview={preview} shown={shown} />}
+      {swap && <SwapOffer swap={swap} data={data} day={day} run={act} busy={busy} preview={preview} shown={shown} onDay={onSwapDay} />}
       {mode === 'overrule' && (
         <section className="decide" aria-label={`${initials(focused.person_id)} ${typeLabel(focused.type)} request`}>
           <ul className="plain">

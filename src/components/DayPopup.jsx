@@ -14,10 +14,11 @@ const inWindow = (el, at) => ({
 // A pop-up beside `anchor` (the day's box on the calendar): to its right if there's room, otherwise to its left,
 // and always inside the window. On a phone's width it can't fit beside every column, so it's a sheet at the bottom.
 // Closes with Esc or a click outside; clicking another day moves it there instead.
-// While a month is being built (#74): `avoid` is a ref to the counts, so it opens on the left of a day where the right
-// would cover them. `spot` is a ref that keeps where it was dragged to ({ anchor, left, top }, in the window). That
-// only counts for the day it was dragged on: every other day opens beside itself, and so does this one once the
-// caller has cleared it.
+// Every pop-up can be dragged by its heading, to see what it covers (#74 while building, #75 everywhere). `spot` is a ref
+// that keeps where it was dragged to ({ anchor, left, top }, in the window). That only counts for the day it was
+// dragged on: every other day opens beside itself, and so does this one once the caller has cleared it.
+// While a month is being built, `avoid` is a ref to the counts, so it opens on the left of a day where the right would
+// cover them (#74).
 export default function DayPopup({ anchor, label, onClose, avoid, spot, children }) {
   const ref = useRef(null)
 
@@ -29,7 +30,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
       return
     }
     document.body.style.paddingBottom = ''
-    if (spot?.current?.anchor === anchor) {
+    if (spot.current?.anchor === anchor) {
       const at = inWindow(el, spot.current)
       el.style.position = 'fixed' // it stays put when the page scrolls
       el.style.left = `${at.left}px`
@@ -54,9 +55,12 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
   }, [anchor, avoid, spot])
 
   // Drag it by its heading (#74). Only a real move counts, so a click on the heading does nothing.
+  const grabbed = (e) => e.button === 0 && !isPhone() && !e.target.closest('button') && e.target.closest('.day-panel > .card-head')
+  // Without this, Safari also selects the page's text along the way, and on the next drag it moves that text, not the pop-up (#75).
+  const dontSelect = (e) => { if (grabbed(e)) e.preventDefault() }
   const startDrag = (e) => {
-    const head = e.target.closest('.day-panel > .card-head')
-    if (!spot || !head || e.button !== 0 || e.target.closest('button') || isPhone()) return
+    const head = grabbed(e)
+    if (!head) return
     const box = ref.current.getBoundingClientRect()
     let moving = false
     const onMove = (m) => {
@@ -140,7 +144,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
   return createPortal(
     <>
       <div className="sheet-backdrop" />
-      <div className={'day-popup' + (spot ? ' movable' : '')} ref={ref} onPointerDown={startDrag} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
+      <div className="day-popup" ref={ref} onPointerDown={startDrag} onMouseDown={dontSelect} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
     </>,
     document.body,
   )

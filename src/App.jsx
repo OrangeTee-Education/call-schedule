@@ -18,8 +18,8 @@ const CHECK_EVERY = 60_000 // how often to look for other people's changes while
 const ACTIVE = ['pending', 'approved', 'withdrawal_pending']
 
 function readLink() {
-  const [, id, month] = window.location.hash.match(/^#(?:request=([\w-]+)|month=(\d{4}-(?:0[1-9]|1[0-2])))$/) ?? []
-  return id ? { id } : month ? { month } : null
+  const [, id, month, swap] = window.location.hash.match(/^#(?:request=([\w-]+)|month=(\d{4}-(?:0[1-9]|1[0-2]))|swap=([\w-]+))$/) ?? []
+  return id ? { id } : month ? { month } : swap ? { swap } : null
 }
 
 async function fetchAll() {
@@ -67,6 +67,12 @@ async function fetchAll() {
   }
 }
 
+// The app's copy of your drafts (#32), with this month's days in it. No days, no draft, as in the database.
+function withDraft(drafts, ym, days) {
+  const { [ym]: old, ...rest } = drafts
+  return Object.keys(days).length ? { ...rest, [ym]: { ...old, days } } : rest
+}
+
 export default function App() {
   const phone = usePhone()
   const [session, setSession] = useState(undefined)
@@ -78,12 +84,12 @@ export default function App() {
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
-  const [focus, setFocus] = useState(null) // what to open on the calendar: a request { id }, or a month { month: '2027-02' }
+  const [focus, setFocus] = useState(null) // what to open on the calendar: a request { id }, a month { month: '2027-02' }, or a swap offer { swap: id } (#75)
   // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use, or to a month (#month=2027-02), as
-  // the reminder emails do (#7). Read once, then dropped.
+  // the reminder emails do (#7), or to a swap offer (#swap=<id>), as the swap emails do (#75). Read once, then dropped.
   const [linked, setLinked] = useState(readLink)
   useEffect(() => { // and a link followed while the app is open (the practice outbox)
-    const follow = () => { const to = readLink(); if (to) setLinked(to) }
+    const follow = () => { const to = readLink(); if (to) setLinked({ ...to, whileOpen: true }) }
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
   }, [])
@@ -99,11 +105,25 @@ export default function App() {
 
   // Loads can overlap (a background check and your own change), so number them and never let an older one replace a newer one.
   const loads = useRef({ started: 0, shown: 0 })
+  // A draft is saved after every click, without loading everything again. So keep it here too, until a load that began after
+  // it was saved. Otherwise Stop building, then Continue, would start from an older draft, and the next click would save over
+  // the newer one (#75). keepDraft returns what to call once it's saved.
+  const kept = useRef({}) // '2027-02' → { days, until: the last load that may not have it }
+  const keepDraft = useCallback((ym, days) => {
+    const k = { days, until: Infinity }
+    kept.current[ym] = k
+    setData((d) => d && { ...d, drafts: withDraft(d.drafts, ym, days) })
+    return () => { k.until = loads.current.started }
+  }, [])
   const load = useCallback(async () => {
     const n = ++loads.current.started
     const fresh = await fetchAll()
     if (n < loads.current.shown) return
     loads.current.shown = n
+    for (const [ym, k] of Object.entries(kept.current)) {
+      if (n > k.until) delete kept.current[ym]
+      else fresh.drafts = withDraft(fresh.drafts, ym, k.days)
+    }
     setData(fresh)
     setError('')
   }, [])
@@ -120,6 +140,7 @@ export default function App() {
   const userId = session?.user.id
   useEffect(() => {
     loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
+    kept.current = {}
     setData(null)
     setMonth(null)
     setBuilding(false)
@@ -151,13 +172,24 @@ export default function App() {
     setTab('calendar')
     setFocus({ id })
   }, [])
+  // The same for a swap offer (#75). It's about the schedule as it is, so building stops; the draft is kept.
+  const openSwap = useCallback((swap) => {
+    setBuilding(false)
+    setTab('calendar')
+    setFocus({ swap })
+  }, [])
   useEffect(() => {
     if (!linked || !data?.me) return
+    if (linked.whileOpen) { // the email may be newer than what's on screen, so load first
+      load().catch(() => {}).then(() => setLinked((l) => (l === linked ? { ...l, whileOpen: false } : l)))
+      return
+    }
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setLinked(null)
     if (linked.month) { setTab('calendar'); setFocus({ month: linked.month }) }
     else if (data.requests.some((r) => r.id === linked.id)) openRequest(linked.id)
-  }, [linked, data, openRequest])
+    else if (data.swaps.some((s) => s.id === linked.swap)) openSwap(linked.swap)
+  }, [linked, data, load, openRequest, openSwap])
 
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
@@ -234,9 +266,9 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
+          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} keepDraft={keepDraft} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
-        {tab === 'mine' && <MyRequests data={data} reload={reload} />}
+        {tab === 'mine' && <MyRequests data={data} reload={reload} openSwap={openSwap} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'rules' && <RulesPage data={data} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
