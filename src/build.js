@@ -3,7 +3,7 @@
 // checks it all again when the month is saved, and is what actually enforces the rules.
 import { addDays, blockFriday, blockedWeekendDays, dayCredit, dayList, packageDays, packageFriday, scheduleMonth, short, todayIso } from './dates.js'
 import { postCallClashes, postCallWhy } from './postCall.js'
-import { daysOff, daysOffText, isWaiting } from './timeOff.js'
+import { daysOff, daysOffText, firstDayFirst, isWaiting } from './timeOff.js'
 
 // Every day built with month `ym` ('YYYY-MM'): days whose weekend package's Friday is in that month, or plain days in
 // it. February 2027 is Feb 1–28 plus Thu Mar 4, without Thu Feb 4. Mirrors public.month_days.
@@ -140,7 +140,7 @@ export const openDays = (data, draft, days) => days.filter((d) => !holderOf(data
 export function waitingOn(data, days) {
   const set = new Set(days)
   const touches = (r) => [...r.days, ...(r.type === 'vacation' ? blockedWeekendDays(r.days) : [])].some((d) => set.has(d))
-  return data.requests.filter((r) => isWaiting(r) && touches(r)).sort((a, b) => a.days[0].localeCompare(b.days[0]))
+  return data.requests.filter((r) => isWaiting(r) && touches(r)).sort(firstDayFirst)
 }
 
 // What the draft does to each person's counts for `year`: { personId: { weekdays, weekend_blocks, holidays, total } }.

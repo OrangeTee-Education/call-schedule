@@ -10,7 +10,7 @@ import Approvals, { canDecide, isScheduler as schedulerIn } from './components/A
 import Settings from './components/Settings.jsx'
 import PhoneMenu from './components/PhoneMenu.jsx'
 import { todayIso } from './dates.js'
-import { isWaiting } from './timeOff.js'
+import { firstAsked, isWaiting } from './timeOff.js'
 import { usePhone } from './phone.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
@@ -58,7 +58,7 @@ async function fetchAll() {
     assignments: Object.fromEntries(assignments.map((a) => [a.day, a])),
     unavailable,
     requests,
-    activeRequests: requests.filter((r) => ACTIVE.includes(r.status)),
+    activeRequests: requests.filter((r) => ACTIVE.includes(r.status)).sort(firstAsked), // so a day shows the first request on top (#72)
     swaps,
     counts,
     accountRequests,
