@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayCredit, dayList, monthName, sentAt } from '../dates.js'
-import { isWaiting, liveDays, takenMonday, takingBack } from '../timeOff.js'
+import { firstAsked, isWaiting, liveDays, takenMonday, takingBack } from '../timeOff.js'
 import { weekendsOpened } from '../vacation.js'
 import { RuleNotes, useApprovalNotes } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
@@ -34,9 +34,14 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
 
   // Other requests still waiting for any of the same days, and which came in first.
   const others = data.requests.filter((o) => o.id !== r.id && isWaiting(o) && o.person_id !== r.person_id
-    && liveDays(data, o).some((d) => r.days.includes(d)))
-  const order = [r, ...others].sort((a, b) => a.created_at.localeCompare(b.created_at))
+    && liveDays(data, o).some((d) => r.days.includes(d))).sort(firstAsked)
+  const order = [r, ...others].sort(firstAsked)
   const place = order.indexOf(r)
+  // Always both people's initials (#72), so nobody has to work out which one "this one" is.
+  const cameFirst = (o) => {
+    const [first, second] = [r, o].sort(firstAsked)
+    return `${ini(first.person_id)}'s request came before ${ini(second.person_id)}'s.`
+  }
 
   // Days that aren't on this page of the calendar, by month.
   const elsewhere = {}
@@ -78,8 +83,8 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
       <p className="small">Sent {sentAt(r.created_at)}{others.length > 0 && <> · <b>came in {ORDINAL[place] ?? `number ${place + 1}`}</b></>}</p>
       {others.length > 0 && (
         <ul className="plain small">
-          {others.sort((a, b) => a.created_at.localeCompare(b.created_at)).map((o) => (
-            <li key={o.id}>{ini(o.person_id)} {typeLabel(o.type)} also waiting for {dayList(o.days.filter((d) => r.days.includes(d)))}, sent {sentAt(o.created_at)}{o.created_at < r.created_at ? ', before this one' : ', after this one'}.</li>
+          {others.map((o) => (
+            <li key={o.id}>{ini(o.person_id)} also asked for {typeLabel(o.type)} {dayList(o.days.filter((d) => r.days.includes(d)))}, sent {sentAt(o.created_at)}. <b>{cameFirst(o)}</b></li>
           ))}
         </ul>
       )}

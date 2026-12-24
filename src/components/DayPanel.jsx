@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { addDays, long, short, dayList, todayIso, packageFriday, daysDeadline, sentAt } from '../dates.js'
 import { callBefore, postCallAfter, postCallText } from '../postCall.js'
-import { daysGivenUp, daysOnCall, liveDays, requestClash } from '../timeOff.js'
+import { daysGivenUp, daysOnCall, firstAsked, liveDays, requestClash } from '../timeOff.js'
 import { daysBeingReleased } from '../vacation.js'
 import { RequestChip } from './Chip.jsx'
 import OwnRequest from './OwnRequest.jsx'
@@ -84,7 +84,7 @@ export default function DayPanel({ data, day, reload, onClose, preview, requestI
   const mineHere = myRequests.filter((r) => r.days.includes(day))
   // Decided requests, denied ones too, for the people who can overrule them.
   const overrulable = isOverruler(data) ? data.requests.filter((r) =>
-    ['approved', 'denied'].includes(r.status) && !(r.type === 'vacation' && r.status === 'approved') && r.person_id !== me.id && r.days.includes(day)) : []
+    ['approved', 'denied'].includes(r.status) && !(r.type === 'vacation' && r.status === 'approved') && r.person_id !== me.id && r.days.includes(day)).sort(firstAsked) : []
   const scheduler = me && isScheduler(data) // sees everyone's approved vacation in its own list, to take days back (#54)
   const othersHere = reqs.filter((r) => r.person_id !== me?.id && !overrulable.includes(r) && !(scheduler && r.type === 'vacation' && r.status === 'approved') && !daysGivenUp(data, r).includes(day))
   const alreadyDecided = overrulable.filter((r) => !(mode === 'overrule' && r.id === requestId))

@@ -27,7 +27,11 @@ export const isWaiting = (r) => ['pending', 'withdrawal_pending'].includes(r.sta
 // The days a request is about. A vacation also takes in the weekends it would block.
 const touches = (r) => (r.type === 'vacation' ? [...r.days, ...blockedWeekendDays(r.days)] : r.days)
 
-const firstDayFirst = (a, b) => a.days[0].localeCompare(b.days[0])
+// Whoever asked first comes first (#72): the pills on a day, the day's pop-up, and "JG's request came before SC's".
+export const firstAsked = (a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0)
+
+// For a list of requests to decide: by their first day, then whoever asked first.
+export const firstDayFirst = (a, b) => a.days[0].localeCompare(b.days[0]) || firstAsked(a, b)
 
 export const waitingFrom = (data, from) =>
   data.requests.filter((r) => isWaiting(r) && touches(r).some((d) => d >= from)).sort(firstDayFirst)
