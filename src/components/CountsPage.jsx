@@ -1,52 +1,57 @@
 import { useState } from 'react'
+import { usePhone } from '../phone.js'
 
 const COLS = [['sun', 'Sun'], ['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat']]
 
+// One table on a computer. On a phone it's two short ones, the days and then the credits, so nothing scrolls sideways (#11).
 function Breakdown({ data, year, scope, title, subtitle }) {
+  const phone = usePhone()
   const rows = data.counts.filter((c) => c.year === year && c.scope === scope).sort((a, b) => a.initials.localeCompare(b.initials))
   const sum = (k) => rows.reduce((t, r) => t + Number(r[k]), 0)
   const blocks = (n) => Number(n).toFixed(2).replace(/\.00$/, '')
   const target = data.settings[year]?.weekend_target ?? { high: 9, low: 8 }
+  // Each column: its heading, width, what a row shows, the total at the bottom, and how it looks.
+  const byDay = COLS.map(([k, l]) => ({ label: l, width: '7%', cell: (r) => r[k], sum: sum(k) }))
+  const total = { label: 'Total', width: phone ? '13%' : '9%', cell: (r) => r.total, sum: sum('total'), look: ' strong' }
+  const credits = [
+    { label: 'Weekends', width: '10%', cell: (r) => blocks(r.weekend_blocks), sum: blocks(sum('weekend_blocks')), look: ' hl' },
+    { label: 'Holidays', width: '9%', cell: (r) => r.holidays, sum: sum('holidays') },
+    { label: `To ${target.high} weekends`, width: '13%', cell: (r) => blocks(Math.max(0, target.high - Number(r.weekend_blocks))), sum: <br /> },
+  ]
+  const table = (cols, nameWidth) => (
+    <>
+      <thead>
+        <tr>
+          <th scope="col" style={{ width: nameWidth }}>Name</th>
+          {cols.map((c) => <th key={c.label} scope="col" className="num" style={phone && c !== total ? undefined : { width: c.width }}>{c.label}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.person_id}>
+            <th scope="row">{r.initials}</th>
+            {cols.map((c) => <td key={c.label} className={`num${c.look ?? ''}`}>{c.cell(r)}</td>)}
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">Total</th>
+          {cols.map((c) => <td key={c.label} className="num">{c.sum}</td>)}
+        </tr>
+      </tfoot>
+    </>
+  )
   return (
     <div className="card">
       <h2>{title}</h2>
       <p className="muted small">{subtitle}</p>
-      <div className="table-scroll">
-        <table className="t wide">
-          <thead>
-            <tr>
-              <th scope="col" style={{ width: '10%' }}>Name</th>
-              {COLS.map(([, l]) => <th key={l} scope="col" className="num" style={{ width: '7%' }}>{l}</th>)}
-              <th scope="col" className="num" style={{ width: '9%' }}>Total</th>
-              <th scope="col" className="num" style={{ width: '10%' }}>Weekends</th>
-              <th scope="col" className="num" style={{ width: '9%' }}>Holidays</th>
-              <th scope="col" className="num" style={{ width: '13%' }}>To {target.high} weekends</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.person_id}>
-                <th scope="row">{r.initials}</th>
-                {COLS.map(([k]) => <td key={k} className="num">{r[k]}</td>)}
-                <td className="num strong">{r.total}</td>
-                <td className="num hl">{blocks(r.weekend_blocks)}</td>
-                <td className="num">{r.holidays}</td>
-                <td className="num">{blocks(Math.max(0, target.high - Number(r.weekend_blocks)))}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row">Total</th>
-              {COLS.map(([k]) => <td key={k} className="num">{sum(k)}</td>)}
-              <td className="num">{sum('total')}</td>
-              <td className="num">{blocks(sum('weekend_blocks'))}</td>
-              <td className="num">{sum('holidays')}</td>
-              <td className="num"><br /></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
+      {phone ? (
+        <>
+          <table className="t">{table([...byDay, total], '14%')}</table>
+          <table className="t">{table(credits, '14%')}</table>
+        </>
+      ) : <div className="table-scroll"><table className="t wide">{table([...byDay, total, ...credits], '10%')}</table></div>}
     </div>
   )
 }

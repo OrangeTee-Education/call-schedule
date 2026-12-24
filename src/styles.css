@@ -352,6 +352,11 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .bar-row .btn { padding: 0 12px; }
   .bar-row .progress { flex: 1; padding: 0 4px; font-size: 13.5px; white-space: nowrap; }
 
+  /* the Counts page's two tables */
+  .main .stack > .card > .t { table-layout: fixed; font-size: 13.5px; }
+  .main .stack > .card > .t th, .main .stack > .card > .t td { padding: 8px 5px; }
+  .main .stack > .card > .t thead th { font-size: 11px; padding: 8px 4px; }
+
   /* big enough for a thumb. 16px in boxes to fill in: smaller text makes iPhones zoom in. */
   .link-btn, .seg button, .main input:not([type=radio], [type=checkbox]), .main select { min-height: 44px; }
   .main input:not([type=radio], [type=checkbox]), .main select, .main textarea { font-size: 16px; }
