@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { rpc } from '../supabase.js'
-import { dayList } from '../dates.js'
+import { dayList, sentAt, todayIso } from '../dates.js'
 import { SWAP_NAMES, movesOf, swapDays, swapKind } from '../swaps.js'
 import OwnRequest from './OwnRequest.jsx'
 
-// A swap still waiting for an answer: which of the three kinds it is, who takes what (#36), and a button that opens it on
+// A swap still waiting for an answer, or the answer to one you offered: which of the three kinds it is, who takes what (#36), and a button that opens it on
 // the calendar. Confirming and declining happen there (#75), next to its warnings: see SwapOffer.jsx. `children` is
 // anything else you can do with it here.
 function Offer({ swap: s, data, openSwap, children }) {
@@ -15,7 +15,8 @@ function Offer({ swap: s, data, openSwap, children }) {
   return (
     <li className="swap-offer">
       <span className="status">{SWAP_NAMES[kind]}</span>{' '}
-      {mine ? <>Waiting for {who} to confirm. {moves}</>
+      {s.status !== 'proposed' ? <>{who} {s.status} your {kind === 'trade' ? 'trade' : 'swap'}, {sentAt(s.responded_at)}. {s.status === 'declined' && 'The offer was: '}<b>{moves}</b></>
+        : mine ? <>Waiting for {who} to confirm. {moves}</>
         : kind === 'give' ? <>{who} asks you to take {dayList(s.give_days)}</>
           : kind === 'ask' ? <>{who} asks you for {dayList(s.take_days)}</>
             : <>{who} offers you a trade. <b>{moves}</b></>}
@@ -36,6 +37,9 @@ export default function MyRequests({ data, reload, openSwap }) {
   const mine = data.requests.filter((r) => r.person_id === data.me.id)
   const incoming = data.swaps.filter((s) => s.to_person === data.me.id && s.status === 'proposed')
   const outgoing = data.swaps.filter((s) => s.from_person === data.me.id && s.status === 'proposed')
+  // How your offers were answered (#75): each stays until you acknowledge it, or its last day has passed.
+  const answers = data.swaps.filter((s) => s.from_person === data.me.id && ['confirmed', 'declined'].includes(s.status)
+    && !s.acknowledged_at && swapDays(s).at(-1) >= todayIso())
 
   const run = async (fn) => {
     setErr('')
@@ -50,12 +54,17 @@ export default function MyRequests({ data, reload, openSwap }) {
       <h1 className="month-title">My requests</h1>
       {err && <p className="error" role="alert">{err}</p>}
 
-      {(incoming.length > 0 || outgoing.length > 0) && (
+      {incoming.length + answers.length + outgoing.length > 0 && (
         <div className="card">
           <h2>Swaps</h2>
           {incoming.length > 0 && <p className="muted small">Open an offer on the calendar to confirm or decline it.</p>}
           <ul className="plain">
             {incoming.map((s) => <Offer key={s.id} swap={s} data={data} openSwap={openSwap} />)}
+            {answers.map((s) => (
+              <Offer key={s.id} swap={s} data={data} openSwap={openSwap}>
+                <button className="link-btn" disabled={busy} onClick={() => run(() => rpc('acknowledge_swap', { p_id: s.id }))}>Acknowledge</button>
+              </Offer>
+            ))}
             {outgoing.map((s) => (
               <Offer key={s.id} swap={s} data={data} openSwap={openSwap}>
                 <button className="link-btn" disabled={busy} onClick={() => run(() => rpc('cancel_swap', { p_id: s.id }))}>Cancel</button>

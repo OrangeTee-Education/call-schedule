@@ -2,6 +2,8 @@
 -- agreed with Matt, Dec 23, 2026). Before this, a swap email's link only opened the app. Who is emailed, and when,
 -- doesn't change, and neither does who can answer or cancel an offer.
 --
+-- Also keeps when someone acknowledged the answer to their offer (at the end).
+--
 -- Deploy the send-email function first: the version before #75 refuses this link, so the email wouldn't be sent.
 
 -- ---------- email_schedulers can link to something other than a request ----------
@@ -132,3 +134,19 @@ begin
     format('%s cancelled the swap they offered you: %s. Nothing changed on the schedule.',
       (select initials from public.people where id = s.from_person), public.swap_moves(s)), null, s.from_person, '#swap=' || s.id);
 end $$;
+
+-- ---------- The answer stays on My requests until it's acknowledged ----------
+-- Whoever made the offer sees how it was answered on My requests, until they click Acknowledge or its last day has
+-- passed (Matt, Dec 24, 2026). This keeps the click, so it's the same on every device. It only takes the answer off
+-- their list: the swap and the schedule don't change, and nobody is emailed.
+alter table public.swaps add column acknowledged_at timestamptz;
+
+create function public.acknowledge_swap(p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.swaps set acknowledged_at = coalesce(acknowledged_at, now())
+   where id = p_id and from_person = public.my_person_id() and status in ('confirmed', 'declined');
+  if not found then raise exception 'There is no answer to a swap of yours to acknowledge.'; end if;
+end $$;
+revoke execute on function public.acknowledge_swap(uuid) from public, anon;
+grant execute on function public.acknowledge_swap(uuid) to authenticated;

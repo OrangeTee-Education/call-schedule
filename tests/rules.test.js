@@ -1485,6 +1485,18 @@ describe('Emails (#6)', () => {
     const gone = await offer('JG', 'TC', ['2027-04-22']); await links(gone, ['tc@test'])
     await as('JG', 'cancel_swap', { p_id: gone }); await links(gone, ['tc@test'])
   })
+  test('the answer to an offer: only whoever made it can acknowledge it, once it is answered, and nothing else changes (#75)', async () => {
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-21': 'JG', '2027-04-27': 'TC' })
+    const id = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27']); const ack = (who, what = id) => as(who, 'acknowledge_swap', { p_id: what }); const none = /There is no answer to a swap of yours to acknowledge/
+    const row = async () => (await rows('select * from swaps where id = $1', [id]))[0]
+    await refused(ack('JG'), none); await confirm('TC', id) // still waiting, then answered
+    for (const who of ['TC', 'SC', 'PD', 'MW']) await refused(ack(who), none)
+    const before = await row(); assert.equal(before.acknowledged_at, null); const held = await rows('select * from assignments order by day'); await fresh()
+    await ack('JG'); const after = await row(); assert.ok(after.acknowledged_at); assert.deepEqual({ ...after, acknowledged_at: null }, before)
+    assert.deepEqual(await rows('select * from assignments order by day'), held, 'the schedule'); assert.deepEqual(await mail(), [], 'nobody is emailed')
+    await ack('JG'); assert.deepEqual((await row()).acknowledged_at, after.acknowledged_at, 'twice, say on two devices, is fine')
+    const gone = await offer('JG', 'TC', ['2027-04-21']); await as('JG', 'cancel_swap', { p_id: gone }); await refused(ack('JG', gone), none)
+  })
   test("nobody using the website can send the schedulers an email themselves, now that it can carry a link (#75)", async () => {
     await refused(as('JG', 'email_schedulers', { p_kind: 'others_swaps', p_subject: 'x', p_text: 'x' }), /permission denied/)
   })

@@ -1578,6 +1578,22 @@ test('looking at an offer and answering it with the keyboard alone (#75)', async
   await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'declined')
 })
 
+test('the answer to an offer shows on My requests for whoever made it, until Acknowledge or its last day has passed (#75) (phone)', async () => {
+  await itIs('2026-12-24'); await confirmDays({ '2026-12-28': 'JG', '2026-12-30': 'SC', '2027-01-05': 'JG', '2027-01-06': 'JG' })
+  const reply = async (id, yes) => { await db.exec('begin'); await callAs(db, await userOf('SC'), 'respond_swap', { p_id: id, p_accept: yes }); await db.exec('commit') }
+  await reply(await offerAs('JG', 'SC', ['2026-12-28'], ['2026-12-30']), false); const yes = await offerAs('JG', 'SC', ['2027-01-05']); await reply(yes, true)
+  const acks = (page) => button(page, 'Acknowledge'); const answer = (page, text) => page.locator('.swap-offer', { hasText: text })
+  const no = /SC declined your trade, .+ [AP]M\. The offer was: SC takes Mon Dec 28\. You take Wed Dec 30\./; const took = /SC confirmed your swap, .+ [AP]M\. SC takes Tue Jan 5\./
+  const jg = await signIn('JG', PHONE); assert.equal(await jg.locator('.badge').count(), 0, 'nothing for JG to answer'); await tab(jg, 'My requests')
+  await answer(jg, no).waitFor(); await answer(jg, took).waitFor(); assert.equal(await button(jg, 'Cancel').count(), 0); assert.equal(await sideways(jg), 0); assert.deepEqual(await short(jg, '.main'), []); await tour(jg, 'answers on My requests')
+  await tap(answer(jg, took).getByRole('button', { name: /^Show / })); await see(jg, 'SC confirmed this swap'); await tap(button(jg, 'Close')); await tab(jg, 'My requests')
+  await tap(answer(jg, took).getByRole('button', { name: 'Acknowledge' })); await answer(jg, took).waitFor({ state: 'detached' }); assert.equal(await acks(jg).count(), 1, 'the other one stays')
+  await refresh(jg); await tab(jg, 'My requests'); await answer(jg, no).waitFor(); assert.equal(await acks(jg).count(), 1); assert.equal(await statusOf(yes), 'confirmed')
+  const sc = await signIn('SC', PHONE); await tab(sc, 'My requests'); await see(sc, 'No requests yet.'); assert.equal(await sc.locator('.swap-offer').count(), 0, "SC gave the answer, so it isn't listed for SC")
+  // The trade's last day is Wed Dec 30: listed that day, gone the next, without a click.
+  for (const [today, count] of [['2026-12-30', 1], ['2026-12-31', 0]]) { await itIs(today); const later = await signIn('JG', PHONE); await tab(later, 'My requests'); await see(later, 'No requests yet.'); assert.equal(await acks(later).count(), count, today) }
+})
+
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
   await confirmDays({ '2027-03-01': 'JG', '2027-03-03': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-01'], ['2027-03-03']); await askAs('JG', 'no_call', '2027-03-09')
   // Onto the bottom right of the page, away from the first two weeks. It covers `hidden` before, and not after.
