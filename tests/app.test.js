@@ -2066,6 +2066,84 @@ test('pictures of the printed page, for the tour (#12)', async () => {
 })
 
 
+// ---------- The history (#8) ----------
+const doAs = async (who, fn, args) => { // one action, saved as the website would: the history goes by what was done together
+  await new Promise((r) => setTimeout(r, 3)); await db.exec('begin')
+  try { const got = await callAs(db, await userOf(who), fn, args); await db.exec('commit'); return got } catch (e) { await db.exec('rollback'); throw e }
+}
+const personOf = async (who) => (await db.query('select id from people where initials = $1', [who])).rows[0].id
+const story = (page, title) => page.locator('.story', { has: page.getByRole('heading', { name: title, exact: true }) })
+const titles = async (page) => { await page.locator('.story').first().waitFor(); return page.locator('.story h2').allInnerTexts() }
+const stepsOf = (where) => where.locator('.steps li > div').allInnerTexts()
+// JG and SC ask for the same weekend, PC decides both, TC takes JG's Saturday, and TC has a vacation the week before.
+async function aprilStory() {
+  const jg = await doAs('JG', 'submit_request', { p_type: 'call', p_start: '2027-04-23' }); const sc = await doAs('SC', 'submit_request', { p_type: 'call', p_start: '2027-04-23', p_note: 'Owed one' })
+  await doAs('PC', 'decide_request', { p_id: jg, p_approve: true }); await doAs('PC', 'decide_request', { p_id: sc, p_approve: false, p_note: 'JG asked first' })
+  const swap = await doAs('JG', 'propose_swap', { p_to: await personOf('TC'), p_give: ['2027-04-24'] }); await doAs('TC', 'respond_swap', { p_id: swap, p_accept: true })
+  const tc = await doAs('TC', 'submit_request', { p_type: 'vacation', p_days: ['2027-04-12', '2027-04-13', '2027-04-14', '2027-04-15', '2027-04-16'], p_note: 'Family trip' }); await doAs('PD', 'decide_request', { p_id: tc, p_approve: true })
+  await doAs('MW', 'submit_request', { p_type: 'no_call', p_start: '2027-03-09' })
+}
+const DAY_24 = ['JG asked for call', 'SC asked for call', "PC approved JG's call request", "PC denied SC's call request", 'JG asked TC to take Sat Apr 24', "TC confirmed JG's swap. Now TC has Sat Apr 24"]
+
+test('History: a card for each request in the order people asked, who else asked for the same days, and one person or kind at a time (#8)', async () => {
+  await aprilStory(); const tc = await signIn('TC'); await month(tc, 'April 2027'); await tab(tc, 'History')
+  await see(tc, 'What happened to each request for April, in the order people asked.') // the month the calendar is on
+  assert.deepEqual(await titles(tc), ['JG asked for call', 'SC asked for call', 'TC asked for vacation']); await tour(tc, 'history 1 April')
+  const jg = story(tc, 'JG asked for call'); assert.deepEqual(await stepsOf(jg), ['JG asked', 'PC approved it', 'JG asked TC to take Sat Apr 24', "TC confirmed JG's swap. Now TC has Sat Apr 24"])
+  assert.match(await jg.innerText(), /Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29[^]*Approved/); assert.match(await jg.locator('.heads-up').innerText(), /^SC asked for the same days on .+, after JG\. PC denied it\./)
+  const people = tc.getByRole('group', { name: 'Person' })
+  await button(people, 'SC').click(); assert.deepEqual(await titles(tc), ['SC asked for call']); assert.equal(await button(people, 'SC').getAttribute('aria-pressed'), 'true'); await tour(tc, 'history 2 only SC')
+  await button(tc, "Show JG's request").click(); assert.equal((await titles(tc)).length, 3, "everyone's again, to show it"); await tc.waitForFunction(() => document.activeElement?.innerText === 'JG asked for call')
+  await button(people, 'Mine').click(); assert.deepEqual(await titles(tc), ['TC asked for vacation']); await button(people, 'PD').click(); await see(tc, 'Nothing from PD for April 2027 yet.')
+  await button(people, 'Everyone').click(); await tc.getByLabel('Kind').selectOption('Swaps'); assert.deepEqual(await titles(tc), ['JG asked for call']); assert.ok(!(await tc.getByLabel('Kind').innerText()).includes('Accounts'), 'accounts are for the schedulers')
+  await tc.getByLabel('Kind').selectOption('Everything'); await button(tc, 'Previous month').click(); await story(tc, 'MW asked for no call').waitFor(); assert.match(await story(tc, 'MW asked for no call').innerText(), /Tue Mar 9[^]*Pending/)
+})
+
+test('History: every month at once, a loaded year, a saved month, and accounts for the schedulers (#8)', async () => {
+  await aprilStory(); await itIs('2027-01-15'); await doAs('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(db, '2027-02-01') })
+  await db.query("insert into auth.users (email, raw_user_meta_data) values ('rb@private', '{\"initials\":\"RB\"}')")
+  const pc = await signIn('PC'); await tab(pc, 'History'); await see(pc, 'What happened to each request for January')
+  await story(pc, '2027 holiday sign-up').waitFor(); await button(pc, 'Next month').click(); const feb = story(pc, 'February 2027 schedule'); await feb.waitFor(); assert.match((await stepsOf(feb))[0], /^PC saved it: \d+ open days filled in/)
+  await feb.getByText('Show the days').click(); await feb.locator('details li').first().waitFor(); assert.match(await feb.locator('details').innerText(), /TC Mon Feb 1/); await tour(pc, 'history 3 a saved month')
+  await button(pc, 'Show all months').click(); await story(pc, '2026 schedule').waitFor(); assert.match(await pc.innerText('.history'), /Loaded into the app: 365 days/)
+  await pc.getByLabel('Kind').selectOption('Accounts'); await story(pc, 'RB asked for an account').waitFor(); assert.doesNotMatch(await pc.innerText('.history'), /rb@private/)
+  await pc.getByLabel('Kind').selectOption('Everything'); await button(pc, 'Back to February 2027').click(); await feb.waitFor()
+})
+
+test("a day's own history: closed until it's opened, every step oldest first, and a way to the History page (#8)", async () => {
+  await aprilStory(); const sc = await signIn('SC'); await month(sc, 'April 2027'); await cell(sc, '2027-04-24').locator('.dn').click()
+  const line = sc.getByRole('button', { name: 'History of this day' }); assert.equal(await line.getAttribute('aria-expanded'), 'false'); assert.equal(await sc.locator('.day-history .steps').count(), 0)
+  await line.click(); await sc.locator('.day-history .steps').waitFor(); assert.deepEqual(await stepsOf(sc.locator('.day-history')), DAY_24); await tour(sc, 'history 4 a day')
+  await button(sc, 'Open on the History page').click(); await story(sc, 'JG asked for call').waitFor(); assert.equal(await sc.locator('.history-month').innerText(), 'April 2027')
+  await month(sc, 'April 2027'); await cell(sc, '2027-04-21').locator('.dn').click(); await sc.getByRole('button', { name: 'History of this day' }).click(); await see(sc, 'Nothing has happened to this day yet.')
+})
+
+test("notes are for the person and the schedulers: the page shows them, and the app never even gets anyone else's (#8)", async () => {
+  await aprilStory(); const got = {}
+  const open = async (who) => {
+    const page = await openApp(who); got[who] = ''; page.on('response', async (r) => { if (/rest\/v1/.test(r.url())) got[who] += await r.text().catch(() => '') })
+    await enterPassword(page, who); await page.waitForSelector('.topbar'); await month(page, 'April 2027'); await tab(page, 'History'); await titles(page); return page
+  }
+  const jg = await open('JG'); assert.doesNotMatch(await jg.innerText('.history'), /Owed one|JG asked first|Family trip/); assert.doesNotMatch(got.JG, /Owed one|JG asked first|Family trip/)
+  const sc = await open('SC'); assert.match(await story(sc, 'SC asked for call').innerText(), /“Owed one”[^]*“JG asked first”/); assert.doesNotMatch(got.SC, /Family trip/)
+  await tab(sc, 'My requests'); await see(sc, '“JG asked first”')
+  const pc = await open('PC'); assert.match(await pc.innerText('.history'), /“Owed one”[^]*“Family trip”/)
+})
+
+test('History on a phone, at 390 and 360 px: it fits, the lists and buttons are big enough for a thumb, and a day keeps its sheet short (#8) (phone)', async () => {
+  await aprilStory()
+  for (const width of [PHONE, SMALL]) {
+    const tc = await signIn('TC', width); await month(tc, 'April 2027'); await tab(tc, 'History'); assert.deepEqual(await titles(tc), ['JG asked for call', 'SC asked for call', 'TC asked for vacation'])
+    assert.equal(await sideways(tc), 0, `${width}: no sideways scrolling`); assert.deepEqual(await short(tc, '.history'), []); await tour(tc, `history phone ${width} 1`)
+    for (const s of await tc.locator('.history select').all()) assert.ok((await s.boundingBox()).height >= 43.5)
+    await tc.getByLabel('Person').selectOption('SC'); assert.deepEqual(await titles(tc), ['SC asked for call']); await tap(button(tc, "Show JG's request")); await story(tc, 'JG asked for call').waitFor()
+    await tab(tc, 'Calendar'); await tap(cell(tc, '2027-04-24').locator('.dn')); const closed = (await onScreen(tc)).sheet.height
+    await tap(tc.getByRole('button', { name: 'History of this day' })); await tc.locator('.day-history .steps').waitFor(); assert.deepEqual(await stepsOf(tc.locator('.day-history')), DAY_24)
+    const { sheet, day: box } = await onScreen(tc); assert.ok(sheet.height >= closed); assert.ok(box.top >= 0 && box.top < sheet.top, 'the day still shows above it'); assert.equal(await sideways(tc), 0); assert.deepEqual(await short(tc, '.day-history'), [])
+    await tc.locator('.day-history').scrollIntoViewIfNeeded(); await tour(tc, `history phone ${width} 2 a day`)
+  }
+})
+
 test('a screenshot tour of the app in this browser (#53) (phone)', async () => {
   const iphone = BROWSER === 'iphone'; let n = 0
   mkdirSync(TOUR, { recursive: true })

@@ -36,8 +36,9 @@ function dayToOpen(data, r) {
 // only they can see, and Save shows the month to everyone.
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
+// `openHistory('2027-04')` goes to the History page at that month, from a day's own history (#8).
 // `focus` ({ swap }) opens that swap offer (#75) at its first day, passed or not, from My requests or a swap email.
-export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, keepDraft, focus, focusDone, openRequest }) {
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, keepDraft, focus, focusDone, openRequest, openHistory }) {
   const view = movedTo ?? currentMonth()
   const phone = usePhone()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId, swapId }
@@ -362,7 +363,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           <DayPanel key={`${open.day} ${open.requestId} ${open.swapId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId} swapId={open.swapId} onSwapDay={(d) => openOn(d, { swapId: open.swapId })}
             onPick={(requestId) => setOpen({ ...open, requestId, swapId: null })} next={toDecide(data)[0] ?? null}
-            onOpen={(id) => openRequest(id)} shown={days} onVacation={(note) => startVacation(open.day, note, open.anchor)} />
+            onOpen={(id) => openRequest(id)} shown={days} onVacation={(note) => startVacation(open.day, note, open.anchor)} openHistory={openHistory} />
         </DayPopup>
       )}
     </div>

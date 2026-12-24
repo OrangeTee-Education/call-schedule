@@ -6,10 +6,11 @@ import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
 import RulesPage from './components/RulesPage.jsx'
+import HistoryPage from './components/HistoryPage.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
 import Settings from './components/Settings.jsx'
 import PhoneMenu from './components/PhoneMenu.jsx'
-import { todayIso } from './dates.js'
+import { pad, todayIso } from './dates.js'
 import { firstAsked, isWaiting } from './timeOff.js'
 import { usePhone } from './phone.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
@@ -29,7 +30,7 @@ async function fetchAll() {
   })
   const myId = await q(supabase.rpc('my_person_id'))
   if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts] = await Promise.all([
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts, notes] = await Promise.all([
     // Not email or notify: those are private (#6), and come from contact_details below.
     q(supabase.from('people').select('id, initials, full_name, auth_user_id, active_from, active_to, created_at').order('initials')),
     q(supabase.from('user_roles').select('*')),
@@ -37,14 +38,18 @@ async function fetchAll() {
     q(supabase.from('settings').select('*')),
     q(supabase.from('assignments').select('*')),
     q(supabase.from('unavailable_days').select('*')),
-    q(supabase.from('requests').select('*').order('created_at', { ascending: false })),
-    q(supabase.from('swaps').select('*').order('created_at', { ascending: false })),
+    // Not the notes: those are for the person and the schedulers (#8), and come from visible_notes below.
+    q(supabase.from('requests').select('id, person_id, type, days, status, approver_role, created_at, decided_by, decided_at, taken_back_by, taken_back_at, put_back_by').order('created_at', { ascending: false })),
+    q(supabase.from('swaps').select('id, from_person, to_person, give_days, take_days, status, created_at, responded_at, acknowledged_at').order('created_at', { ascending: false })),
     q(supabase.from('counts').select('*')),
     q(supabase.from('account_requests').select('*').eq('status', 'pending').order('created_at')), // empty unless a scheduler
     q(supabase.from('month_drafts').select('*')), // only your own: a month you're building (#32)
     q(supabase.from('month_saves').select('*').order('saved_at')),
     q(supabase.rpc('contact_details')), // your own email and settings (the schedulers get everyone's)
+    q(supabase.rpc('visible_notes')),
   ])
+  for (const r of requests) Object.assign(r, notes.requests[r.id])
+  for (const s of swaps) Object.assign(s, notes.swaps[s.id])
   const peopleById = Object.fromEntries(people.map((p) => [p.id, p]))
   const rolesOf = (id) => new Set(roles.filter((r) => r.person_id === id).map((r) => r.role))
   return {
@@ -80,6 +85,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
+  const [historyMonth, setHistoryMonth] = useState(null) // the month a day's pop-up opened History on ('2027-04'); null follows the calendar
   const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
@@ -228,6 +234,7 @@ export default function App() {
     ['counts', 'Counts'],
     ['mine', 'My requests'],
     ...(isScheduler ? [['approvals', 'Approvals']] : []),
+    ['history', 'History'],
     ['rules', 'Rules'],
     ['settings', 'Settings'],
   ]
@@ -237,7 +244,7 @@ export default function App() {
     <nav aria-label="Main" className="nav">
       {tabs.map(([key, label]) => (
         <button key={key} className={'nav-link' + (tab === key ? ' active' : '')}
-          aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
+          aria-current={tab === key ? 'page' : undefined} onClick={() => { setHistoryMonth(null); setTab(key) }}>
           {label}
           {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
           {key === 'mine' && swapsCount > 0 && (
@@ -266,10 +273,13 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} keepDraft={keepDraft} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
+          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} keepDraft={keepDraft} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest}
+          openHistory={(m) => { setHistoryMonth(m); setTab('history') }} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} openSwap={openSwap} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
+        {tab === 'history' && <HistoryPage key={historyMonth} data={data} isScheduler={isScheduler}
+          month={historyMonth ?? (month ? `${month.y}-${pad(month.m + 1)}` : todayIso().slice(0, 7))} />}
         {tab === 'rules' && <RulesPage data={data} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
