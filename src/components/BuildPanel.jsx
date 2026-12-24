@@ -12,8 +12,9 @@ const fmt = (n) => Number(n).toFixed(2).replace(/\.00$/, '')
 // The day pop-up while a month is being built (#32): who's on the day, and everyone who could be, with the people who
 // can't greyed out and why. Picking someone fills the day, or its whole weekend package, in the draft.
 // `inMonth` says whether the day is built with this month; `onPlace(days, personId, kept)` changes the draft.
+// `builtMonth` is each person's days in the month being built ({ name, counts }, #74), shown next to their name.
 // Someone greyed out because of a vacation has a link to take those days back (#54). That happens at once, not on Save.
-export default function BuildPanel({ reload, data, draft, day, inMonth, buildingYm, year, onPlace, onPick, onClose, preview }) {
+export default function BuildPanel({ reload, data, draft, day, inMonth, buildingYm, year, builtMonth, onPlace, onPick, onClose, preview }) {
   const { whole } = choicesFor(data, draft, day)
   const [scope, setScope] = useState(whole ? 'package' : 'day')
   const first = useRef(null)
@@ -64,6 +65,10 @@ export default function BuildPanel({ reload, data, draft, day, inMonth, building
     const c = data.counts.find((x) => x.person_id === p.id && x.year === year && x.scope === 'anticipated')
     const v = (k) => (c ? Number(c[k]) : 0) + (changes[p.id]?.[k] ?? 0)
     return `${v('weekdays')} wkdy · ${fmt(v('weekend_blocks'))} wknd · ${v('total')} total`
+  }
+  const theirMonth = (p) => {
+    const n = builtMonth.counts[p.id]?.total ?? 0
+    return <span className={n ? 'month-days' : undefined}>{n ? `+${n}` : 0}<span className="sr"> days</span> in {builtMonth.name.slice(0, 3)}</span>
   }
   const askedForCall = (p) => data.activeRequests.some((r) => r.person_id === p.id && r.type === 'call' && r.days.includes(day))
 
@@ -149,7 +154,7 @@ export default function BuildPanel({ reload, data, draft, day, inMonth, building
                     onClick={() => onPlace(fill, p.id, kept)}>
                     <b>{p.initials}</b>
                     <span id={id} className="small">
-                      {off ? `Can't: ${off}` : already ? 'On it now' : counts(p)}
+                      {theirMonth(p)} · {off ? `Can't: ${off}` : already ? 'On it now' : counts(p)}
                       {!off && askedForCall(p) && <span className="tag">asked for call</span>}
                     </span>
                   </button>

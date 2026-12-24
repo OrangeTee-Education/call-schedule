@@ -8,7 +8,7 @@ import { fillMonth } from './support/fill.js'
 import { openSendEmail } from './support/send-email.js'
 import { blockedWeekendDays, dayCredit, dayList, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
 import { emailLook } from '../src/emailLook.js'
-import { monthDays, waitingOn } from '../src/build.js'
+import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
 
@@ -1063,6 +1063,23 @@ describe('Building a month on the calendar (#32)', () => {
     }
     assert.deepEqual(Object.values(app).map((l) => l.length), [0, 2, 4, 1, 0])
     assert.deepEqual(app['2027-03'].slice(-2), ['• PD: no call Tue Mar 9', '• SC: call Tue Mar 9'], 'the same day: whoever asked first')
+  })
+  test("each person's days in a month, as the app adds them up while building, match the database's credits for the month's days (#74)", async () => {
+    const holidays = Object.fromEntries((await rows('select observed_date::text as d, rule::text from holidays')).map((h) => [h.d, h]))
+    const assignments = Object.fromEntries((await rows('select day::text, person_id, source from assignments')).map((a) => [a.day, a]))
+    const data = { holidays, assignments, settings: { 2027: {} } }
+    for (let m = 1; m <= 12; m++) {
+      const ym = `2027-${String(m).padStart(2, '0')}`
+      const credits = await rows(`select person_id, count(*) filter (where is_weekday)::int as weekdays, sum(weekend_credit)::float as weekend_blocks, count(*) filter (where is_holiday)::int as holidays, count(*)::int as total
+        from day_credits where day = any(month_days($1)) group by person_id`, [`${ym}-01`])
+      const inApp = monthCounts(data, {}, monthDays(ym, data))
+      const round = (c) => ({ ...c, weekend_blocks: Math.round(c.weekend_blocks * 100) / 100 })
+      assert.deepEqual(Object.fromEntries(Object.entries(inApp).map(([p, c]) => [p, round(c)])), Object.fromEntries(credits.map(({ person_id, ...c }) => [person_id, round(c)])), ym)
+    }
+    const jan = monthCounts(data, {}, monthDays('2027-01', data))
+    assert.equal(jan[person.SC].total, 6); assert.equal(jan[person.JG].total, 4)
+    const moved = monthCounts(data, { '2027-01-07': person.TC }, monthDays('2027-01', data)) // a draft day moves both numbers
+    assert.equal(moved[person.JG].total, 3); assert.equal(moved[person.TC].total, 1)
   })
   test('every day has to be filled before the month can be saved, and nothing is saved until then', async () => {
     await refused(saveMonth('PC', '2027-03', { '2027-03-02': 'SC' }, { fill: false }),

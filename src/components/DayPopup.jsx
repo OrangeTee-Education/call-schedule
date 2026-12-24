@@ -5,29 +5,78 @@ import { isPhone } from '../phone.js'
 const GAP = 8
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]'
 
+// The nearest place to `at` where the whole pop-up is inside the window.
+const inWindow = (el, at) => ({
+  left: Math.max(GAP, Math.min(at.left, document.documentElement.clientWidth - el.offsetWidth - GAP)),
+  top: Math.max(GAP, Math.min(at.top, window.innerHeight - el.offsetHeight - GAP)),
+})
+
 // A pop-up beside `anchor` (the day's box on the calendar): to its right if there's room, otherwise to its left,
 // and always inside the window. On a phone's width it can't fit beside every column, so it's a sheet at the bottom.
 // Closes with Esc or a click outside; clicking another day moves it there instead.
-export default function DayPopup({ anchor, label, onClose, children }) {
+// While a month is being built (#74): `avoid` is a ref to the counts, so it opens on the left of a day where the right
+// would cover them. `spot` is a ref that keeps where it was dragged to ({ anchor, left, top }, in the window). That
+// only counts for the day it was dragged on: every other day opens beside itself, and so does this one once the
+// caller has cleared it.
+export default function DayPopup({ anchor, label, onClose, avoid, spot, children }) {
   const ref = useRef(null)
 
   const place = useCallback(() => {
     const el = ref.current
     if (!el) return
     if (isPhone()) {
-      el.style.left = el.style.top = ''
+      el.style.left = el.style.top = el.style.position = ''
       return
     }
     document.body.style.paddingBottom = ''
+    if (spot?.current?.anchor === anchor) {
+      const at = inWindow(el, spot.current)
+      el.style.position = 'fixed' // it stays put when the page scrolls
+      el.style.left = `${at.left}px`
+      el.style.top = `${at.top}px`
+      return
+    }
+    el.style.position = ''
     const day = anchor.getBoundingClientRect()
     const w = el.offsetWidth
     const vw = document.documentElement.clientWidth
+    const h = el.offsetHeight
     let left = day.right + GAP
-    if (left + w + GAP > vw) left = Math.max(GAP, day.left - GAP - w)
-    const top = Math.max(GAP, Math.min(day.top, window.innerHeight - el.offsetHeight - GAP))
+    let top = Math.max(GAP, Math.min(day.top, window.innerHeight - h - GAP))
+    const counts = avoid?.current?.getBoundingClientRect()
+    const covers = (x, y) => counts && x < counts.right && x + w > counts.left && y < counts.bottom && y + h > counts.top
+    const onLeft = day.left - GAP - w
+    if (left + w + GAP > vw || (covers(left, top) && onLeft >= GAP)) left = Math.max(GAP, onLeft)
+    // On a narrower window the counts are below the calendar, so the way off them is up.
+    if (covers(left, top) && counts.top - GAP - h >= GAP) top = counts.top - GAP - h
     el.style.left = `${left + window.scrollX}px`
     el.style.top = `${top + window.scrollY}px`
-  }, [anchor])
+  }, [anchor, avoid, spot])
+
+  // Drag it by its heading (#74). Only a real move counts, so a click on the heading does nothing.
+  const startDrag = (e) => {
+    const head = e.target.closest('.day-panel > .card-head')
+    if (!spot || !head || e.button !== 0 || e.target.closest('button') || isPhone()) return
+    const box = ref.current.getBoundingClientRect()
+    let moving = false
+    const onMove = (m) => {
+      const x = m.clientX - e.clientX
+      const y = m.clientY - e.clientY
+      if (!moving && Math.hypot(x, y) < 4) return
+      moving = true
+      spot.current = { anchor, ...inWindow(ref.current, { left: box.left + x, top: box.top + y }) }
+      place()
+    }
+    const stop = () => {
+      head.removeEventListener('pointermove', onMove)
+      head.removeEventListener('pointerup', stop)
+      head.removeEventListener('pointercancel', stop)
+    }
+    head.setPointerCapture(e.pointerId) // keeps following a pointer that gets ahead of it, or leaves the window
+    head.addEventListener('pointermove', onMove)
+    head.addEventListener('pointerup', stop)
+    head.addEventListener('pointercancel', stop)
+  }
 
   // As a sheet, it would cover days low on the screen, so scroll the page until the day shows above it.
   const reveal = useCallback(() => {
@@ -58,7 +107,8 @@ export default function DayPopup({ anchor, label, onClose, children }) {
 
   useEffect(() => {
     let pressedInside = false
-    const inside = (e) => e.composedPath().includes(ref.current)
+    // Any pop-up, not just this one: a request button in the picker (#32) has already swapped the pop-up by the time its click gets here.
+    const inside = (e) => e.composedPath().some((el) => el.classList?.contains('day-popup'))
     const onDown = (e) => { pressedInside = inside(e) }
     const onClick = (e) => {
       // A drag that starts in the pop-up (selecting the note's text) isn't a click outside. Days handle their own clicks.
@@ -90,7 +140,7 @@ export default function DayPopup({ anchor, label, onClose, children }) {
   return createPortal(
     <>
       <div className="sheet-backdrop" />
-      <div className="day-popup" ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
+      <div className={'day-popup' + (spot ? ' movable' : '')} ref={ref} onPointerDown={startDrag} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
     </>,
     document.body,
   )
