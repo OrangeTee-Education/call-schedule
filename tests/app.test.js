@@ -233,8 +233,8 @@ test('a swap onto a vacation day: both are warned, and only that day comes off',
   await refresh(jg); await openOffer(jg); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call Thu Jul 8 and no longer off then. The rest of your time off stays.")
   await answerOffer(jg, 'Give up Thu Jul 8 and confirm'); await tab(jg, 'My requests'); await see(jg, "You took call Thu Jul 8")
   await month(jg, 'July 2027')
-  assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /Vacation/)
-  assert.match(await day(jg, 'Jul 7').innerText(), /Vacation: JG/)
+  assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /vacation/)
+  assert.match(await day(jg, 'Jul 7').innerText(), /JG vacation\s*\(approved\)/)
   await refresh(mw); await pickVacation(mw, '2027-07-06', '2027-07-09'); assert.ok(await button(vacCard(mw), 'Send 4 days').isEnabled(), 'having swapped, MW can ask')
 })
 
@@ -560,7 +560,7 @@ test('vacation on a day with approved call: withdraw the call, then ask; it wait
   await refresh(pc); await month(pc, 'April 2027'); await pill(pc, 'Apr 14', 'JG vacation').click(); await see(pc, 'Release that call first'); assert.ok(await button(deciding(pc), 'Approve').isDisabled())
   await pill(pc, 'Apr 14', 'JG call').click(); await see(pc, 'JG · withdraw call'); await button(deciding(pc), 'Release days').click(); await see(pc, 'Released.')
   await pill(pc, 'Apr 14', 'JG vacation').click(); await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on vacation Wed Apr 14.')
-  assert.match(await cell(pc, '2027-04-14').innerText(), /Open[\s\S]*Vacation: JG/)
+  assert.match(await cell(pc, '2027-04-14').innerText(), /Open[\s\S]*JG vacation\s*\(approved\)/)
 })
 
 test('giving back one day, then another: two requests, decided separately, and the day opens (#40)', async () => {
@@ -572,7 +572,7 @@ test('giving back one day, then another: two requests, decided separately, and t
   await refresh(pc); await month(pc, 'April 2027'); await pill(pc, 'Apr 12', 'JG vacation').click(); await see(pc, 'and the weekend it blocks: Fri Apr 9 – Sun Apr 11')
   await button(deciding(pc), 'Release days').click(); await see(pc, "Released. JG isn't off Fri Apr 9 – Mon Apr 12 any more."); await button(pc, 'Done').click()
   await pill(pc, 'Apr 14', 'JG vacation').click(); await button(deciding(pc), 'Keep as is').click(); await see(pc, 'Kept as is.')
-  assert.doesNotMatch(await cell(pc, '2027-04-12').innerText(), /Vacation/); assert.match(await cell(pc, '2027-04-14').innerText(), /Vacation: JG/)
+  assert.doesNotMatch(await cell(pc, '2027-04-12').innerText(), /vacation/); assert.match(await cell(pc, '2027-04-14').innerText(), /JG vacation\s*\(approved\)/)
   await refresh(jg); await month(jg, 'April 2027'); await cell(jg, '2027-04-12').click(); await see(jg, 'A no-call request covers Mon Apr 12.')
   assert.ok(await button(jg, 'Request no call').isEnabled(), 'the day is free again'); assert.equal(await button(jg, 'Request vacation').count(), 1)
   await see(jg, "You can't request call here because it would include Fri Apr 16"); await button(jg, 'Close').click() // its weekend starts on a day still off
@@ -587,6 +587,56 @@ test('vacation with the keyboard alone (#40)', async () => {
   await sendVacation(jg).focus(); await jg.keyboard.press('Enter'); await see(jg, 'Vacation request sent for Tue Apr 13 – Wed Apr 14.')
   await jg.waitForFunction(() => document.activeElement.textContent === 'Done'); await jg.keyboard.press('Enter'); await vacCard(jg).waitFor({ state: 'detached' })
   assert.equal(await jg.evaluate(() => document.activeElement.dataset.day), '2027-04-13')
+})
+
+// ---------- Vacation as a pill (#73) ----------
+// The pills on a day, by who and what, as they show on this screen: "JG vacation", or "JG vac" on a phone.
+const pills = (page, iso, which) => cell(page, iso).locator(`${which} .what`).evaluateAll((l) => l.map((w) => w.parentElement.innerText.replace(/\s+/g, ' ').trim()))
+const away = (page, iso) => pills(page, iso, '.vac .chip.approved.vacation') // on vacation, approved
+const asked = (page, iso) => pills(page, iso, '.chip.pending')
+const notSent = (page) => page.locator('.day').evaluateAll((l) => l.filter((d) => d.innerText.includes('not sent')).map((d) => d.dataset.day))
+
+test('a day picked for vacation shows the red pill with "not sent" at once; clicking again, Cancel and Esc take it away, and Send leaves only the pill (#73)', async () => {
+  const jg = await signIn('JG'); await startVacation(jg, '2027-04-12'); await cell(jg, '2027-04-13').click(); await cell(jg, '2027-04-14').click()
+  assert.deepEqual(await notSent(jg), APR(12, 14)); for (const d of APR(12, 14)) assert.deepEqual(await asked(jg, d), ['JG vacation'])
+  assert.doesNotMatch(await cell(jg, '2027-04-12').innerText(), /Off/); assert.match(await cell(jg, '2027-04-11').innerText(), /Blocked/)
+  const tag = cell(jg, '2027-04-13').locator('.chip.pending'); assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+  assert.match(await tag.innerText(), /\(pending\)/); assert.match(await cell(jg, '2027-04-13').getAttribute('aria-label'), /your vacation, not sent/)
+  await tag.click(); assert.deepEqual(await notSent(jg), ['2027-04-12', '2027-04-14'], 'clicking the pill is clicking the day again'); assert.deepEqual(await asked(jg, '2027-04-13'), [])
+  for (const leave of [() => jg.keyboard.press('Escape'), () => button(jg, 'Cancel').click()]) {
+    await leave(); await vacCard(jg).waitFor({ state: 'detached' }); assert.deepEqual(await notSent(jg), []); assert.equal(await jg.locator('.day .chip').count(), 0)
+    await startVacation(jg, '2027-04-12'); await cell(jg, '2027-04-13').click(); assert.deepEqual(await notSent(jg), APR(12, 13))
+  }
+  assert.equal((await db.query('select 1 from requests')).rows.length, 0, 'nothing reaches the schedulers until Send')
+  // Watch the calendar while it's sent: a day never has two pills, not even for a moment.
+  await jg.evaluate(() => { window.most = 0; new MutationObserver(() => { window.most = Math.max(window.most, ...[...document.querySelectorAll('.day')].map((d) => d.querySelectorAll('.chip').length)) }).observe(document.querySelector('.cal'), { childList: true, subtree: true }) })
+  await sendVacation(jg).click(); await see(jg, 'Vacation request sent for Mon Apr 12 – Tue Apr 13.')
+  assert.deepEqual(await notSent(jg), []); for (const d of APR(12, 13)) assert.deepEqual(await asked(jg, d), ['JG vacation']); assert.equal(await jg.evaluate(() => window.most), 1)
+})
+
+test('approved vacation is a blue pill for each person, under who is on call, in the key, and while building; clicking it opens the day (#73)', async () => {
+  await onVacation('TC', ['2027-02-23'], 'MW'); await onVacation('MW', ['2027-02-23'], 'PD'); await confirmDays({ '2027-02-23': 'SC' })
+  const pc = await signIn('PC'); await month(pc, 'February 2027')
+  const check = async () => {
+    assert.equal(await cell(pc, '2027-02-23').locator('.who').innerText(), 'SC'); assert.deepEqual(await away(pc, '2027-02-23'), ['MW vacation', 'TC vacation']); await fits(pc)
+    const tag = cell(pc, '2027-02-23').locator('.vac .chip').first()
+    assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(31, 78, 140)', 'blue'); assert.equal(await tag.locator('svg').count(), 1); assert.match(await tag.innerText(), /\(approved\)/)
+  }
+  await check(); assert.match(await pc.innerText('.key'), /On vacation/); assert.match(await cell(pc, '2027-02-23').getAttribute('aria-label'), /on call SC, on vacation MW and TC/)
+  await cell(pc, '2027-02-23').locator('.vac .chip').first().click(); await see(pc, 'Tuesday, Feb 23'); assert.equal(await deciding(pc).count(), 0, 'just the day'); await button(pc, 'Close').click()
+  await build(pc, 'February 2027'); await check()
+})
+
+test('vacation pills fit a 390 and a 360 px screen: picked, sent and approved, two people on one day with someone on call, and while building (#73) (phone)', async () => {
+  await onVacation('TC', ['2027-02-23'], 'MW'); await onVacation('MW', ['2027-02-23'], 'PD'); await confirmDays({ '2027-02-23': 'SC' })
+  for (const [width, days] of [[PHONE, ['2027-02-23', '2027-02-24']], [SMALL, ['2027-02-09', '2027-02-10']]]) {
+    const jg = await signIn('JG', width); await startVacation(jg, days[0]); await tap(cell(jg, days[1]).locator('.dn')); await vacCard(jg).getByText('Send 2 days').waitFor()
+    assert.deepEqual(await notSent(jg), days); assert.deepEqual(await asked(jg, days[0]), ['JG vac']); await fits(jg, `picked at ${width}`)
+    await tap(sendVacation(jg)); await see(jg, 'Vacation request sent for'); assert.deepEqual(await notSent(jg), []); assert.deepEqual(await asked(jg, days[0]), ['JG vac']); await fits(jg, `sent at ${width}`)
+    await approveAll(await signIn('PD')); await refresh(jg); await month(jg, 'February 2027')
+    assert.ok((await away(jg, days[0])).includes('JG vac')); assert.deepEqual(await asked(jg, days[0]), []); await fits(jg, `approved at ${width}`); assert.match(await jg.innerText('.key'), /On vacation/)
+    const pc = await signIn('PC', width); await build(pc, 'February 2027'); assert.deepEqual(await away(pc, '2027-02-23'), ['JG vac', 'MW vac', 'TC vac']); assert.match(await cell(pc, '2027-02-23').innerText(), /SC/); await fits(pc, `building at ${width}`)
+  }
 })
 
 test('vacation from a phone, across months: the card stays on screen, every day can be reached, nothing scrolls sideways (#40) (phone)', async () => {
@@ -630,8 +680,8 @@ test('PC takes back two days: ticked in the pop-up, outlined, the weekend named 
   await tick(pc, 'All 5 days').click(); await outlined(pc, APR(12, 16)); await tick(pc, 'All 5 days').click(); await see(pc, 'Tick at least one day.'); assert.ok(await pc.locator('.day-popup .btn.danger').isDisabled())
   await tick(pc, 'Wed Apr 14').click(); await tick(pc, 'Fri Apr 16').click(); await pc.getByLabel('Note to JG (optional)').fill('Short that week'); await tour(pc, 'take back 1 ticking days')
   await button(pc, 'Take back 2 days').click(); await see(pc, "Took back Wed Apr 14, Fri Apr 16 from JG's vacation. Emailed JG, MW.")
-  await outlined(pc, []); for (const d of ['2027-04-14', '2027-04-16']) assert.doesNotMatch(await cell(pc, d).innerText(), /Vacation/)
-  assert.match(await cell(pc, '2027-04-13').innerText(), /Vacation: JG/); assert.match(await cell(pc, '2027-04-14').innerText(), /Open/, 'nobody is put on call')
+  await outlined(pc, []); for (const d of ['2027-04-14', '2027-04-16']) assert.doesNotMatch(await cell(pc, d).innerText(), /vacation/)
+  assert.match(await cell(pc, '2027-04-13').innerText(), /JG vacation\s*\(approved\)/); assert.match(await cell(pc, '2027-04-14').innerText(), /Open/, 'nobody is put on call')
   await see(pc, 'Taken back by PC'); await tour(pc, 'take back 2 done')
 
   const mail = (await outbox()).find((m) => m.to === 'jg@test' && /took back/.test(m.subject)); assert.match(mail.text, /Wed Apr 14, Fri Apr 16\. The rest of your vacation stays as it is\./)
@@ -644,7 +694,7 @@ test('putting a day back, and PD having the last word (#54)', async () => {
   await onVacation('JG', APR(12, 16), 'PD')
   const pc = await signIn('PC'); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, 'Emailed JG, PD.')
   await takeLink(pc, 'JG', 'Put').click(); await see(pc, 'JG will be off Fri Apr 16 again, and off call Sat Apr 17 – Sun Apr 18.'); await button(pc, 'Put back Fri Apr 16').click(); await see(pc, 'JG is off then again. Emailed JG.')
-  assert.match(await cell(pc, '2027-04-16').innerText(), /Vacation: JG/)
+  assert.match(await cell(pc, '2027-04-16').innerText(), /JG vacation\s*\(approved\)/)
   await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, "Took back Fri Apr 16 from JG's vacation.")
 
   const pd = await signIn('PD'); await month(pd, 'April 2027'); await cell(pd, '2027-04-16').click(); await see(pd, 'Taken back by PC'); await takeLink(pd, 'JG', 'Put').click(); await button(pd, 'Put back Fri Apr 16').click(); await see(pd, 'Emailed JG, PC.')
@@ -673,7 +723,7 @@ test('while building a month: a greyed-out name has a link to take the days back
   assert.ok(await pick(pc, 'JG').isEnabled()); assert.match(await cell(pc, '2027-02-02').innerText(), /TC/, 'the draft is kept'); assert.ok((await outbox()).some((m) => m.to === 'jg@test' && /took back/.test(m.subject)), 'told at once')
   await pick(pc, 'JG').click(); await see(pc, 'JG: Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4.')
   // Everyone else sees the day off gone, though the month isn't saved.
-  const sc = await signIn('SC'); await month(sc, 'February 2027'); assert.doesNotMatch(await cell(sc, '2027-02-26').innerText(), /Vacation/); assert.match(await cell(sc, '2027-02-24').innerText(), /Vacation: JG/)
+  const sc = await signIn('SC'); await month(sc, 'February 2027'); assert.doesNotMatch(await cell(sc, '2027-02-26').innerText(), /vacation/); assert.match(await cell(sc, '2027-02-24').innerText(), /JG vacation\s*\(approved\)/)
 })
 
 test('while building: a weekend blocked by vacation links to the day next to it; none for no call or your own; and a day can be put back (#54)', async () => {
@@ -1036,7 +1086,7 @@ test('a busy month fits a 390 and a 360 px screen with no tag cut off, and start
     const pc = await signIn('PC', width); await fits(pc, `December at ${width}`); await whole(pc, `phone ${width} December`)
     await month(pc, 'February 2027'); await pc.evaluate(() => document.fonts.ready); await fits(pc, `February at ${width}`)
     assert.match(await cell(pc, '2027-02-09').innerText(), /PD\s+no call/); assert.match(await cell(pc, '2027-02-26').innerText(), /JG\s+call/); assert.match(await cell(pc, '2027-02-24').innerText(), /SC\s+vac/)
-    assert.match(await cell(pc, '2027-02-23').innerText(), /Vac\s+(TC, MW|MW, TC)/); assert.match(await cell(pc, '2027-02-15').innerText(), /Holiday/)
+    assert.deepEqual(await away(pc, '2027-02-23'), ['MW vac', 'TC vac']); assert.match(await cell(pc, '2027-02-15').innerText(), /Holiday/)
     assert.ok(await top(pc) < 332, `starts ${await top(pc)} px down, and an iPhone 13 shows 664`)
     const todo = button(pc, '5 requests to decide'); assert.equal(await pc.locator('.todo .waiting').count(), 0); assert.deepEqual(await short(pc, '.main'), [])
     await whole(pc, `phone ${width} February`)
