@@ -1,5 +1,6 @@
 // A request tag such as "PD call". Red and dashed with a clock while pending, whatever was asked for.
-// Once approved it's solid with a check: green for call, purple for no call, since they mean opposite things.
+// Once approved it's solid with a check: green for call, purple for no call, since they mean opposite things,
+// and blue for vacation (#73).
 // The icon, the words and the hidden text say the same thing, so it never depends on colour alone.
 const LABEL = { call: 'call', no_call: 'no call', vacation: 'vacation' }
 
