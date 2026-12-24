@@ -6,7 +6,7 @@
 // Everything happens in a throwaway database. If a check fails, tests/screenshots shows every open page.
 import { after, afterEach, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
@@ -14,6 +14,7 @@ import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
 import { fillMonth } from './support/fill.js'
 import { dayList } from '../src/dates.js'
+import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
 delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
@@ -22,6 +23,7 @@ const BROWSER = process.env.BROWSER || 'chrome'
 const SHOTS = fileURLToPath(new URL(`./screenshots/${BROWSER}/`, import.meta.url))
 const TOUR = fileURLToPath(new URL(`./screenshots/tour/${BROWSER}/`, import.meta.url))
 const PHONE = 390 // px: a phone-sized screen, as wide as an iPhone 13. In the iphone run, these pages are an iPhone 13.
+const SMALL = 360 // px: a small Android phone (#11). In the iphone run, the same iPhone with a narrower screen.
 const touch = new WeakSet() // pages on a touch screen, where tap() taps
 
 let db, supabase, site, browser, address, problems, pages, now
@@ -72,8 +74,8 @@ async function itIs(day) {
   await db.query("select set_config('test.today', $1, false)", [day])
 }
 async function openApp(who, width = 1360, path = '') {
-  const iphone = BROWSER === 'iphone' && width === PHONE
-  const page = await (await browser.newContext(iphone ? devices['iPhone 13'] : { viewport: { width, height: 900 } })).newPage()
+  const iphone = BROWSER === 'iphone' && width <= PHONE
+  const page = await (await browser.newContext(iphone ? { ...devices['iPhone 13'], ...(width === SMALL && { viewport: { width, height: 640 } }) } : { viewport: { width, height: 900 } })).newPage()
   if (iphone) touch.add(page)
   page.setDefaultTimeout(10_000)
   await page.clock.setFixedTime(now)
@@ -97,7 +99,12 @@ async function signIn(who, width) {
 }
 // A tap on a touch screen, a click everywhere else.
 const tap = (locator) => touch.has(locator.page()) ? locator.tap() : locator.click()
-const tab = (page, name) => tap(page.locator(`.nav-link:has-text("${name}")`))
+// On a phone, every page is inside the Menu button (#11).
+async function openMenu(page) {
+  const menu = page.locator('.menu-btn')
+  if (await menu.count() && await menu.getAttribute('aria-expanded') === 'false') await tap(menu)
+}
+async function tab(page, name) { await openMenu(page); await tap(page.locator(`.nav-link:has-text("${name}")`)) }
 const refresh = async (page) => { await page.reload(); await page.waitForSelector('.topbar') }
 const see = (page, text) => page.getByText(text).first().waitFor()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -811,7 +818,7 @@ test('the counts are for the whole year of the month on screen, and the Counts p
   const shown = async () => [await pc.innerText('.side h2'), await countsRow(pc, 'TC')]
   const all2026 = ['28', '11', '3', '63']
   await month(pc, 'December 2026'); assert.deepEqual(await shown(), ['2026 counts', all2026])
-  assert.match(await day(pc, 'Dec 25').innerText(), /Christmas[\s\S]*PD/); assert.match(await day(pc, 'Dec 31').getAttribute('aria-label'), /on call PD/)
+  assert.match(await day(pc, 'Dec 25').innerText(), /Holiday[\s\S]*PD/); assert.match(await day(pc, 'Dec 31').getAttribute('aria-label'), /on call PD/)
   await tab(pc, 'Counts'); await see(pc, 'Call counts by day of week — 2026')
   await month(pc, 'June 2026'); assert.deepEqual(await shown(), ['2026 counts', all2026], 'June shows the whole year too')
   assert.equal(await pc.locator('.day:not(.out) .open-slot').count(), 0, 'every day has someone'); await tour(pc, '2026 1 June')
@@ -916,7 +923,7 @@ test('a phone screen can build a month without sideways scrolling, and call take
   const jg = await signIn('JG'); await month(jg, 'February 2027')
   assert.equal(await jg.getByRole('button', { name: /^Build / }).count(), 0)
   const pc = await signIn('PC', PHONE); await build(pc, 'February 2027')
-  assert.equal(await pc.locator('.nav-link:has-text("Enter schedule")').count(), 0, 'Enter schedule is gone')
+  await openMenu(pc); assert.equal(await pc.locator('.nav-link:has-text("Enter schedule")').count(), 0, 'Enter schedule is gone'); await tab(pc, 'Calendar')
   await put(pc, '2027-02-02', 'TC')
   assert.equal(await sideways(pc), 0)
 })
@@ -943,20 +950,42 @@ async function onScreen(page) { // where the pop-up and the chosen day are, once
   throw new Error('The pop-up never stopped moving')
 }
 
+// Every day is on the screen, nothing scrolls sideways, and nothing in a day's box is cut off or sticks out of it (#11).
+async function fits(page, what = '') {
+  assert.equal(await sideways(page), 0, `${what}: no sideways scrolling`)
+  assert.deepEqual(await page.evaluate(() => {
+    const wrong = []
+    const wrap = document.querySelector('.cal-wrap')
+    if (wrap.scrollWidth > wrap.clientWidth) wrong.push('the calendar scrolls inside its box')
+    for (const day of document.querySelectorAll('.cal .day')) {
+      const box = day.getBoundingClientRect()
+      if (box.left < 0 || box.right > document.documentElement.clientWidth) wrong.push(`${day.dataset.day} is off the screen`)
+      for (const el of day.querySelectorAll('span:not(.sr), b')) {
+        const r = el.getBoundingClientRect()
+        const cut = el.clientWidth && el.scrollWidth > el.clientWidth + 1
+        if (r.width && (cut || r.left < box.left || r.right > box.right || r.bottom > box.bottom)) wrong.push(`${day.dataset.day}: ${el.innerText}`)
+      }
+    }
+    return wrong
+  }), [], what)
+}
+// Buttons on the screen that are too short for a thumb (#11).
+const short = (page, where) => page.locator(`${where} button:visible`).evaluateAll((l) => l.filter((b) => b.getBoundingClientRect().height < 43.5).map((b) => b.innerText))
+
 test('signing in on a phone (phone)', async () => {
   const page = await openApp('JG', PHONE); assert.equal(await sideways(page), 0)
   await tap(page.getByLabel('Email', { exact: true })); await page.getByLabel('Email', { exact: true }).fill('jg@test')
   await tap(page.getByLabel('Password')); await page.getByLabel('Password').fill('not-a-real-one')
   await tap(button(page, 'Sign in')); await page.waitForSelector('.topbar')
-  assert.match(await page.innerText('.whoami'), /JG/); assert.equal(await page.innerText('h1'), 'December 2026')
+  assert.equal(await page.innerText('h1'), 'December 2026'); await openMenu(page); assert.match(await page.innerText('.whoami'), /JG/)
 })
 
-test('the calendar on a phone: opens on this month, goes to the next and the one before, and never scrolls sideways (phone)', async () => {
+test('the calendar on a phone: opens on this month, goes to the next and the one before, every day fits across, and nothing scrolls sideways (phone)', async () => {
   const jg = await signIn('JG', PHONE)
   assert.equal(await jg.innerText('h1'), 'December 2026'); assert.equal(await jg.locator('.day.today:not(.out)').count(), 1)
-  await tap(button(jg, 'Next month')); await jg.locator('h1', { hasText: 'January 2027' }).waitFor(); assert.equal(await sideways(jg), 0)
+  await tap(button(jg, 'Next month')); await jg.locator('h1', { hasText: 'January 2027' }).waitFor(); await fits(jg)
   await tap(button(jg, 'Previous month')); await tap(button(jg, 'Previous month')); await jg.locator('h1', { hasText: 'November 2026' }).waitFor()
-  assert.equal(await sideways(jg), 0) // the page; the month itself still scrolls inside its box until #11
+  await fits(jg)
 })
 
 test('the day pop-up on a phone is a sheet across the bottom that keeps the day in view, and closes (phone)', async () => {
@@ -975,6 +1004,131 @@ test('a call request sent from a phone shows red on its day (phone)', async () =
   await tap(button(jg, 'Close')); await jg.locator('.day-popup').waitFor({ state: 'detached' })
   const tag = day(jg, 'Apr 20').locator('.chip.pending', { hasText: 'JG call' }); await tag.waitFor()
   assert.equal(await tag.evaluate((t) => getComputedStyle(t).borderTopColor), 'rgb(180, 35, 24)', 'red, as a waiting request')
+})
+
+// ---------- The phone layout (#11) ----------
+const askAs = async (who, type, days) => {
+  const { rows: [p] } = await db.query('select auth_user_id as id from people where initials = $1', [who])
+  await db.exec('begin'); await callAs(db, p.id, 'submit_request', Array.isArray(days) ? { p_type: type, p_days: days } : { p_type: type, p_start: days }); await db.exec('commit')
+}
+// A busy February 2027: every kind of tag, waiting and approved, two on one day, and a vacation next to a weekend.
+async function busyFebruary() {
+  await onVacation('TC', ['2027-02-22', '2027-02-23', '2027-02-24'], 'MW'); await onVacation('MW', ['2027-02-23'], 'PD')
+  await askAs('JG', 'call', '2027-02-26'); await askAs('PD', 'no_call', '2027-02-09'); await askAs('MW', 'call', '2027-02-10')
+  await askAs('SC', 'vacation', ['2027-02-24', '2027-02-25']); await askAs('JG', 'no_call', '2027-02-10')
+}
+const bar = (page) => page.locator('.phone-bar')
+const strip = (page) => page.locator('.counts-strip').getAttribute('aria-label')
+const top = (page) => page.locator('.cal').evaluate((c) => c.getBoundingClientRect().top + window.scrollY)
+
+test('styles.css and the app agree on what a phone is, and none of it is for paper (#11) (phone)', () => {
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
+  const queries = [...css.matchAll(/@media ([^{]*840px[^{]*) \{/g)].map((m) => m[1])
+  assert.ok(queries.length > 0); assert.deepEqual([...new Set(queries)], [PHONE_WIDTHS]); assert.match(PHONE_WIDTHS, /^screen and /)
+})
+
+test('a busy month fits a 390 and a 360 px screen with no tag cut off, and starts in the top half of the screen (#11) (phone)', async () => {
+  await busyFebruary()
+  for (const width of [PHONE, SMALL]) {
+    const pc = await signIn('PC', width); await fits(pc, `December at ${width}`); await whole(pc, `phone ${width} December`)
+    await month(pc, 'February 2027'); await pc.evaluate(() => document.fonts.ready); await fits(pc, `February at ${width}`)
+    assert.match(await cell(pc, '2027-02-09').innerText(), /PD\s+no call/); assert.match(await cell(pc, '2027-02-26').innerText(), /JG\s+call/); assert.match(await cell(pc, '2027-02-24').innerText(), /SC\s+vac/)
+    assert.match(await cell(pc, '2027-02-23').innerText(), /Vac\s+(TC, MW|MW, TC)/); assert.match(await cell(pc, '2027-02-15').innerText(), /Holiday/)
+    assert.ok(await top(pc) < 332, `starts ${await top(pc)} px down, and an iPhone 13 shows 664`)
+    const todo = button(pc, '5 requests to decide'); assert.equal(await pc.locator('.todo .waiting').count(), 0); assert.deepEqual(await short(pc, '.main'), [])
+    await whole(pc, `phone ${width} February`)
+    await tap(todo); await pc.locator('.todo .waiting li').nth(4).waitFor(); assert.deepEqual(await short(pc, '.todo'), []); await tap(todo)
+    await build(pc, 'February 2027'); await fits(pc, `building at ${width}`); assert.ok(await top(pc) < 332, `building: starts ${await top(pc)} px down`); await tour(pc, `phone ${width} building February`)
+    await month(pc, 'July 2027'); await fits(pc, `July at ${width}`); await month(pc, 'November 2027'); await fits(pc, `building November at ${width}`)
+    await tap(cell(pc, '2027-11-25').locator('.dn')); await pc.locator('.day-popup').getByText('Thanksgiving').waitFor(); await tap(button(pc, 'Close')) // the day's sheet gives the name
+    const jg = await signIn('JG', width); await startVacation(jg, '2027-04-12'); await tap(cell(jg, '2027-04-16').locator('.dn')); await cell(jg, '2027-04-17').getByText('Blocked').waitFor(); await fits(jg, `asking for vacation at ${width}`)
+  }
+})
+
+test('a red tag opens its request on a phone, and so does its button in the day, which is big enough for a thumb (#11) (phone)', async () => {
+  await busyFebruary(); const pc = await signIn('PC', PHONE); await month(pc, 'February 2027')
+  await tap(pill(pc, 'Feb 9', 'PD no call')); await deciding(pc).getByText('PD · no call').waitFor(); await tap(button(pc, 'Close'))
+  await tap(cell(pc, '2027-02-10').locator('.dn')); await pc.locator('.day-popup').waitFor(); assert.equal(await deciding(pc).count(), 0)
+  assert.deepEqual(await short(pc, '.day-popup'), [])
+  await tap(button(pc, 'Open MW call request')); await deciding(pc).getByText('MW · call').waitFor(); assert.deepEqual(await short(pc, '.day-popup'), [])
+  await tap(button(deciding(pc), 'Approve')); await see(pc, 'Approved. MW is on call Wed Feb 10.')
+})
+
+test('a phone leaves out a last week that has nothing to do with the month, and a computer keeps it (#11) (phone)', async () => {
+  const jg = await signIn('JG', PHONE); const lastDay = (page) => page.locator('.cal .day').last().getAttribute('data-day')
+  for (const [name, last] of [['December 2026', '2027-01-02'], ['February 2027', '2027-03-06'], ['April 2027', '2027-05-08'], ['July 2027', '2027-08-07']]) {
+    await month(jg, name); assert.equal(await lastDay(jg), last, name)
+  }
+  const wide = await signIn('SC'); assert.equal(await lastDay(wide), '2027-01-09')
+  await wide.setViewportSize({ width: 840, height: 900 }); await wide.waitForFunction(() => document.querySelectorAll('.day').length === 35); assert.equal(await lastDay(wide), '2027-01-02')
+  await wide.setViewportSize({ width: 841, height: 900 }); await wide.waitForFunction(() => document.querySelectorAll('.day').length === 42)
+})
+
+test("the menu on a phone: one button with a number for everything waiting, and it closes after a choice, a tap outside or Esc (#11) (phone)", async () => {
+  await confirmDays({ '2027-04-20': 'JG' }); await askAs('SC', 'call', '2027-04-21'); await askAs('TC', 'no_call', '2027-04-27')
+  const jg = await signIn('JG'); await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await jg.selectOption('.swap-box select', { label: 'PC' })
+  await button(jg, 'Ask PC to take it').click(); await see(jg, 'Asked PC to take')
+  const pc = await signIn('PC', PHONE); const menu = pc.locator('.menu-btn'); const list = pc.locator('.phone-menu')
+  assert.match(await menu.innerText(), /^Menu\s*3/, 'two requests and a swap'); assert.equal(await pc.locator('.nav-link').count(), 0)
+  await tap(menu); await tour(pc, 'phone menu'); assert.deepEqual(await short(pc, '.topbar'), [])
+  assert.match(await list.locator('.nav-link', { hasText: 'Approvals' }).innerText(), /2$/); assert.match(await list.locator('.nav-link', { hasText: 'My requests' }).innerText(), /My requests\s*1/)
+  assert.match(await list.innerText(), /Signed in as PC · call scheduler/); assert.equal(await sideways(pc), 0)
+  await pc.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
+  await tap(menu); const { height } = pc.viewportSize()
+  if (touch.has(pc)) await pc.touchscreen.tap(20, height - 40); else await pc.mouse.click(20, height - 40)
+  await list.waitFor({ state: 'detached' }); assert.equal(await pc.locator('.day-popup').count(), 0, 'the tap only closes the menu')
+  await tap(menu); await tap(button(list, 'Settings')); await list.waitFor({ state: 'detached' }); assert.equal(await pc.innerText('h1'), 'Settings')
+  await tap(menu); await tap(button(list, 'Sign out')); await pc.locator('input[type=password]').waitFor()
+  const sc = await signIn('SC', PHONE); assert.equal(await sc.locator('.menu-btn').innerText(), 'Menu', 'no number when nothing waits')
+})
+
+test('building on a phone: a bar stays at the bottom with the counts, how far along, More, Undo and Save (#11) (phone)', async () => {
+  const pc = await signIn('PC', PHONE); await build(pc, 'February 2027'); await see(pc, '6 of 28 filled')
+  const { height } = pc.viewportSize()
+  const stays = async (when) => { const b = await bar(pc).boundingBox(); assert.ok(Math.abs(b.y + b.height - height) < 2, `${when}: ${JSON.stringify(b)} of ${height}`) }
+  const clear = async (when) => {
+    await pc.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); const end = await pc.locator('.side').boundingBox(); const b = await bar(pc).boundingBox()
+    assert.ok(end.y + end.height <= b.y, `${when}: the end of the page scrolls clear of the bar`); await stays(when)
+  }
+  await stays('at the top'); await clear('scrolled down'); assert.match(await strip(pc), /TC 12 total, 2 weekends/); assert.match(await strip(pc), /PC 0 total, 0 weekends/)
+  await put(pc, '2027-02-26', 'TC'); await see(pc, '11 of 28 filled'); assert.match(await strip(pc), /TC 17 total, 3 weekends/); await clear('after a sheet has closed'); await tour(pc, 'phone build bar')
+
+  await tap(pc.locator('.counts-strip')); const panel = pc.locator('.bar-panel'); await panel.getByRole('button', { name: 'Actual' }).waitFor(); assert.deepEqual(await short(pc, '.phone-bar'), [])
+  assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /17\s*\+5/); await tap(button(panel, 'Actual')); assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /0$/)
+  await tour(pc, 'phone build bar counts'); assert.match(await strip(pc), /TC 17 total/, 'the bar always counts the draft'); await tap(pc.locator('.counts-strip')); await panel.waitFor({ state: 'detached' })
+  await tap(pc.locator('.bar-row .progress')); assert.match(await panel.innerText(), /Still open: Mon Feb 1 – Wed Feb 3, .*Tue Feb 23/); await pc.keyboard.press('Escape'); await panel.waitFor({ state: 'detached' })
+
+  await tap(button(pc, 'Undo')); await see(pc, '6 of 28 filled'); assert.match(await strip(pc), /TC 12 total/); assert.ok(await button(pc, 'Undo').isDisabled())
+  await put(pc, '2027-02-02', 'TC'); await tap(button(pc, 'More')); await tap(button(panel, 'Start over')); await see(pc, "This takes out all 1 day you've filled in."); await tap(button(panel, 'Keep my draft')); await see(pc, '7 of 28 filled')
+  await tap(button(pc, 'More')); await tap(button(panel, 'Start over')); await tap(button(panel, 'Start over')); await see(pc, '6 of 28 filled')
+  await tap(button(pc, 'More')); await tap(button(panel, 'Stop building')); await bar(pc).waitFor({ state: 'detached' }); assert.equal(await pc.evaluate(() => document.documentElement.style.getPropertyValue('--build-bar')), '', 'the room it took is given back')
+})
+
+test("saving from a phone: who loses which day is asked first, why it was refused shows at the bottom, and so does a draft that wasn't kept (#11) (phone)", async () => {
+  await db.query("insert into month_drafts (person_id, month, days) select p.id, '2027-02-01', jsonb_build_object('2027-02-15', j.id) from people p, people j where p.initials = 'PC' and j.initials = 'JG'")
+  await finishDraft('PC', '2027-02-01')
+  const pc = await signIn('PC', PHONE); await build(pc, 'February 2027'); await see(pc, '28 of 28 filled')
+  await tap(saveButton(pc)); const panel = pc.locator('.bar-panel'); assert.match(await panel.innerText(), /SC loses Mon Feb 15 to JG \(holiday sign-up\)/); await tour(pc, 'phone saving'); await tap(button(panel, 'Not yet'))
+  await askAs('MW', 'vacation', ['2027-02-24']) // after this page loaded
+  await tap(saveButton(pc)); await tap(button(panel, 'Save and show everyone')); await panel.getByText("Nothing was saved. February 2027 isn't ready yet.").waitFor()
+  await button(pc, 'Decide this request before you can save').waitFor(); assert.ok(await saveButton(pc).isDisabled())
+  await pc.route(/rpc\/save_draft/, (r) => r.fulfill({ status: 400, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"message":"no connection"}' }))
+  await tap(button(pc, 'More')); await tap(button(panel, 'Start over')); await tap(button(panel, 'Start over'))
+  await bar(pc).locator('.bar-buttons').getByText("Couldn't save your draft: no connection").waitFor()
+  await pc.unroute(/rpc\/save_draft/); await db.query("delete from requests where status = 'pending'"); await finishDraft('PC', '2027-02-01'); await refresh(pc); await build(pc, 'February 2027'); await see(pc, '28 of 28 filled')
+  await pc.evaluate(() => window.scrollTo(0, 99999)); await tap(saveButton(pc)); await tap(button(panel, 'Save and show everyone')); await see(pc, 'February 2027 is saved.')
+  await pc.waitForFunction(() => window.scrollY === 0); assert.equal(await bar(pc).count(), 0)
+})
+
+test("the Counts page on a phone is two short tables that fit, and one on a computer (#11) (phone)", async () => {
+  for (const width of [PHONE, SMALL]) {
+    const jg = await signIn('JG', width); await tab(jg, 'Counts'); await jg.getByLabel('Year').selectOption('2026')
+    const heads = await jg.locator('.card').first().locator('table').evaluateAll((l) => l.map((t) => [...t.querySelectorAll('thead th')].map((h) => h.textContent)))
+    assert.deepEqual(heads, [['Name', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Total'], ['Name', 'Weekends', 'Holidays', 'To 9 weekends']])
+    assert.equal(await sideways(jg), 0); assert.deepEqual(await jg.locator('th, td').evaluateAll((l) => l.filter((c) => { const r = document.createRange(); r.selectNodeContents(c); const t = r.getBoundingClientRect(); const b = c.getBoundingClientRect(); return t.width && (t.left < b.left + 2 || t.right > b.right - 2) }).map((c) => c.textContent)), [], 'no number or heading is cut off')
+    await whole(jg, `phone ${width} Counts page`)
+  }
+  const wide = await signIn('SC'); await tab(wide, 'Counts'); assert.equal(await wide.locator('.card').first().locator('table').count(), 1)
 })
 
 // ---------- A swap waiting for you (#29) ----------

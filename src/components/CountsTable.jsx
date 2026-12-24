@@ -6,9 +6,12 @@ const KEYS = ['weekdays', 'weekend_blocks', 'holidays', 'total']
 const fmt = (n) => Number(n).toFixed(2).replace(/\.00$/, '')
 const fmtChange = (n) => (n > 0 ? '+' : '−') + fmt(Math.abs(n))
 
+const rowsOf = (data, year, scope) => data.counts.filter((c) => c.year === year && c.scope === scope).sort((a, b) => a.initials.localeCompare(b.initials))
+const withChanges = (changes) => (r, k) => Number(r[k]) + (changes?.[r.person_id]?.[k] ?? 0)
+
 export default function CountsTable({ data, year, scope, highlight, changes = null }) {
-  const rows = data.counts.filter((c) => c.year === year && c.scope === scope).sort((a, b) => a.initials.localeCompare(b.initials))
-  const value = (r, k) => Number(r[k]) + (changes?.[r.person_id]?.[k] ?? 0)
+  const rows = rowsOf(data, year, scope)
+  const value = withChanges(changes)
   const moved = (r, k) => Math.round((changes?.[r.person_id]?.[k] ?? 0) * 100) / 100
   const sum = (k) => rows.reduce((t, r) => t + value(r, k), 0)
   const cell = (r, k) => {
@@ -46,5 +49,23 @@ export default function CountsTable({ data, year, scope, highlight, changes = nu
         </tr>
       </tfoot>
     </table>
+  )
+}
+
+// Everyone's total and weekends with the draft included, in the bar at the bottom of a phone while a month is being
+// built (#11). It's one button, which opens the full table.
+export function CountsStrip({ data, year, changes, open, onClick }) {
+  const rows = rowsOf(data, year, 'anticipated')
+  const value = withChanges(changes)
+  const line = (name, cell, className) => (
+    <span className={`strip-line ${className}`}><span>{name}</span>{rows.map((r) => <span key={r.person_id}>{cell(r)}</span>)}</span>
+  )
+  return (
+    <button className="counts-strip" aria-expanded={open} onClick={onClick} style={{ '--people': rows.length }}
+      aria-label={`${year} counts with your draft: ${rows.map((r) => `${r.initials} ${fmt(value(r, 'total'))} total, ${fmt(value(r, 'weekend_blocks'))} weekends`).join('; ')}`}>
+      {line('', (r) => r.initials, 'who-line')}
+      {line('Total', (r) => fmt(value(r, 'total')), '')}
+      {line('Wknds', (r) => fmt(value(r, 'weekend_blocks')), '')}
+    </button>
   )
 }

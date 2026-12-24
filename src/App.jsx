@@ -8,8 +8,10 @@ import MyRequests from './components/MyRequests.jsx'
 import RulesPage from './components/RulesPage.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
 import Settings from './components/Settings.jsx'
+import PhoneMenu from './components/PhoneMenu.jsx'
 import { todayIso } from './dates.js'
 import { isWaiting } from './timeOff.js'
+import { usePhone } from './phone.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
 const CHECK_EVERY = 60_000 // how often to look for other people's changes while the app is on screen
@@ -66,6 +68,7 @@ async function fetchAll() {
 }
 
 export default function App() {
+  const phone = usePhone()
   const [session, setSession] = useState(undefined)
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -197,30 +200,37 @@ export default function App() {
     ['settings', 'Settings'],
   ]
 
+  const brand = <div className="brand">Call Schedule</div>
+  const nav = (
+    <nav aria-label="Main" className="nav">
+      {tabs.map(([key, label]) => (
+        <button key={key} className={'nav-link' + (tab === key ? ' active' : '')}
+          aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
+          {label}
+          {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
+          {key === 'mine' && swapsCount > 0 && (
+            <span className="badge" title={`${swapsCount} swap${swapsCount > 1 ? 's' : ''} waiting for your answer`}>
+              {swapsCount}<span className="sr"> swap{swapsCount > 1 ? 's' : ''} waiting for your answer</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  )
+  const signedInAs = <>Signed in as <b>{data.me.initials}</b>{roleLabel}</>
+  const whoami = (
+    <div className="whoami">
+      {phone ? <span>{signedInAs}</span> : signedInAs}
+      <button className="link-btn" onClick={() => supabase.auth.signOut()}>Sign out</button>
+    </div>
+  )
+
   return (
     <div>
       <header className="topbar">
-        <div className="topbar-left">
-          <div className="brand">Call Schedule</div>
-          <nav aria-label="Main" className="nav">
-            {tabs.map(([key, label]) => (
-              <button key={key} className={'nav-link' + (tab === key ? ' active' : '')}
-                aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
-                {label}
-                {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
-                {key === 'mine' && swapsCount > 0 && (
-                  <span className="badge" title={`${swapsCount} swap${swapsCount > 1 ? 's' : ''} waiting for your answer`}>
-                    {swapsCount}<span className="sr"> swap{swapsCount > 1 ? 's' : ''} waiting for your answer</span>
-                  </span>
-                )}
-              </button>
-            ))}
-          </nav>
-        </div>
-        <div className="whoami">
-          <>Signed in as <b>{data.me.initials}</b>{roleLabel}</>
-          <button className="link-btn" onClick={() => supabase.auth.signOut()}>Sign out</button>
-        </div>
+        {phone
+          ? <>{brand}<PhoneMenu waiting={approvalsCount + swapsCount}>{nav}{whoami}</PhoneMenu></>
+          : <><div className="topbar-left">{brand}{nav}</div>{whoami}</>}
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}

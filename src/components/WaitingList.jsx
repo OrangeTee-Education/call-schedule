@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { dayList } from '../dates.js'
 import { canDecide } from './Approvals.jsx'
 import { typeLabel } from './Chip.jsx'
@@ -19,5 +20,18 @@ export default function WaitingList({ requests, data, openRequest }) {
         )
       })}
     </ul>
+  )
+}
+
+// On a phone (#11) the requests are one line, so the month starts higher up. A tap opens the list.
+export function WaitingFold({ title, ...list }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="todo fold" aria-label={title}>
+      <button className="fold-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {title}<span aria-hidden="true">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && <WaitingList {...list} />}
+    </section>
   )
 }

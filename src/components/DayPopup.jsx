@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { isPhone } from '../phone.js'
 
 const GAP = 8
-// Below this width a pop-up can't fit beside every column, so it becomes a sheet at the bottom. Matches styles.css.
-const SHEET = '(max-width: 840px)'
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]'
 
 // A pop-up beside `anchor` (the day's box on the calendar): to its right if there's room, otherwise to its left,
-// and always inside the window. Closes with Esc or a click outside; clicking another day moves it there instead.
+// and always inside the window. On a phone's width it can't fit beside every column, so it's a sheet at the bottom.
+// Closes with Esc or a click outside; clicking another day moves it there instead.
 export default function DayPopup({ anchor, label, onClose, children }) {
   const ref = useRef(null)
 
   const place = useCallback(() => {
     const el = ref.current
     if (!el) return
-    if (window.matchMedia(SHEET).matches) {
+    if (isPhone()) {
       el.style.left = el.style.top = ''
       return
     }
@@ -32,7 +32,7 @@ export default function DayPopup({ anchor, label, onClose, children }) {
   // As a sheet, it would cover days low on the screen, so scroll the page until the day shows above it.
   const reveal = useCallback(() => {
     const el = ref.current
-    if (!el || !window.matchMedia(SHEET).matches) return
+    if (!el || !isPhone()) return
     document.body.style.paddingBottom = `${el.offsetHeight}px` // room to scroll up the last week of the month
     const day = anchor.getBoundingClientRect()
     const hidden = day.bottom + GAP - (window.innerHeight - el.offsetHeight)
