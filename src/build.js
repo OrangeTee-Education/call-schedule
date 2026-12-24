@@ -161,6 +161,20 @@ export function countChanges(data, draft, year) {
   return out
 }
 
+// What each person has in the month being built (#74), assigned days and the draft together, in the same columns:
+// { personId: { weekdays, weekend_blocks, holidays, total } }. `days` is monthDays(): the days "20 of 28 filled" counts.
+export function monthCounts(data, draft, days) {
+  const out = {}
+  for (const d of days) {
+    const p = holderOf(data, draft, d)
+    if (!p) continue
+    const c = dayCredit(d, data.holidays)
+    const t = (out[p] ??= { weekdays: 0, weekend_blocks: 0, holidays: 0, total: 0 })
+    for (const k of Object.keys(t)) t[k] += c[k]
+  }
+  return out
+}
+
 // The days the draft takes from someone who had them, grouped by person: [{ who, days: [{ day, to, origin }] }].
 // Saving emails each of them.
 export function movedFrom(data, draft) {
