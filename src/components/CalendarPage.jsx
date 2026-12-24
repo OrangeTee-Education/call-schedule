@@ -193,7 +193,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const countYear = view.y // the counts are always for the whole year of the month on screen (#66)
   const draftChanges = building ? countChanges(data, draft, countYear) : null
   const changes = scope === 'anticipated' ? draftChanges : null
-  const builtMonth = building ? { name: month, counts: monthCounts(data, draft, buildDays) } : null // each person's days in it (#74)
+  const builtMonth = building ? { name: month, counts: monthCounts(data, draft, buildDays.filter((d) => Number(d.slice(0, 4)) === countYear)) } : null // each person's days in it (#74), this year's only, so they add up to the counts
   const nextYear = buildDays.filter((d) => Number(d.slice(0, 4)) > countYear) // the Dec 31 weekend's days in January
   const problemDays = building ? new Set(problemsIn(data, draft).map((p) => p.day)) : new Set()
   const myDraft = data.drafts[ym]
@@ -218,7 +218,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       </div>
       <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} builtMonth={scope === 'anticipated' ? builtMonth : null} />
       <p className="muted small">
-        {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? `, plus your draft. The blue number is how many of those days are in ${month}, your draft included${nextYear.length ? ` (with ${dayList(nextYear)}, which ${nextYear.length === 1 ? 'counts' : 'count'} in ${countYear + 1})` : ''}` : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
+        {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? `, plus your draft. The blue number is how many of those days are in ${month}, your draft included, and above it is the rest of ${countYear}${nextYear.length ? `. ${dayList(nextYear)} ${nextYear.length === 1 ? 'counts' : 'count'} in ${countYear + 1}, so not here` : ''}` : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
       </p>
     </>
   )
