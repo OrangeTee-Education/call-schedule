@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { iso, monthGrid, monthName, phoneGrid, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
 import { daysGivenUp, waitingInMonth } from '../timeOff.js'
@@ -93,8 +93,9 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const noneBefore = building && monthDays(iso(new Date(view.y, view.m - 1, 1)).slice(0, 7), data).length === 0 // 2026 is only to look at (#66)
   const inBuild = useMemo(() => new Set(buildDays), [buildDays])
 
-  // Start from the draft kept in the database, when building starts or moves to another month.
-  useEffect(() => {
+  // Start from the draft kept in the database, when building starts or moves to another month. As a layout effect, it's in
+  // before the month is drawn; otherwise the days show as open for an instant (#75).
+  useLayoutEffect(() => {
     if (!building) return
     setDraft(tidy(data, data.drafts[ym]?.days ?? {}))
     setUndo([]); setLast(''); setDraftState(data.drafts[ym] ? 'Picked up where you left off.' : '')

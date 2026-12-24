@@ -1627,7 +1627,10 @@ test('a draft is there again right after Stop building, leaving the page, or ope
   const pc = await signIn('PC'); await build(pc, 'February 2027'); const has = async (d, who) => assert.match(await cell(pc, d).innerText(), new RegExp(who), `${d} after coming back`)
   await put(pc, '2027-02-02', 'TC'); await see(pc, 'Draft saved.')
   await button(pc, 'Stop building').click(); await button(pc, 'Continue building February').click(); await has('2027-02-02', 'TC'); await put(pc, '2027-02-03', 'MW'); await see(pc, 'Draft saved.')
-  await tab(pc, 'Counts'); await tab(pc, 'Calendar'); await has('2027-02-03', 'MW'); await put(pc, '2027-02-23', 'TC'); await see(pc, 'Draft saved.')
+  await tab(pc, 'Counts')
+  const first = await pc.evaluate(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Calendar').click(); await Promise.resolve(); return document.querySelector('[data-day="2027-02-03"]')?.innerText })
+  assert.match(first ?? '', /MW/, 'there as soon as the page is, not an instant later')
+  await has('2027-02-03', 'MW'); await put(pc, '2027-02-23', 'TC'); await see(pc, 'Draft saved.')
   await openOffer(pc); await closePopup(pc); await button(pc, 'Continue building February').click(); await has('2027-02-23', 'TC'); await put(pc, '2027-02-16', 'MW'); await see(pc, 'Draft saved.')
   assert.deepEqual(await inDraft(), ['2027-02-02', '2027-02-03', '2027-02-16', '2027-02-23'])
   // Another computer's clicks still come in with the next load. An empty draft is no draft.
