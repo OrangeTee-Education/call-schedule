@@ -8,6 +8,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { inflateSync } from 'node:zlib'
 import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
@@ -1856,6 +1857,196 @@ test('Rules on a phone: nothing scrolls sideways, every tag fits its day, and th
 // Not a check of the rules: pictures of the app in this browser, saved on every run to tests/screenshots/tour/<browser>/
 // so it can be looked at before merging. On GitHub, each browser's are on the run's Summary page. In the iphone run
 // they're an iPhone's screen: the calendar, the bottom sheet and the build bar.
+// ---------- The month on paper (#12) ----------
+const paper = (page) => page.locator('.paper')
+const onPaper = (page, iso) => page.locator(`.paper-day[data-print="${iso}"]`)
+const words = (locator) => locator.evaluate((el) => { // it's hidden, so innerText would run the words together
+  const texts = [], walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  while (walk.nextNode()) texts.push(walk.currentNode.data)
+  return texts.join(' ').replace(/\s+/g, ' ').trim()
+})
+const boxText = (page, iso) => words(onPaper(page, iso))
+const status = (page) => words(page.locator('.paper-status'))
+// Every open day of a month, straight onto the schedule as confirmed days.
+async function fillSchedule(monthIso) {
+  for (const [d, id] of Object.entries(await fillMonth(db, monthIso))) await db.query("insert into assignments (day, person_id, source) values ($1, $2, 'confirmed')", [d, id])
+  await db.query("update assignments set source = 'confirmed' where day in (select unnest(month_days($1)))", [monthIso])
+}
+// Approved time off, straight in: { '2027-05-20': { vacation: ['JG'], no_call: ['TC'] } }
+async function timeOff(days) {
+  for (const [d, kinds] of Object.entries(days)) for (const [reason, people] of Object.entries(kinds)) for (const who of people) {
+    await db.query('insert into unavailable_days (person_id, day, reason) select id, $1, $2::unavailable_reason from people where initials = $3', [d, reason, who])
+  }
+}
+// The page as paper: letter, sideways or upright, at 96 px to the inch. Everything inside runs with the print styles on.
+async function asPaper(page, job, [width, height] = [1056, 816]) {
+  const was = page.viewportSize()
+  await page.setViewportSize({ width, height }); await page.emulateMedia({ media: 'print' })
+  try { return await job() } finally { await page.emulateMedia({ media: null }); await page.setViewportSize(was) }
+}
+// How many times each letter size is used in the real PDF, in points: { 34: 29, 14: 34 }. Chrome doesn't always use the print
+// styles on paper that it uses on the screen, so asPaper can't show this.
+async function pdfLetters(page) {
+  const pdf = await page.pdf({ preferCSSPageSize: true }), sizes = {}
+  for (let at = pdf.indexOf('stream\n'); at > -1; at = pdf.indexOf('stream\n', at + 1)) {
+    let text = ''
+    try { text = inflateSync(pdf.subarray(at + 7)).toString('latin1') } catch { continue } // a picture or a font
+    for (const [, px] of text.matchAll(/([\d.]+) Tf/g)) { const pt = Math.round(px * 7.5) / 10; sizes[pt] = (sizes[pt] ?? 0) + 1 }
+  }
+  return sizes
+}
+// What's wrong with the paper on the screen: anything past the edge of its box or the sheet, or a date under the initials.
+const misfits = (page) => page.evaluate(() => {
+  const wrong = []
+  const ink = (el) => { // where the letters are, not the space around them: capitals are about 0.73 of the type size
+    const range = document.createRange(); range.selectNodeContents(el)
+    const r = range.getBoundingClientRect(), half = parseFloat(getComputedStyle(el).fontSize) * 0.365, middle = (r.top + r.bottom) / 2
+    return { left: r.left, right: r.right, top: middle - half, bottom: middle + half }
+  }
+  const sheet = document.querySelector('.paper').getBoundingClientRect()
+  if (document.documentElement.scrollWidth > innerWidth || sheet.height > innerHeight || document.documentElement.scrollHeight > innerHeight) wrong.push(`more than a page: ${sheet.width} x ${sheet.height}`)
+  for (const day of document.querySelectorAll('.paper-day')) {
+    const box = day.getBoundingClientRect(), say = (what) => wrong.push(`${day.dataset.print} ${what}`)
+    const parts = [...day.querySelectorAll('.paper-date, .paper-hol, .paper-who > *, .paper-pill')].map((el) => [el, ink(el)])
+    for (const [el, r] of parts) if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom) say(`${el.textContent} is cut off`)
+    for (const pill of day.querySelectorAll('.paper-pill')) {
+      const p = pill.getBoundingClientRect(), r = ink(pill)
+      if (r.left < p.left || r.right > p.right) say(`${pill.textContent} is wider than its pill`)
+    }
+    parts.forEach(([a, x], i) => parts.slice(i + 1).forEach(([b, y]) => {
+      if (x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom) say(`${a.textContent} is on ${b.textContent}`)
+    }))
+  }
+  return wrong
+})
+// Chrome can make the real PDF: how many pages, and each one's size in points (letter sideways is 792 by 612).
+async function pdfPages(page, path) {
+  const pdf = (await page.pdf({ preferCSSPageSize: true, ...(path && { path }) })).toString('latin1')
+  return [...pdf.matchAll(/\/Type \/Page\b[^s][\s\S]*?\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map((m) => `${m[1]} x ${m[2]}`)
+}
+test('every month of 2027, and February 2026 with its four weeks, prints on one page with nothing cut off, sideways or upright, however crowded (#12)', async () => {
+  const months = Array.from({ length: 12 }, (_, i) => `2027-${String(i + 1).padStart(2, '0')}`)
+  for (const m of months) await fillSchedule(`${m}-01`)
+  // MW, the widest initials, on call with 2, 3, 4 and 5 people off, and with five off on every holiday, and one, two and three around them.
+  const off = [['JG'], ['JG', 'PC'], ['JG', 'PC', 'PD'], ['JG', 'PC', 'PD', 'SC'], ['JG', 'PC', 'PD', 'SC', 'TC']]
+  const holidays = (await db.query("select observed_date::text as d from holidays where observed_date >= '2027-01-01'")).rows.map((h) => h.d)
+  const crowded = Object.fromEntries([...months.flatMap((m) => off.map((who, i) => [`${m}-${String(12 + i)}`, who])), ...holidays.map((d) => [d, off[4]])])
+  await db.exec('delete from unavailable_days')
+  for (const [d, who] of Object.entries(crowded)) await timeOff({ [d]: { no_call: who.slice(0, 2), vacation: who.slice(2) } })
+  await confirmDays(Object.fromEntries(Object.keys(crowded).map((d) => [d, 'MW'])))
+
+  const pc = await signIn('PC')
+  const weeks = { '2026-02': 4 }
+  for (const m of months) weeks[m] = ['2027-01', '2027-05', '2027-10'].includes(m) ? 6 : 5
+  for (const [m, rows] of Object.entries(weeks)) {
+    await month(pc, monthOf(`${m}-01`))
+    assert.equal(await pc.locator('.paper-day').count(), rows * 7, `${m} has ${rows} weeks`)
+    assert.equal(await status(pc), 'On call', m)
+    for (const sheet of [[1056, 816], [816, 1056]]) await asPaper(pc, async () => assert.deepEqual(await misfits(pc), [], `${m} on ${sheet}`), sheet)
+    if (BROWSER === 'chrome') assert.deepEqual(await pdfPages(pc), ['792 x 612'], `${m}: one page of letter paper, sideways`)
+  }
+  await month(pc, 'December 2027'); assert.match(await boxText(pc, '2027-12-31'), /^31 New Year's Day 2028 MW JG no call PC no call PD vac SC vac TC vac$/)
+})
+
+test('readable from a few feet away: the initials are a third of an inch tall in a six-week month and bigger in a five-week one, in color or in black and white (#12)', async () => {
+  await fillSchedule('2027-05-01'); await fillSchedule('2027-06-01'); await timeOff({ '2027-05-12': { no_call: ['JG'], vacation: ['PD'] }, '2027-05-18': { vacation: ['JG'] } })
+  const pc = await signIn('PC'); await month(pc, 'May 2027')
+  const capital = (iso) => onPaper(pc, iso).locator('.paper-who').evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * 0.73 / 96) // inches
+  await asPaper(pc, async () => {
+    for (const d of ['2027-05-11', '2027-05-18']) assert.ok(await capital(d) > 0.33, `${d}: ${await capital(d)} in`)
+    // The shading prints without ticking "Background graphics", and tells the pills apart without color. So do their words.
+    const look = (kind) => onPaper(pc, '2027-05-12').locator(`.paper-pill.${kind}`).evaluate((el) => { const c = getComputedStyle(el); return [c.printColorAdjust ?? c.webkitPrintColorAdjust, c.backgroundColor, c.borderTopStyle] })
+    assert.deepEqual(await look('no_call'), ['exact', 'rgb(255, 255, 255)', 'solid']); assert.deepEqual(await look('vacation'), ['exact', 'rgb(230, 239, 250)', 'solid'])
+  })
+  if (BROWSER === 'chrome') assert.ok((await pdfLetters(pc))[34] > 24, `in the PDF too: ${JSON.stringify(await pdfLetters(pc))}`)
+  const may = await asPaper(pc, () => capital('2027-05-11')); await month(pc, 'June 2027')
+  assert.ok(await asPaper(pc, () => capital('2027-06-15')) > may * 1.15)
+  if (BROWSER === 'chrome') assert.ok((await pdfLetters(pc))[40] > 24, `in the PDF too: ${JSON.stringify(await pdfLetters(pc))}`)
+})
+
+test("what's on the paper: who's on call, holidays and time off, each person in a pill of their own; nothing pending, and none of the app (#12)", async () => {
+  const rpc = (who, name, args) => db.query('select auth_user_id from people where initials = $1', [who]).then(async ({ rows: [p] }) => { await db.exec('begin'); const r = await callAs(db, p.auth_user_id, name, args); await db.exec('commit'); return r })
+  await onVacation('JG', ['2027-05-20', '2027-05-21'], 'PC'); await onVacation('PD', ['2027-05-20', '2027-05-21'], 'PC'); await onVacation('SC', ['2027-06-01', '2027-06-02'], 'PC')
+  const noCall = await rpc('JG', 'submit_request', { p_type: 'no_call', p_start: '2027-05-12', p_end: '2027-05-12' }); await rpc('PC', 'decide_request', { p_id: noCall, p_approve: true })
+  await rpc('SC', 'submit_request', { p_type: 'vacation', p_days: ['2027-05-14'] }) // waiting
+  await rpc('PD', 'submit_request', { p_type: 'call', p_start: '2027-05-11', p_end: '2027-05-11' }) // waiting
+  await rpc('JG', 'withdraw_request', { p_id: noCall }) // asked to give it back; still off until a scheduler releases it
+  const jg = await signIn('JG'); await month(jg, 'May 2027')
+  assert.equal(await status(jg), 'Not final: 6 of 29 days filled')
+  assert.equal(await boxText(jg, '2027-05-12'), '12 Open JG no call'); assert.equal(await boxText(jg, '2027-05-20'), '20 Open JG vacation PD vacation')
+  assert.equal(await boxText(jg, '2027-05-31'), '31 Memorial Day TC'); assert.equal(await boxText(jg, '2027-06-03'), '3 TC')
+  assert.equal(await boxText(jg, '2027-05-14'), '14 Open', "SC's vacation is waiting"); assert.equal(await boxText(jg, '2027-05-11'), '11 Open', "PD's call request is waiting")
+  assert.equal(await boxText(jg, '2027-05-22'), '22 Open', 'a weekend blocked by a vacation says nothing')
+  assert.equal(await boxText(jg, '2027-04-25'), 'Apr 25'); assert.equal(await boxText(jg, '2027-06-01'), 'Jun 1', 'a day of the next month has no pills, and no Open')
+  assert.equal(await onPaper(jg, '2027-06-05').count(), 1); assert.equal(await onPaper(jg, '2027-06-06').count(), 0)
+  await month(jg, 'April 2027'); assert.equal(await jg.locator('.paper-day').last().getAttribute('data-print'), '2027-05-01', 'April stops at Sat May 1')
+  await month(jg, 'July 2027'); assert.match(await boxText(jg, '2027-07-05'), /^5 Independence Day MW$/)
+
+  // On the screen there's no paper; on paper there's no app, not even an open pop-up or days picked for vacation.
+  await month(jg, 'May 2027'); await cell(jg, '2027-05-25').click(); await jg.locator('.day-popup').waitFor(); assert.ok(await paper(jg).isHidden())
+  await asPaper(jg, async () => { assert.ok(await paper(jg).isVisible()); for (const app of ['#root', '.day-popup']) assert.ok(await jg.locator(app).isHidden(), app) })
+  await button(jg, 'Request vacation').click(); await vacCard(jg).waitFor(); assert.equal(await boxText(jg, '2027-05-25'), '25 Open')
+  if (BROWSER === 'chrome') assert.equal((await pdfPages(jg)).length, 1)
+  assert.doesNotMatch(await words(jg.locator('.paper-cal')), /pending|127\.0\.0\.1|Deadline|close/i)
+})
+
+test('the Print button is for everyone, prints the time it was pressed, and Ctrl+P prints the same page; other pages print as before (#12)', async () => {
+  const sc = await signIn('SC'); await month(sc, 'May 2027')
+  await sc.evaluate(() => { window.printed = 0; window.print = () => { window.printed++; window.dispatchEvent(new Event('beforeprint')) } })
+  const foot = () => words(sc.locator('.paper-foot'))
+  assert.equal(await foot(), 'Printed Wed Dec 16, 2026, 12:00 PM')
+  await sc.clock.setFixedTime(new Date(`${TODAY}T14:14:00`)); await button(sc, 'Print').click()
+  assert.equal(await sc.evaluate(() => window.printed), 1); assert.equal(await foot(), 'Printed Wed Dec 16, 2026, 2:14 PM')
+  await sc.clock.setFixedTime(new Date(`${TODAY}T15:30:00`)); await sc.evaluate(() => window.dispatchEvent(new Event('beforeprint'))) // what Ctrl+P does first
+  assert.equal(await foot(), 'Printed Wed Dec 16, 2026, 3:30 PM')
+  await tab(sc, 'Counts'); await sc.locator('.t').first().waitFor(); assert.equal(await paper(sc).count(), 0)
+  assert.equal(await sc.evaluate(() => [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.cssText.startsWith('@page')) } catch { return false } })), false, 'nothing turns the Counts page sideways')
+  await asPaper(sc, async () => assert.ok(await sc.locator('#root').isVisible()))
+})
+
+test("while building, your draft prints, marked DRAFT; everyone else's paper has the saved schedule (#12)", async () => {
+  await fillSchedule('2027-01-01')
+  const pc = await signIn('PC'); await build(pc, 'February 2027')
+  assert.match(await status(pc), /^DRAFT \d+ of 28 days filled$/); assert.equal(await boxText(pc, '2027-03-04'), '4 Open', "built with February's last weekend")
+  const before = Number((await status(pc)).match(/\d+/)[0])
+  await put(pc, '2027-02-26', 'PC'); assert.equal(await status(pc), `DRAFT ${before + 5} of 28 days filled`); assert.equal(await boxText(pc, '2027-03-04'), '4 PC'); assert.equal(await boxText(pc, '2027-02-27'), '27 PC')
+  await asPaper(pc, async () => assert.deepEqual(await misfits(pc), [])); assert.ok(await button(pc, 'Print').isVisible())
+
+  const pd = await signIn('PD'); await month(pd, 'February 2027')
+  assert.equal(await status(pd), `Not final: ${before} of 28 days filled`); assert.equal(await boxText(pd, '2027-02-27'), '27 Open'); assert.equal(await boxText(pd, '2027-03-04'), '4')
+  await button(pc, 'Stop building').click(); assert.equal(await status(pc), `Not final: ${before} of 28 days filled`); assert.equal(await boxText(pc, '2027-02-27'), '27 Open')
+
+  await finishDraft('PC', '2027-02-01'); await refresh(pc); await build(pc, 'February 2027'); assert.equal(await status(pc), 'DRAFT 28 of 28 days filled')
+  await saveButton(pc).click(); await button(pc, 'Save and show everyone').click(); await see(pc, 'February 2027 is saved.'); assert.equal(await status(pc), 'On call'); assert.equal(await boxText(pc, '2027-02-27'), '27 PC')
+  await month(pc, 'December 2026'); assert.equal(await status(pc), 'On call', '2026 is never "Not final"')
+})
+
+test('printing from a phone: the button is under the calendar, and the page fits a sheet either way up (#12) (phone)', async () => {
+  await fillSchedule('2027-05-01'); await timeOff({ '2027-05-20': { vacation: ['JG', 'PD'], no_call: ['TC'] }, '2027-05-31': { no_call: ['JG', 'SC'] } })
+  const pc = await signIn('PC', PHONE); await month(pc, 'May 2027')
+  const print = await button(pc, 'Print').boundingBox(), cal = await pc.locator('.cal').boundingBox()
+  assert.ok(print.height >= 44 && print.y >= cal.y + cal.height, JSON.stringify([print, cal])); assert.equal(await sideways(pc), 0)
+  await pc.evaluate(() => { window.print = () => { window.printed = true } }); await tap(button(pc, 'Print')); assert.ok(await pc.evaluate(() => window.printed))
+  await tap(cell(pc, '2027-05-25').locator('.dn')); await pc.locator('.day-popup').waitFor() // the sheet leaves room under the page, on the screen only
+  for (const sheet of [[1056, 816], [816, 1056]]) await asPaper(pc, async () => { assert.deepEqual(await misfits(pc), []); assert.ok(await pc.locator('#root').isHidden()) }, sheet)
+  if (BROWSER === 'chrome') assert.equal((await pdfPages(pc)).length, 1)
+})
+
+test('pictures of the printed page, for the tour (#12)', async () => {
+  const off = { '2027-05-12': { no_call: ['JG'] }, '2027-05-20': { no_call: ['TC'], vacation: ['JG', 'PD'] }, '2027-05-21': { vacation: ['JG', 'PD'] } }
+  for (const d of ['2027-05-03', '2027-05-04', '2027-05-05']) off[d] = { vacation: ['TC'] }
+  await timeOff(off); for (const m of ['2027-01-01', '2027-04-01', '2027-05-01']) await fillSchedule(m)
+  const pc = await signIn('PC')
+  const picture = async (name) => {
+    await pc.evaluate(() => document.fonts.ready); await asPaper(pc, () => tour(pc, `paper ${name}`))
+    if (BROWSER === 'chrome') await pdfPages(pc, `${TOUR}paper ${name}.pdf`)
+  }
+  await month(pc, 'April 2027'); await picture('April 2027'); await month(pc, 'May 2027'); await picture('May 2027'); await month(pc, 'June 2027'); await picture('June 2027, not final')
+  await tour(pc, 'the Print button')
+  await build(pc, 'February 2027'); await put(pc, '2027-02-05', 'MW'); await put(pc, '2027-02-19', 'PD'); await put(pc, '2027-02-09', 'JG'); await picture('February 2027, a draft')
+})
+
+
 test('a screenshot tour of the app in this browser (#53) (phone)', async () => {
   const iphone = BROWSER === 'iphone'; let n = 0
   mkdirSync(TOUR, { recursive: true })

@@ -10,6 +10,7 @@ import DayPopup from './DayPopup.jsx'
 import BuildBar from './BuildBar.jsx'
 import BuildPanel from './BuildPanel.jsx'
 import WaitingList, { WaitingFold } from './WaitingList.jsx'
+import PrintMonth from './PrintMonth.jsx'
 import VacationCard, { BOTTOM } from './VacationCard.jsx'
 import { vacationAsk, whyNot } from '../vacation.js'
 import { swapDays } from '../swaps.js'
@@ -204,6 +205,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   }
   const buildLabel = myDraft ? `Continue building ${month}` : entered ? `Change ${month}` : `Build ${month}`
 
+  const printButton = <button className="btn" onClick={() => window.print()}>Print</button> // what it prints is in PrintMonth.jsx (#12)
+
   const counts = (
     <>
       <div className="card-head">
@@ -231,6 +234,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             {accepting ? `Requests for ${monthName(view.y, view.m).split(' ')[0]} close ${long(deadline)}` : 'Requests closed · changes are swaps'}
           </span>
           {isScheduler && !building && buildDays.length > 0 && <button className="btn primary" onClick={startBuilding}>{buildLabel}</button>}
+          {!phone && printButton}
         </div>
         <div className="key">
           <span className="key-title">Key</span>
@@ -319,6 +323,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               )
             })}
           </div>
+          {phone && <div className="print-row">{printButton}</div>}
           {building ? (
             <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day.{!phone && ' If the pop-up hides a day, drag it by its heading.'} Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
           ) : <p className="muted small">Click any day to request call, no call or vacation, or to take back a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
@@ -335,6 +340,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           </div>
         </aside>
       </div>
+
+      <PrintMonth data={data} year={view.y} month={view.m} draft={building ? draft : null} buildDays={buildDays} finished={entered} />
 
       {open && building && !open.requestId && (
         <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close} avoid={countsCard} spot={popupSpot}>

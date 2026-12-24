@@ -298,6 +298,62 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .rule-list .link-btn, .example .link-btn { display: block; min-height: 44px; }
 }
 
+/* the month on paper (#12): PrintMonth.jsx, which also sets the page's size. Never on the screen. While it's there (the
+   calendar is open), it's the only thing that prints. Words and outlines carry the meaning, so it works in black and white. */
+.paper { display: none; }
+@media print {
+  body:has(> .paper) { background: #fff; padding: 0 !important; } /* a phone's sheets leave room under the page */
+  body:has(> .paper) > :not(.paper) { display: none; }
+  .paper { container: paper / inline-size; width: 100%; --who: 40pt; display: flex; flex-direction: column; height: 8.45in; padding: .35in .35in .3in; overflow: hidden; color: #000;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; } /* or the shading needs "Background graphics" ticked */
+  .paper-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .06in; }
+  .paper-month { font-size: 30pt; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
+  .paper-status { font-size: 14pt; font-weight: 600; }
+  .paper-draft { display: inline-block; margin-right: 6pt; padding: 0 8pt; border: 2.5pt solid #000; font-size: 20pt; line-height: 1.2; letter-spacing: .08em; }
+  .paper-cal { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: .27in; grid-auto-rows: minmax(0, 1fr); border: 1.5pt solid #000; }
+  .paper-wk { padding-top: .02in; border-bottom: 1.5pt solid #000; font-size: 12pt; font-weight: 700; text-align: center; }
+  .paper-day { display: flex; flex-direction: column; min-width: 0; padding: .04in .06in .05in; border: solid #555; border-width: 0 .75pt .75pt 0; }
+  .paper-day:nth-child(7n) { border-right: 0; }
+  .paper-day:nth-last-child(-n+7) { border-bottom: 0; }
+  .paper-top { display: flex; justify-content: space-between; align-items: baseline; gap: 4pt; line-height: 1.05; }
+  .paper-day:not(.has-hol) .paper-top { height: 0; } /* the initials can sit beside the date */
+  .paper-date { font-size: 14pt; font-weight: 600; white-space: nowrap; }
+  .paper-hol { font-size: 9.5pt; font-weight: 700; text-align: right; color: var(--accent); }
+  .paper-who { flex: 1; display: flex; align-items: center; justify-content: center; font-size: var(--who); line-height: .86; letter-spacing: .02em; }
+  .paper-who i { font-size: 18pt; font-weight: 500; }
+  .paper-pills { display: flex; flex-direction: column; gap: 1.5pt; }
+  .paper-pill { border: 1pt solid var(--accent); border-radius: 20pt; background: #e6effa; color: var(--accent-dark); font-size: 10pt; font-weight: 700; line-height: 1.2; text-align: center; white-space: nowrap; }
+  .paper-pill.no_call { border-color: #6d3fc0; background: #fff; color: #47237f; }
+  .paper-day.out { background: #e4e4e4; color: #333; --who: 20pt; }
+  .paper-day.out .paper-date { font-size: 11pt; }
+  .paper-day.out .paper-who { font-weight: 600; }
+  .paper-day.out .paper-who b { font-weight: inherit; }
+  .paper-day.out .paper-who i { font-size: 14pt; }
+  .paper-foot { margin-top: .07in; font-size: 10pt; line-height: 1.2; }
+
+  /* more pills, smaller initials. Four or five pills go two across. */
+  .pills-3, .pills-4, .pills-5 { --who: 32pt; }
+  .has-hol:is(.pills-3, .pills-4, .pills-5) { --who: 26pt; }
+  .weeks-6 { --who: 34pt; }
+  .weeks-6 .pills-2 { --who: 29pt; }
+  .weeks-6 .pills-3 { --who: 27pt; }
+  .weeks-6 :is(.pills-4, .pills-5, .has-hol.pills-3) { --who: 24pt; }
+  .weeks-6 .has-hol:is(.pills-4, .pills-5) { --who: 22pt; }
+  :is(.pills-4, .pills-5) .paper-pills { display: grid; grid-template-columns: 1fr 1fr; }
+  :is(.pills-4, .pills-5) .paper-pill { font-size: 8.5pt; letter-spacing: -.02em; }
+}
+/* a phone that won't print sideways: the same page on an upright sheet, narrower. It goes by how wide the page really is:
+   @media would go by the printer's usual sheet, which is upright even when this page prints sideways. */
+@container paper (max-width: 9in) {
+  .paper .paper-day:not(.out) { --who: 30pt; }
+  .paper .paper-day:is(.pills-2, .pills-3, .pills-4, .pills-5) { --who: 22pt; }
+  .paper .paper-wk { font-size: 10pt; }
+  .paper .paper-day:not(.out) .paper-date { font-size: 11pt; }
+  .paper .paper-hol { font-size: 8pt; }
+  .paper .paper-pill { font-size: 9pt; }
+  .paper :is(.pills-4, .pills-5) .paper-pill { font-size: 7pt; }
+}
+
 /* the phone layout (#11): the same calendar with smaller boxes. "screen", so it never ends up on paper (#12). Same width as
    PHONE in phone.js. Last in the file, so it comes after what it changes. */
 @media screen and (max-width: 840px) {
@@ -329,6 +385,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 
   /* seven columns that fit: a box is about 53 px wide on an iPhone, and 49 on a small Android phone */
   .cal-wrap { flex-basis: auto; overflow: visible; }
+  .print-row { margin-top: 10px; }
   .cal { min-width: 0; }
   .wk { padding: 6px 0; font-size: 11px; text-align: center; }
   .day { min-height: 68px; padding: 3px 2px; gap: 3px; }
