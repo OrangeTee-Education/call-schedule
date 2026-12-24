@@ -155,9 +155,9 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .day-popup:focus { outline: none; }
 .day-panel { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .day-panel p { margin: 0; }
-/* while building, it can be dragged by its heading (#74): the dots show where */
-.movable .day-panel > .card-head { cursor: move; touch-action: none; -webkit-user-select: none; user-select: none; }
-.movable .day-panel > .card-head h2 { padding-left: 18px; background: radial-gradient(circle, #8a92a0 1.3px, transparent 1.6px) 0 0 / 5px 5px no-repeat round, radial-gradient(circle, #8a92a0 1.3px, transparent 1.6px) 5px 0 / 5px 5px no-repeat round; }
+/* it can be dragged by its heading (#74, #75): the dots show where */
+.day-popup .day-panel > .card-head { cursor: move; touch-action: none; -webkit-user-select: none; user-select: none; }
+.day-popup .day-panel > .card-head h2 { padding-left: 18px; background: radial-gradient(circle, #8a92a0 1.3px, transparent 1.6px) 0 0 / 5px 5px no-repeat round, radial-gradient(circle, #8a92a0 1.3px, transparent 1.6px) 5px 0 / 5px 5px no-repeat round; }
 .close-btn { min-height: 44px; margin: -6px -8px -6px 0; padding: 0 8px; border: 0; background: none; color: var(--accent); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .mine-box { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .mine-box .req-line { border-bottom: 0; padding-bottom: 0; }
@@ -173,8 +173,8 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(20, 30, 50, .35); }
   .day-popup { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 85vh; max-height: min(85dvh, max(60dvh, 100dvh - 132px)); /* 132px: the day's box shows above it */ border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .2s ease-out; }
   .day-panel { width: min(560px, 100%); margin: 0 auto; }
-  .movable .day-panel > .card-head { cursor: auto; touch-action: auto; }
-  .movable .day-panel > .card-head h2 { padding-left: 0; background: none; }
+  .day-popup .day-panel > .card-head { cursor: auto; touch-action: auto; }
+  .day-popup .day-panel > .card-head h2 { padding-left: 0; background: none; }
   .day-popup input:not([type=radio]), .day-popup select { font-size: 16px; } /* smaller text makes iPhones zoom in */
   .day-popup .link-btn, .day-choices label { min-height: 44px; }
 }

@@ -43,7 +43,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const [pending, setPending] = useState(null) // a request or swap to open once its month is on screen: { day, requestId, swapId }
   const [scope, setScope] = useState('anticipated')
   const countsCard = useRef(null) // while building, the pop-up stays off it (#74)
-  const popupSpot = useRef(null) // where the open day's pop-up was dragged to while building, until it closes (#74): see DayPopup.jsx
+  const popupSpot = useRef(null) // where the open day's pop-up was dragged to, until it closes (#74, #75): see DayPopup.jsx
   useEffect(() => { if (!open) popupSpot.current = null }, [open])
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
@@ -348,7 +348,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
         </DayPopup>
       )}
       {open && !(building && !open.requestId) && (
-        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close} {...(building && { avoid: countsCard, spot: popupSpot })}>
+        <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close} avoid={building ? countsCard : undefined} spot={popupSpot}>
           <DayPanel key={`${open.day} ${open.requestId} ${open.swapId}`} data={data} day={open.day} reload={reload} preview={setPreview}
             onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId} swapId={open.swapId} onSwapDay={(d) => openOn(d, { swapId: open.swapId })}
             onPick={(requestId) => setOpen({ ...open, requestId, swapId: null })} next={toDecide(data)[0] ?? null}

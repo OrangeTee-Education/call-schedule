@@ -1018,10 +1018,10 @@ test("while building, the pop-up opens beside every day and off the counts, at a
   }
   await pc.setViewportSize({ width: 1000, height: 1300 }) // the counts are below the calendar here
   for (const d of days) { await cell(pc, d).locator('.dn').click(); assert.ok(!overlap(await popupBox(pc), await card.boundingBox()), `${d} at 1000`); await closePopup(pc) }
-  // Not building: on the right, as before.
+  // Not building: on the right, on top of the counts, until it's dragged off them (#75).
   await pc.setViewportSize({ width: 1360, height: 900 }); await button(pc, 'Stop building').click()
   await cell(pc, '2027-01-08').locator('.dn').click(); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x)
-  await drag(pc, 300, 300); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x, 'and it stays there')
+  await drag(pc, 300, 300); assert.ok(!overlap(await popupBox(pc), await card.boundingBox()), 'dragged off the counts')
 })
 
 test('the picker opens beside each day, and can be dragged by its heading while that day is open (#74)', async () => {
@@ -1576,6 +1576,20 @@ test('looking at an offer and answering it with the keyboard alone (#75)', async
   await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
   await tabTo('Decline'); await sc.keyboard.press('Enter'); await outcome(sc).locator('.ok').waitFor(); await sc.waitForFunction(() => document.activeElement.innerText === 'Done'); await sc.keyboard.press('Enter')
   await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'declined')
+})
+
+test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
+  await confirmDays({ '2027-03-01': 'JG', '2027-03-03': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-01'], ['2027-03-03']); await askAs('JG', 'no_call', '2027-03-09')
+  // Onto the bottom right of the page, away from the first two weeks. It covers `hidden` before, and not after.
+  const uncover = async (page, hidden, what) => {
+    const other = await cell(page, hidden).boundingBox(); assert.ok(overlap(await popupBox(page), other), `${what}: covers ${hidden} at first`)
+    await drag(page, 700, 520); assert.ok(!overlap(await popupBox(page), other), `${what}: and not once it's dragged`)
+  }
+  const sc = await signIn('SC'); await openOffer(sc); await uncover(sc, '2027-03-03', 'an offer'); await tour(sc, 'offer dragged off its other day')
+  assert.deepEqual(await offerDays(sc), ['2027-03-01', '2027-03-03'], 'still outlined'); assert.equal(await statusOf(id), 'proposed', 'dragging answers nothing')
+  const put = await popupBox(sc); await answerOffer(sc, 'Confirm trade'); assert.ok(Math.abs((await popupBox(sc)).x - put.x) < 2, 'the answer shows where it was put'); await callOn(sc, { 'Mar 1': 'SC', 'Mar 3': 'JG' })
+  await closePopup(sc); await cell(sc, '2027-03-01').locator('.dn').click(); await uncover(sc, '2027-03-03', 'a plain day, beside itself again')
+  const pd = await signIn('PD'); await month(pd, 'March 2027'); await pill(pd, 'Mar 9', 'JG no call').click(); await deciding(pd).waitFor(); await uncover(pd, '2027-03-10', 'a request to decide')
 })
 
 test('an offer on a phone, at 390 and 360 px: it fits, the day stays in view, and the buttons are big enough for a thumb (#75) (phone)', async () => {
