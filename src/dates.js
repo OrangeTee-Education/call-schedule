@@ -86,6 +86,13 @@ export function phoneGrid(year, month, holidays) {
   return days.slice(35).some(belongs) ? days : days.slice(0, 35)
 }
 
+// The month as it's printed (#12): only the weeks with a day in it, so four, five or six. April 2027 stops at Sat May 1.
+export function printGrid(year, month) {
+  const days = monthGrid(year, month)
+  const last = days.findLastIndex((d) => d.startsWith(`${year}-${pad(month + 1)}`))
+  return days.slice(0, Math.ceil((last + 1) / 7) * 7)
+}
+
 // Last day to ask for these days. Every day of a weekend package follows its Friday's deadline, even if it crosses
 // into another month; other days follow their own month's. Mirrors public.days_deadline in the database.
 export function daysDeadline(days, { holidays, settings }) {
@@ -124,6 +131,10 @@ export function blockedWeekendDays(list) {
 
 // When something was sent, to the minute: "Wed Dec 2, 2:14 PM".
 export const sentAt = (ts) => new Date(ts).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  .replace(/^(\w+), /, '$1 ')
+
+// The same with its year, for a printed page: "Mon Apr 19, 2027, 2:14 PM".
+export const printedAt = (d) => d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
   .replace(/^(\w+), /, '$1 ')
 
 // What one day on call adds to someone's counts. Mirrors public.day_credits in the database:
