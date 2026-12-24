@@ -13,7 +13,7 @@ import WaitingList, { WaitingFold } from './WaitingList.jsx'
 import VacationCard, { BOTTOM } from './VacationCard.jsx'
 import { vacationAsk, whyNot } from '../vacation.js'
 import { opensFor, toDecide } from './Approvals.jsx'
-import { usePhone } from '../phone.js'
+import { isPhone, usePhone } from '../phone.js'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -119,6 +119,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       const result = await rpc('save_month', { p_month: `${ym}-01`, p_days: draft })
       setBuilding(false); setDraft({}); setUndo([]); setLast('')
       setBuildMsg({ ok: true, text: `${monthName(view.y, view.m)} is saved. Everyone can see it now.${result.emailed.length ? ` Emailed ${result.emailed.join(', ')} about the days they lost.` : ''}` })
+      if (isPhone()) window.scrollTo({ top: 0 }) // Save is at the bottom there, and this shows at the top (#11)
     } catch (e) {
       setBuildMsg({ ok: false, text: e.message })
     }
@@ -175,7 +176,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const month = monthName(view.y, view.m).split(' ')[0]
   const entered = buildDays.length > 0 && buildDays.every((d) => data.assignments[d]?.source === 'confirmed')
   const countYear = view.y // the counts are always for the whole year of the month on screen (#66)
-  const changes = building && scope === 'anticipated' ? countChanges(data, draft, countYear) : null
+  const draftChanges = building ? countChanges(data, draft, countYear) : null
+  const changes = scope === 'anticipated' ? draftChanges : null
   const problemDays = building ? new Set(problemsIn(data, draft).map((p) => p.day)) : new Set()
   const myDraft = data.drafts[ym]
   const lastSave = data.monthSaves.filter((x) => x.month.startsWith(ym)).at(-1)
@@ -185,6 +187,22 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     return monthName(y, m - 1).split(' ')[0]
   }
   const buildLabel = myDraft ? `Continue building ${month}` : entered ? `Change ${month}` : `Build ${month}`
+
+  const counts = (
+    <>
+      <div className="card-head">
+        <h2>{countYear} counts</h2>
+        <div className="seg" role="group" aria-label="Which counts">
+          <button className={scope === 'anticipated' ? 'on' : ''} aria-pressed={scope === 'anticipated'} onClick={() => setScope('anticipated')}>Anticipated</button>
+          <button className={scope === 'actual' ? 'on' : ''} aria-pressed={scope === 'actual'} onClick={() => setScope('actual')}>Actual</button>
+        </div>
+      </div>
+      <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} />
+      <p className="muted small">
+        {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? ', plus your draft: the small numbers show what it changes' : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
+      </p>
+    </>
+  )
 
   return (
     <div className="stack">
@@ -211,7 +229,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       {building && (
         <BuildBar data={data} draft={draft} days={buildDays} waiting={waiting} monthLabel={monthName(view.y, view.m)} last={last}
           canUndo={undo.length > 0} busy={busy} error={buildMsg && !buildMsg.ok ? buildMsg.text : ''} draftState={draftState}
-          openRequest={openRequest} staleBy={staleBy}
+          openRequest={openRequest} staleBy={staleBy} counts={counts} year={countYear} changes={draftChanges}
           onUndo={() => { const u = undo.at(-1); setUndo(undo.slice(0, -1)); setDraft(u.draft); setLast(u.last ? `Undone. ${u.last}` : 'Undone.'); keep(u.draft) }}
           onStartOver={() => change({}, 'Started over.')}
           onSave={saveMonth} onStop={stopBuilding} />
@@ -286,17 +304,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               onSent={() => setVacation((v) => v && { ...v, sent: true })} onCancel={leaveVacation} />
           )}
           <div className="card">
-            <div className="card-head">
-              <h2>{countYear} counts</h2>
-              <div className="seg" role="group" aria-label="Which counts">
-                <button className={scope === 'anticipated' ? 'on' : ''} aria-pressed={scope === 'anticipated'} onClick={() => setScope('anticipated')}>Anticipated</button>
-                <button className={scope === 'actual' ? 'on' : ''} aria-pressed={scope === 'actual'} onClick={() => setScope('actual')}>Actual</button>
-              </div>
-            </div>
-            <CountsTable data={data} year={countYear} scope={scope} highlight={focused?.person_id} changes={changes} />
-            <p className="muted small">
-              {scope === 'anticipated' ? `Confirmed days plus approved commitments${building ? ', plus your draft: the small numbers show what it changes' : ''}.` : `Confirmed days only${building ? ', so your draft doesn\'t show here until you save' : ''}.`} Weekend target: four people at 9, two at 8.
-            </p>
+            {counts}
             <button className="link-btn strong" onClick={openCounts}>Full day-of-week breakdown →</button>
           </div>
         </aside>
