@@ -63,7 +63,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     return () => document.removeEventListener('keydown', onKey)
   }, [vacation, leaveVacation])
   const vacDays = picking ? vacation.days : []
-  const vacBlocks = picking ? vacationAsk(data, data.me.id, vacDays).blocked : []
+  // `ask` leaves out a day that's already in a request, so "not sent" goes away the moment Send brings the real pill in.
+  const { ask: notSent, blocked: vacBlocks } = vacationAsk(data, data.me.id, vacDays)
   const startVacation = (day, note, anchor) => {
     close()
     setVacation({ start: day, days: whyNot(vacationAsk(data, data.me.id, [day])) ? [] : [day], note })
@@ -226,6 +227,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           <StatusChip status="pending">Pending</StatusChip>
           <StatusChip status="approved" type="call">Approved call</StatusChip>
           <StatusChip status="approved" type="no_call">Approved no call</StatusChip>
+          <StatusChip status="approved" type="vacation">On vacation</StatusChip>
           <span className="muted">Top: on call · Middle: requests · Bottom: vacation</span>
         </div>
       </div>
@@ -263,7 +265,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               const reqs = data.activeRequests.filter((r) => r.type !== 'vacation' || r.status !== 'approved').filter((r) => r.days.includes(d) && !daysGivenUp(data, r).includes(d)
                 // While building, an approved call the draft gives to someone else stops showing there, as it will once saved.
                 && !(changed && r.status === 'approved' && r.type === 'call' && r.person_id !== draft[d]))
-              const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))]
+              const vac = [...new Set(data.unavailable.filter((u) => u.day === d && u.reason === 'vacation').map((u) => initials(u.person_id)))].sort()
               const cls = 'day' + (out ? ' out' : '') + (open?.day === d ? ' sel' : '') + (preview.includes(d) ? ' preview' : '') + (vacDays.includes(d) ? ' vac-pick' : vacBlocks.includes(d) ? ' vac-block' : '') + (d === todayIso() ? ' today' : '')
                 + (building ? (built ? ' in-build' : ' not-build') : '') + (problemDays.has(d) ? ' problem' : '')
               // Clicking a tag that opens its request (#44) opens the day at that request; anywhere else, just the day.
@@ -277,7 +279,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
               return (
                 <button key={d} className={cls} onClick={click} data-day={d}
                   {...(picking ? { 'aria-pressed': vacDays.includes(d) } : { 'aria-haspopup': 'dialog', 'aria-expanded': open?.day === d })}
-                  aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}${vacBlocks.includes(d) ? ', blocked by this vacation' : ''}`}>
+                  aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}${notSent.includes(d) ? ', your vacation, not sent' : vacBlocks.includes(d) ? ', blocked by this vacation' : ''}${vac.length ? `, on vacation ${vac.join(' and ')}` : ''}`}>
                   <span className="dn"><span>{parse(d).getDate()}</span>{hol && <span className="hol"><Words full={hol.name.replace(' (observed)', '')} brief="Holiday" /></span>}</span>
                   {holder ? (
                     <span className={'who' + (changed ? ' draft' : a?.source === 'committed' ? ' committed' : '')}>
@@ -286,14 +288,23 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                     </span>
                   ) : (built || (!building && !out)) && <span className={'open-slot' + (built ? ' to-fill' : '')}>Open</span>}
                   {building && !built && !out && <span className="built-with">with <Words full={builtWith(d)} brief={builtWith(d).slice(0, 3)} /></span>}
-                  {vacDays.includes(d) && <span className="vac-tag">Off</span>}
                   {vacBlocks.includes(d) && <span className="vac-tag">Blocked</span>}
-                  {reqs.length > 0 && (
+                  {(reqs.length > 0 || notSent.includes(d)) && (
                     <span className="chips">
                       {reqs.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} opens={Boolean(opensFor(r, data))} />)}
+                      {notSent.includes(d) && ( // a day picked for vacation: the pill it will have, until Send (#73)
+                        <span className="not-sent">
+                          <RequestChip request={{ type: 'vacation', status: 'pending' }} initials={data.me.initials} />
+                          <span>not sent</span>
+                        </span>
+                      )}
                     </span>
                   )}
-                  {vac.length > 0 && <span className="vac"><Words full="Vacation:" brief="Vac" /> <b>{vac.join(', ')}</b></span>}
+                  {vac.length > 0 && (
+                    <span className="chips vac">
+                      {vac.map((who) => <RequestChip key={who} request={{ type: 'vacation', status: 'approved' }} initials={who} />)}
+                    </span>
+                  )}
                 </button>
               )
             })}
