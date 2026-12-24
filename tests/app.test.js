@@ -13,7 +13,7 @@ import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
 import { fillMonth } from './support/fill.js'
-import { dayList } from '../src/dates.js'
+import { dayList, sentAt } from '../src/dates.js'
 import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
@@ -454,7 +454,7 @@ test('two requests for the same day are two decisions, each with its rule notes 
 
   await pill(pc, 'Apr 20', 'JG call').click(); await see(pc, 'JG · call')
   await deciding(pc).getByText('came in first').waitFor()
-  await deciding(pc).getByText(/SC call also waiting for Tue Apr 20, sent .+, after this one\./).waitFor()
+  await deciding(pc).getByText(/^SC also asked for call Tue Apr 20, sent .+\. JG's request came before SC's\.$/).waitFor()
   await deciding(pc).getByText('Others asked too: SC also asked for Tue Apr 20.').waitFor()
   await button(deciding(pc), 'Approve').click(); await see(pc, 'Approved. JG is on call Tue Apr 20.')
   assert.match(await day(pc, 'Apr 20').getAttribute('aria-label'), /on call JG/)
@@ -1055,6 +1055,71 @@ test('a red tag opens its request on a phone, and so does its button in the day,
   assert.deepEqual(await short(pc, '.day-popup'), [])
   await tap(button(pc, 'Open MW call request')); await deciding(pc).getByText('MW · call').waitFor(); assert.deepEqual(await short(pc, '.day-popup'), [])
   await tap(button(deciding(pc), 'Approve')); await see(pc, 'Approved. MW is on call Wed Feb 10.')
+})
+
+// Three requests for Wed Feb 10, whatever kind: JG asked first, then SC, then MW. Sent times are set here, so they're always the same.
+const SENT = { JG: '2026-12-16T17:41:00Z', SC: '2026-12-16T17:44:00Z', MW: '2026-12-16T17:52:00Z' }
+async function sameDay() {
+  await askAs('MW', 'no_call', '2027-02-10'); await askAs('JG', 'vacation', ['2027-02-10']); await askAs('SC', 'call', '2027-02-10') // saved in another order, so only the sent time can sort them
+  for (const [who, at] of Object.entries(SENT)) await db.query('update requests set created_at = $2 where person_id = (select id from people where initials = $1)', [who, at])
+}
+const plain = (t) => t.replace(/\s+/g, ' ').replace(/ at (?=\d)/g, ', ').trim() // some browsers write "Dec 16 at 5:44 PM", others "Dec 16, 5:44 PM"
+const lines = async (locator) => (await locator.allInnerTexts()).map(plain)
+
+test('requests for the same day: the first one is on top, on the calendar, in the day and in the lists to decide (#72) (phone)', async () => {
+  await sameDay()
+  for (const width of [1680, 1360, 1000, PHONE, SMALL]) {
+    const phone = width <= PHONE; const pc = await signIn('PC', width); await month(pc, 'February 2027'); await pc.evaluate(() => document.fonts.ready)
+    const stacked = async (when) => {
+      const chips = cell(pc, '2027-02-10').locator('.chip')
+      assert.deepEqual((await lines(chips)).map((t) => t.slice(0, 2)), ['JG', 'SC', 'MW'], when)
+      const at = await chips.evaluateAll((l) => l.map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } }))
+      assert.ok(at[0].bottom <= at[1].top && at[1].bottom <= at[2].top, `${when}: one under the other, ${JSON.stringify(at)}`)
+      if (phone) await fits(pc, when)
+    }
+    const toDecide = async (when) => {
+      if (phone) await tap(pc.locator('.fold-btn'))
+      assert.deepEqual((await lines(pc.locator('.waiting li b'))), ['JG vacation', 'SC call', 'MW no call'], when)
+      if (phone) await tap(pc.locator('.fold-btn'))
+    }
+    const popUp = async (when) => {
+      await tap(cell(pc, '2027-02-10').locator('.dn')); await pc.locator('.day-popup .chip-btn').first().waitFor()
+      assert.deepEqual(await pc.locator('.day-popup .chip-btn').evaluateAll((l) => l.map((b) => b.getAttribute('aria-label'))), ['Open JG vacation request', 'Open SC call request', 'Open MW no call request'], when)
+      await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+    }
+    await stacked(`calendar at ${width}`); await toDecide(`list at ${width}`); await popUp(`pop-up at ${width}`); await whole(pc, `same day ${width} calendar`)
+    await build(pc, 'February 2027'); await stacked(`building at ${width}`); await toDecide(`building, list at ${width}`); await popUp(`building, pop-up at ${width}`)
+  }
+})
+
+test("the card says whose request came before whose, by initials, whichever one is open (#72) (phone)", async () => {
+  await sameDay()
+  const says = { // the open request, then the line for each of the others
+    JG: ['first', `SC also asked for call Wed Feb 10, sent ${sentAt(SENT.SC)}. JG's request came before SC's.`, `MW also asked for no call Wed Feb 10, sent ${sentAt(SENT.MW)}. JG's request came before MW's.`],
+    SC: ['second', `JG also asked for vacation Wed Feb 10, sent ${sentAt(SENT.JG)}. JG's request came before SC's.`, `MW also asked for no call Wed Feb 10, sent ${sentAt(SENT.MW)}. SC's request came before MW's.`],
+    MW: ['third', `JG also asked for vacation Wed Feb 10, sent ${sentAt(SENT.JG)}. JG's request came before MW's.`, `SC also asked for call Wed Feb 10, sent ${sentAt(SENT.SC)}. SC's request came before MW's.`],
+  }
+  for (const width of [1360, PHONE, SMALL]) {
+    const pc = await signIn('PC', width); await month(pc, 'February 2027')
+    for (const [who, [place, ...others]] of Object.entries(says)) {
+      await tap(cell(pc, '2027-02-10').locator('.chip.opens', { hasText: who })); await deciding(pc).getByRole('heading', { name: new RegExp(`^${who} · `) }).waitFor()
+      await deciding(pc).getByText(`came in ${place}`).waitFor()
+      assert.deepEqual(await lines(deciding(pc).locator('ul').first().locator('li')), others.map(plain), `${who} at ${width}`)
+      assert.doesNotMatch(await deciding(pc).innerText(), /this one/); assert.equal(await sideways(pc), 0)
+      if (who !== 'MW') { await onScreen(pc); await tour(pc, `same day ${width} ${who} open`) }
+      await tap(button(pc, 'Close')); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+    }
+  }
+})
+
+test('decided requests for the same day go oldest first in the pop-up too, and My requests stays newest first (#72)', async () => {
+  await sameDay(); await askAs('JG', 'no_call', '2027-02-17')
+  await db.query("update requests set status = 'denied', decided_by = (select id from people where initials = 'PC'), decided_at = now() where person_id in (select id from people where initials in ('JG', 'SC')) and days = '{2027-02-10}'")
+  const pd = await signIn('PD'); await month(pd, 'February 2027'); await cell(pd, '2027-02-10').locator('.dn').click()
+  const decided = pd.locator('.day-popup .mine-box', { hasText: 'Already decided' }).locator('li'); await decided.nth(1).waitFor()
+  assert.deepEqual((await lines(decided)).map((t) => t.slice(0, 2)), ['JG', 'SC'])
+  const jg = await signIn('JG'); await tab(jg, 'My requests')
+  assert.match((await lines(jg.locator('.main')))[0], /Feb 17.+Feb 10/)
 })
 
 test('a phone leaves out a last week that has nothing to do with the month, and a computer keeps it (#11) (phone)', async () => {

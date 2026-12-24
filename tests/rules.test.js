@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
 import { openSendEmail } from './support/send-email.js'
-import { blockedWeekendDays, dayCredit, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
+import { blockedWeekendDays, dayCredit, dayList, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
 import { emailLook } from '../src/emailLook.js'
-import { monthDays } from '../src/build.js'
+import { monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
 
@@ -1041,6 +1041,28 @@ describe('Building a month on the calendar (#32)', () => {
       const ym = `2027-${String(m).padStart(2, '0')}`
       assert.deepEqual(monthDays(ym, data), await days(ym), ym)
     }
+  })
+  test('the requests the app says to decide first are exactly the ones the database stops for, whoever asked first on top (#72)', async () => {
+    const ask = async (who, sentAt, type, start, end) => { const id = await request(who, type, start, end); await db.query('update requests set created_at = $2 where id = $1', [id, sentAt]); return id }
+    await ask('JG', '2026-12-10T15:00Z', 'vacation', '2027-03-01') // a Monday off blocks Feb 27–28, so it holds up February too
+    await ask('TC', '2026-12-10T16:00Z', 'vacation', '2027-03-02') // a Tuesday off doesn't
+    await ask('SC', '2026-12-12T15:00Z', 'call', '2027-03-09')
+    await ask('PD', '2026-12-11T15:00Z', 'no_call', '2027-03-09') // the same day, sent before SC's
+    await ask('MW', '2026-12-13T15:00Z', 'call', '2027-02-26') // crosses into March: Mon Feb 22 to Thu Mar 4
+    const out = await ask('JG', '2026-12-09T15:00Z', 'call', '2027-04-20'); await approve('PC', out); await withdraw('JG', out)
+    await deny('PC', await ask('TC', '2026-12-09T16:00Z', 'no_call', '2027-02-09')) // decided, so it holds up nothing
+
+    const requests = await rows('select id, person_id, type::text, status::text, days::text[] as days, to_json(created_at) as created_at from requests order by requests.created_at desc') // newest first, as the app loads them
+    const initials = Object.fromEntries(Object.entries(person).map(([who, id]) => [id, who]))
+    const line = (r) => `• ${initials[r.person_id]}: ${r.status === 'withdrawal_pending' ? 'withdraw ' : ''}${r.type.replace('_', ' ')} ${dayList(r.days)}`
+    const app = {}
+    for (const m of ['2027-01', '2027-02', '2027-03', '2027-04', '2027-05']) {
+      app[m] = waitingOn({ requests }, await days(m)).map(line)
+      const message = await saveMonth('PC', m, {}, { fill: false }).then(() => '', (e) => e.message)
+      assert.match(message, /still open/); assert.deepEqual([...app[m]].sort(), message.split('\n').filter((l) => l.startsWith('• ')).sort(), m)
+    }
+    assert.deepEqual(Object.values(app).map((l) => l.length), [0, 2, 4, 1, 0])
+    assert.deepEqual(app['2027-03'].slice(-2), ['• PD: no call Tue Mar 9', '• SC: call Tue Mar 9'], 'the same day: whoever asked first')
   })
   test('every day has to be filled before the month can be saved, and nothing is saved until then', async () => {
     await refused(saveMonth('PC', '2027-03', { '2027-03-02': 'SC' }, { fill: false }),

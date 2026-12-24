@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, sentAt } from '../dates.js'
-import { isWaiting } from '../timeOff.js'
+import { firstDayFirst, isWaiting } from '../timeOff.js'
 import { typeLabel } from './Chip.jsx'
 
 // Mirrors public.can_decide in the database (which is what actually enforces it): PC, PD and MW can each decide any
@@ -32,7 +32,7 @@ export function opensFor(r, data) {
 
 // The waiting requests you can decide, in the order to work through them: by their first day, then who asked first.
 export const toDecide = (data) => data.requests.filter((r) => isWaiting(r) && canDecide(r, data))
-  .sort((a, b) => a.days[0].localeCompare(b.days[0]) || a.created_at.localeCompare(b.created_at))
+  .sort(firstDayFirst)
 
 // What to know before approving a request (#48), from public.approval_notes in the database: the same list the
 // approval itself checks, so the card and the button never disagree. Each note is { rule, level, note }:
