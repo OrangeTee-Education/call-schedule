@@ -324,6 +324,9 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .day { min-height: 68px; padding: 3px 2px; gap: 3px; }
   .cal .full { display: none; }
   .cal .brief { display: inline; }
+  .day.preview { box-shadow: inset 0 0 0 2px #c77700; } /* thinner outlines, so they don't cover the date */
+  .day.vac-pick { box-shadow: inset 0 0 0 2px var(--accent); }
+  .day.problem { box-shadow: inset 0 0 0 2px #b42318; }
   .dn { flex-wrap: wrap; gap: 0 2px; font-size: 11.5px; line-height: 1.3; }
   .hol { flex-basis: 100%; font-size: 10px; line-height: 1.4; text-align: left; }
   .who { font-size: 15px; line-height: 1.2; letter-spacing: 0; }
