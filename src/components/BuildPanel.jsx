@@ -64,11 +64,11 @@ export default function BuildPanel({ reload, data, draft, day, inMonth, building
   const counts = (p) => {
     const c = data.counts.find((x) => x.person_id === p.id && x.year === year && x.scope === 'anticipated')
     const v = (k) => (c ? Number(c[k]) : 0) + (changes[p.id]?.[k] ?? 0)
-    return `${v('weekdays')} wkdy · ${fmt(v('weekend_blocks'))} wknd · ${v('total')} total`
+    return <>{v('total')} total ({theirMonth(p)}) · {v('weekdays')} wkdy · {fmt(v('weekend_blocks'))} wknd</>
   }
   const theirMonth = (p) => {
     const n = builtMonth.counts[p.id]?.total ?? 0
-    return <span className={n ? 'month-days' : undefined}>{n ? `+${n}` : 0}<span className="sr"> days</span> in {builtMonth.name.slice(0, 3)}</span>
+    return <span className={n ? 'month-days' : undefined}>{n}<span className="sr"> days</span> in {builtMonth.name.slice(0, 3)}</span>
   }
   const askedForCall = (p) => data.activeRequests.some((r) => r.person_id === p.id && r.type === 'call' && r.days.includes(day))
 
@@ -154,7 +154,7 @@ export default function BuildPanel({ reload, data, draft, day, inMonth, building
                     onClick={() => onPlace(fill, p.id, kept)}>
                     <b>{p.initials}</b>
                     <span id={id} className="small">
-                      {theirMonth(p)} · {off ? `Can't: ${off}` : already ? 'On it now' : counts(p)}
+                      {off ? <>{theirMonth(p)} · Can't: {off}</> : already ? <>{theirMonth(p)} · On it now</> : counts(p)}
                       {!off && askedForCall(p) && <span className="tag">asked for call</span>}
                     </span>
                   </button>

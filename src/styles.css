@@ -236,8 +236,12 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .built-with { font-size: 11px; color: var(--muted); font-style: italic; }
 .day.problem { box-shadow: inset 0 0 0 3px #b42318; }
 .t td.has-month { background: #eef4fc; }
-.delta { font-size: 10.5px; font-weight: 700; color: #1554b8; }
-.t .delta { display: block; line-height: 1.1; }
+.t.adds td { vertical-align: bottom; } /* so the year's numbers line up along the row */
+.delta { font-weight: 700; color: #1554b8; }
+.adding { display: block; font-size: 12px; line-height: 1.3; color: var(--muted); } /* the rest of the year, then the month in blue */
+.adding > span { display: block; }
+.sum { display: inline-block; min-width: 22px; padding-top: 1px; border-top: 1.5px solid #6b7280; font-weight: 700; line-height: 1.3; }
+.sum-alone { font-weight: 700; }
 .month-days { font-weight: 700; color: #1554b8; }
 .kept { gap: 2px; color: var(--muted); }
 .pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -416,7 +420,9 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .counts-strip:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
   .strip-line { display: grid; grid-template-columns: 40px repeat(var(--people), minmax(0, 1fr)); text-align: center; }
   .strip-line > :first-child { text-align: left; font-size: 11px; font-weight: 400; color: var(--muted); align-self: center; }
-  .who-line { font-weight: 700; }
+  .who-line, .sum-line { font-weight: 700; }
+  .sum-line { border-top: 1px solid #6b7280; }
+  .other-line { color: var(--muted); }
   .bar-row { display: flex; gap: 6px; }
   .bar-row .btn { padding: 0 12px; }
   .bar-row .progress { flex: 1; padding: 0 4px; font-size: 13.5px; white-space: nowrap; }
