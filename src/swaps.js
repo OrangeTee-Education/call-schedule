@@ -14,6 +14,12 @@ export function swapMoves(data, { from, to, give, take }) {
   return [takes(to, give), takes(from, take)].filter(Boolean).join(' ')
 }
 
+// Every day in an offer, both ways, first day first. `s` is a row of public.swaps.
+export const swapDays = (s) => [...s.give_days, ...s.take_days].sort()
+
+// The same as swapMoves, for a saved offer.
+export const movesOf = (data, s) => swapMoves(data, { from: s.from_person, to: s.to_person, give: s.give_days, take: s.take_days })
+
 // This person's call days still to come, one list per weekend package (or a day on its own), first day first.
 export function upcomingByPackage(data, personId) {
   const groups = {}

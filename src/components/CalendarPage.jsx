@@ -12,6 +12,7 @@ import BuildPanel from './BuildPanel.jsx'
 import WaitingList, { WaitingFold } from './WaitingList.jsx'
 import VacationCard, { BOTTOM } from './VacationCard.jsx'
 import { vacationAsk, whyNot } from '../vacation.js'
+import { swapDays } from '../swaps.js'
 import { opensFor, toDecide } from './Approvals.jsx'
 import { isPhone, usePhone } from '../phone.js'
 
@@ -34,11 +35,12 @@ function dayToOpen(data, r) {
 // only they can see, and Save shows the month to everyone.
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
+// `focus` ({ swap }) opens that swap offer (#75) at its first day, passed or not, from My requests or a swap email.
 export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const phone = usePhone()
-  const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
-  const [pending, setPending] = useState(null) // a request to open once its month is on screen: { day, requestId }
+  const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId, swapId }
+  const [pending, setPending] = useState(null) // a request or swap to open once its month is on screen: { day, requestId, swapId }
   const [scope, setScope] = useState('anticipated')
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
@@ -136,22 +138,27 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       focusDone()
       return
     }
+    const s = focus?.swap && data.swaps.find((x) => x.id === focus.swap)
     const r = focus && data.requests.find((x) => x.id === focus.id)
-    if (!r) return
-    const d = dayToOpen(data, r)
+    if (s) openOn(swapDays(s)[0], { swapId: s.id })
+    else if (r) openOn(dayToOpen(data, r), { requestId: r.id })
+    else return
+    focusDone()
+  }, [focus]) // eslint-disable-line react-hooks/exhaustive-deps -- only when asked, not on every reload
+  // Show a day's month, then open its pop-up at a request or a swap offer.
+  const openOn = (d, what) => {
     setOpen(null)
     setVacation(null)
     setMonth({ y: Number(d.slice(0, 4)), m: Number(d.slice(5, 7)) - 1 })
-    setPending({ day: d, requestId: r.id })
-    focusDone()
-  }, [focus]) // eslint-disable-line react-hooks/exhaustive-deps -- only when asked, not on every reload
+    setPending({ day: d, ...what })
+  }
   useEffect(() => {
     if (!pending) return
     const anchor = document.querySelector(`.day[data-day="${pending.day}"]`)
     if (!anchor) return
     setPending(null)
     anchor.scrollIntoView({ block: 'nearest' })
-    setOpen({ day: pending.day, anchor, requestId: pending.requestId })
+    setOpen({ ...pending, anchor })
   })
 
   const move = (k) => {
@@ -326,9 +333,9 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
       )}
       {open && !(building && !open.requestId) && (
         <DayPopup anchor={open.anchor} label={long(open.day)} onClose={close}>
-          <DayPanel key={`${open.day} ${open.requestId}`} data={data} day={open.day} reload={reload} preview={setPreview}
-            onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId}
-            onPick={(requestId) => setOpen({ ...open, requestId })} next={toDecide(data)[0] ?? null}
+          <DayPanel key={`${open.day} ${open.requestId} ${open.swapId}`} data={data} day={open.day} reload={reload} preview={setPreview}
+            onClose={() => { close(); open.anchor.focus() }} requestId={open.requestId} swapId={open.swapId} onSwapDay={(d) => openOn(d, { swapId: open.swapId })}
+            onPick={(requestId) => setOpen({ ...open, requestId, swapId: null })} next={toDecide(data)[0] ?? null}
             onOpen={(id) => openRequest(id)} shown={days} onVacation={(note) => startVacation(open.day, note, open.anchor)} />
         </DayPopup>
       )}

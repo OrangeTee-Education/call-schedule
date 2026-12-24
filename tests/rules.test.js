@@ -1300,7 +1300,7 @@ describe("Someone else's day is a swap, not a request (#35)", () => {
     await confirmDays({ '2027-04-20': 'SC', '2027-04-21': 'SC' })
     const id = await ask('JG', 'SC', ['2027-04-20'])
     assert.deepEqual((await mail()).map((m) => [m.to, m.subject, m.text]), [['sc@test', 'Call schedule: JG asks you for Tue Apr 20',
-      'JG asks you to give JG Tue Apr 20.\n\nConfirm or decline it on My requests. Nothing changes until you confirm.']])
+      'JG asks you to give JG Tue Apr 20.\n\nThe link below opens it on the calendar, where you can confirm or decline it. Nothing changes until you confirm.']])
     await db.exec('delete from net.sent'); await confirm('SC', id)
     assert.deepEqual((await mail()).map((m) => [m.to, m.text]), [
       ['jg@test', "SC confirmed your swap: JG takes Tue Apr 20 from SC. It's on the schedule now."],
@@ -1431,6 +1431,24 @@ describe('Emails (#6)', () => {
     await as('JG', 'cancel_swap', { p_id: three })
     assert.deepEqual((await mail()).map((m) => [m.to, m.subject]), [['sc@test', 'Call schedule: JG cancelled the swap']])
   })
+  test('every swap email links to its offer, whoever it goes to, and none sends people to My requests (#75)', async () => {
+    await confirmDays({ '2027-04-20': 'JG', '2027-04-21': 'JG', '2027-04-22': 'JG', '2027-04-27': 'TC' })
+    const links = async (id, who) => {
+      const sent = await mail(); assert.deepEqual(sent.map((m) => m.to), who); await fresh()
+      for (const m of sent) { assert.equal(m.link, `#swap=${id}`, m.subject); assert.doesNotMatch(m.text, /My requests/) }
+      return sent[0].text
+    }
+    const yes = await offer('JG', 'TC', ['2027-04-20'], ['2027-04-27'])
+    assert.equal(await links(yes, ['tc@test']), 'JG asks you to take Tue Apr 20, and give JG Tue Apr 27 in return.\n\nThe link below opens it on the calendar, where you can confirm or decline it. Nothing changes until you confirm.')
+    await confirm('TC', yes); await links(yes, ['jg@test', 'mw@test', 'pc@test', 'pd@test'])
+    const no = await offer('JG', 'TC', ['2027-04-21']); await links(no, ['tc@test'])
+    await as('TC', 'respond_swap', { p_id: no, p_accept: false }); await links(no, ['jg@test'])
+    const gone = await offer('JG', 'TC', ['2027-04-22']); await links(gone, ['tc@test'])
+    await as('JG', 'cancel_swap', { p_id: gone }); await links(gone, ['tc@test'])
+  })
+  test("nobody using the website can send the schedulers an email themselves, now that it can carry a link (#75)", async () => {
+    await refused(as('JG', 'email_schedulers', { p_kind: 'others_swaps', p_subject: 'x', p_text: 'x' }), /permission denied/)
+  })
   test("a swap between a scheduler and someone else tells only the schedulers who aren't in it", async () => {
     await confirmDays({ '2027-04-20': 'PC' })
     await swap('PC', 'JG', ['2027-04-20'])
@@ -1525,16 +1543,24 @@ describe('How an email looks (#6, #70)', () => {
   const unescaped = (html) => html.replace(/<br>/g, '\n').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
 
   test('the practice outbox shows what send-email really sends: the paragraphs, each kind of link, each footer', async () => {
-    const request = '#request=00000000-0000-4000-8000-000000000001'
+    const request = '#request=00000000-0000-4000-8000-000000000001', swap = '#swap=00000000-0000-4000-8000-000000000002'
     const months = Array.from({ length: 12 }, (_, i) => ({ link: `#month=2027-${String(i + 1).padStart(2, '0')}` }))
     const footers = [{ reply_to: 'pc@test.org', contact: 'PC' }, { reply_to: 'pc@test.org' }, { contact: 'PC' }]
-    for (const extras of [{}, { link: request }, ...months, ...footers, { link: request, ...footers[0] }]) {
+    for (const extras of [{}, { link: request }, { link: swap }, ...months, ...footers, { link: request, ...footers[0] }]) {
       const body = { to: 'jg@test.org', subject: 'Call schedule: a check', text: ' So far for February:\n1. Call Fri Feb 26\n2. No call Tue Feb 9\n \nTC & SC said "after < before > now".\n\nThe end. ', ...extras }
       const look = emailLook(body), real = await sendEmail.send(body), what = JSON.stringify(extras)
       const html = [...real.html.matchAll(/<p>(.*?)<\/p>/gs)].map((m) => m[1])
       const [, url, linkText] = html.at(-2).match(/^<a href="(.*)">(.*)<\/a>$/)
       assert.deepEqual(look, { paragraphs: html.slice(0, -2).map(unescaped), url, linkText, footer: unescaped(html.at(-1)) }, what)
       assert.ok(real.text.endsWith(`\n\n${look.linkText}: ${look.url}\n\n${look.footer}`), `the plain-text version, ${what}`)
+    }
+  })
+  test('send-email takes the link the database really puts in a swap email, and refuses anything that only looks like one (#75)', async () => {
+    await confirmDays({ '2027-04-20': 'JG' }); const id = await offer('JG', 'SC', ['2027-04-20'])
+    const body = { ...(await rows('select body from net.sent order by id desc limit 1'))[0].body, to: 'sc@test.org', reply_to: 'jg@test.org' } // the practice addresses (sc@test) aren't real enough for it
+    assert.match((await sendEmail.send(body)).html, new RegExp(`<a href="https://call\\.orangeteelabs\\.com/#swap=${id}">Open it on the calendar</a>`))
+    for (const link of ['#swap=', '#swap=1', `#swap=${id}x`, `#swaps=${id}`, `https://example.com/#swap=${id}`]) {
+      await refused(sendEmail.send({ ...body, link }), /send-email said 400: link must be #request=<id>, #swap=<id> or #month=<YYYY-MM>/)
     }
   })
 })

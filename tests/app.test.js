@@ -142,6 +142,9 @@ const shows = (page) => page.getByRole('button', { name: /^Show .+ on the calend
 const deciding = (page) => page.locator('.day-popup .decide')
 const pill = (page, label, text) => day(page, label).locator('.chip.opens', { hasText: text })
 const outcome = (page) => page.locator('.day-popup .result.top')
+// A swap offer is confirmed or declined on the calendar (#75): My requests lists it, with a button that opens it there.
+async function openOffer(page, nth = 0) { await tab(page, 'My requests'); await tap(shows(page).nth(nth)); await deciding(page).waitFor() }
+async function answerOffer(page, name) { await tap(button(deciding(page), name)); await outcome(page).locator('.ok').waitFor() }
 async function openFirst(page) {
   await refresh(page); await tab(page, 'Approvals'); await shows(page).first().click(); await deciding(page).waitFor()
 }
@@ -227,8 +230,8 @@ test('a swap onto a vacation day: both are warned, and only that day comes off',
   await month(mw, 'July 2027'); await day(mw, 'Jul 8').click()
   await mw.selectOption('.swap-box select', { label: 'JG (off)' }); await see(mw, 'JG is on vacation Thu Jul 8')
   await button(mw, 'Ask JG to take it').click(); await see(mw, 'Asked JG to take Thu Jul 8.')
-  await refresh(jg); await tab(jg, 'My requests'); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call")
-  await button(jg, 'Give up Thu Jul 8 and confirm').click(); await see(jg, "You took call Thu Jul 8")
+  await refresh(jg); await openOffer(jg); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call Thu Jul 8 and no longer off then. The rest of your time off stays.")
+  await answerOffer(jg, 'Give up Thu Jul 8 and confirm'); await tab(jg, 'My requests'); await see(jg, "You took call Thu Jul 8")
   await month(jg, 'July 2027')
   assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /Vacation/)
   assert.match(await day(jg, 'Jul 7').innerText(), /Vacation: JG/)
@@ -399,7 +402,7 @@ test("after a swap, the old person's call tag is gone from that day and stays on
   assert.match(await day(jg, 'Mar 6').innerText(), /JG call/)
   await day(jg, 'Mar 6').click(); await jg.selectOption('.swap-box select', { label: 'TC' }); await button(jg, 'Ask TC to take it').click(); await see(jg, 'Asked TC to take Sat Mar 6.')
   assert.match(await day(jg, 'Mar 6').innerText(), /JG call/, 'still there while TC has not answered')
-  const tc = await signIn('TC'); await tab(tc, 'My requests'); await button(tc, 'Confirm swap').click(); await button(tc, 'Confirm swap').waitFor({ state: 'detached' })
+  const tc = await signIn('TC'); await openOffer(tc); await answerOffer(tc, 'Confirm swap')
 
   const sc = await signIn('SC'); const pd = await signIn('PD'); await refresh(jg)
   for (const page of [sc, pd, jg]) {
@@ -910,7 +913,7 @@ test("waiting requests are listed in the bar, open on the calendar, and Save wai
   await confirmDays({ '2027-02-10': 'SC' })
   const sc = await signIn('SC'); await month(sc, 'February 2027'); await day(sc, 'Feb 10').click()
   await sc.locator('.swap-box select').selectOption({ label: 'JG' }); await button(sc, 'Ask JG to take it').click(); await see(sc, 'Asked JG to take Wed Feb 10.')
-  const jg = await signIn('JG'); await tab(jg, 'My requests'); await button(jg, 'Confirm swap').click(); await button(jg, 'Confirm swap').waitFor({ state: 'detached' })
+  const jg = await signIn('JG'); await openOffer(jg); await answerOffer(jg, 'Confirm swap')
 
   const pd = await signIn('PD'); await build(pd, 'February 2027')
   await see(pd, 'Decide this request before you can save'); await shows(pd).first().click()
@@ -1147,9 +1150,9 @@ test('the menu counts the swaps waiting for your answer, and the count goes away
   await refresh(tc)
   assert.match(await myRequestsTab(tc).innerText(), /^My requests\s*2/); await see(tc, '2 swaps waiting for your answer')
   mkdirSync(TOUR, { recursive: true }); await tc.screenshot({ path: `${TOUR}swaps waiting in the menu.png`, animations: 'disabled' })
-  await tab(tc, 'My requests'); await button(tc, 'Confirm swap').first().click()
+  await openOffer(tc); await answerOffer(tc, 'Confirm swap')
   await myRequestsTab(tc).getByText('1 swap waiting for your answer').waitFor()
-  await button(tc, 'Decline').click()
+  await openOffer(tc); await answerOffer(tc, 'Decline')
   await myRequestsTab(tc).locator('.badge').waitFor({ state: 'detached' })
   assert.equal(await myRequestsTab(tc).innerText(), 'My requests')
 })
@@ -1169,8 +1172,7 @@ test("a day someone else has: no Request call, who has it, and Ask them to swap;
   await tab(jg, 'My requests'); await see(jg, 'Waiting for SC to confirm. You take Sat Apr 24.')
 
   const sc = await signIn('SC'); await see(sc, '1 swap waiting for your answer') // #29
-  await tab(sc, 'My requests'); await see(sc, 'JG asks you for Sat Apr 24'); await button(sc, 'Confirm swap').click()
-  await button(sc, 'Confirm swap').waitFor({ state: 'detached' })
+  await tab(sc, 'My requests'); await see(sc, 'JG asks you for Sat Apr 24'); await openOffer(sc); await answerOffer(sc, 'Confirm swap')
   await refresh(jg); await month(jg, 'April 2027')
   for (const [d, who] of [['Apr 23', 'SC'], ['Apr 24', 'JG'], ['Apr 25', 'SC']]) assert.match(await day(jg, d).getAttribute('aria-label'), new RegExp(`on call ${who}`), d)
   const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'JG took Sat Apr 24 from SC')
@@ -1206,8 +1208,7 @@ test('a trade from your own day: pick one of theirs, both sides are spelled out,
 
   const tc = await signIn('TC'); await tab(tc, 'My requests')
   await see(tc, 'JG offers you a trade.'); await see(tc, 'You take Sat Mar 6. JG takes Sat Mar 13.')
-  await tc.screenshot({ path: `${TOUR}trade to confirm.png`, animations: 'disabled' })
-  await button(tc, 'Confirm trade').click(); await button(tc, 'Confirm trade').waitFor({ state: 'detached' })
+  await tour(tc, 'trade on My requests'); await openOffer(tc); await tour(tc, 'trade to confirm'); await answerOffer(tc, 'Confirm trade')
   await month(tc, 'March 2027'); await callOn(tc, { 'Mar 6': 'TC', 'Mar 13': 'JG', 'Mar 14': 'TC' })
   const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'TC took Sat Mar 6 from JG; JG took Sat Mar 13 from TC')
 })
@@ -1246,6 +1247,145 @@ test('offering a trade from a phone (#36) (phone)', async () => {
   mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}trade on a phone.png`, animations: 'disabled' })
   await tap(button(jg, 'Offer TC this trade')); await see(jg, 'Trade offered to TC.')
   assert.equal(await jg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0)
+})
+
+// ---------- A swap offer on the calendar (#75) ----------
+// Offers a swap straight in the database, as the person offering, for setting up a check. Returns its id.
+async function offerAs(from, to, give, take = [], note) {
+  const { rows: [p] } = await db.query('select id from people where initials = $1', [to])
+  await db.exec('begin'); const id = await callAs(db, await userOf(from), 'propose_swap', { p_to: p.id, p_give: give, p_take: take, ...(note && { p_note: note }) }); await db.exec('commit')
+  return id
+}
+const offerDays = async (page) => { await page.locator('.day.preview').first().waitFor(); return page.locator('.day.preview').evaluateAll((l) => l.map((d) => d.dataset.day)) }
+const statusOf = async (id) => (await db.query('select status from swaps where id = $1', [id])).rows[0].status
+
+test('an offer opens on the calendar from My requests: days outlined, both sides spelled out, and it is answered there, not on My requests (#75)', async () => {
+  await confirmDays({ '2027-03-06': 'JG', '2027-03-13': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-06'], ['2027-03-13'], 'My sister visits')
+  const sc = await signIn('SC'); await tab(sc, 'My requests'); await see(sc, 'JG offers you a trade. You take Sat Mar 6. JG takes Sat Mar 13.')
+  for (const gone of ['Confirm trade', 'Confirm swap', 'Decline', 'Cancel']) assert.equal(await button(sc, gone).count(), 0, `${gone} isn't on My requests`)
+  await button(sc, 'Show trade with JG Sat Mar 6, Sat Mar 13 on the calendar').click()
+  await deciding(sc).getByText('JG offered you a trade').waitFor(); assert.equal(await sc.innerText('h1'), 'March 2027')
+  assert.deepEqual(await offerDays(sc), ['2027-03-06', '2027-03-13']); assert.match(await deciding(sc).innerText(), /You take Sat Mar 6\. JG takes Sat Mar 13\.[\s\S]*Sent [\s\S]*“My sister visits”/)
+  assert.equal(await deciding(sc).locator('.other-month').count(), 0, 'both days are in March'); assert.equal(await sc.locator('.swap-box').count(), 0, 'nothing else to swap here meanwhile')
+  await answerOffer(sc, 'Confirm trade'); await see(sc, 'Confirmed. You take Sat Mar 6. JG takes Sat Mar 13.')
+  await callOn(sc, { 'Mar 6': 'SC', 'Mar 13': 'JG' }); assert.equal(await sc.locator('.day.preview').count(), 0); assert.equal(await statusOf(id), 'confirmed')
+})
+
+test('whoever made the offer can look at it on the calendar, and cancels it on My requests (#75)', async () => {
+  await confirmDays({ '2027-03-06': 'JG' }); const id = await offerAs('JG', 'SC', ['2027-03-06'])
+  const jg = await signIn('JG'); await openOffer(jg); await deciding(jg).getByText('You asked SC to take Sat Mar 6').waitFor(); assert.deepEqual(await offerDays(jg), ['2027-03-06'])
+  await see(jg, 'Waiting for SC to confirm or decline. To take it back, cancel it on My requests.'); assert.equal(await deciding(jg).getByRole('button').count(), 0)
+  await tab(jg, 'My requests'); await button(jg, 'Cancel').click(); await button(jg, 'Cancel').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'cancelled')
+})
+
+test('a trade across two months opens at its first day, names the days in the other month, and goes there and back (#75)', async () => {
+  await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC' }); await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])
+  const sc = await signIn('SC'); await openOffer(sc); assert.equal(await sc.innerText('h1'), 'April 2027'); assert.deepEqual(await offerDays(sc), ['2027-04-14'])
+  await see(sc, 'Wed May 19 is in May, not on this page.'); await tour(sc, 'trade across two months, the first')
+  await button(sc, 'Show May').click(); await see(sc, 'Wednesday, May 19'); assert.equal(await sc.innerText('h1'), 'May 2027'); assert.deepEqual(await offerDays(sc), ['2027-05-19'])
+  await see(sc, 'Wed Apr 14 is in April, not on this page.'); await tour(sc, 'trade across two months, the second')
+  await button(sc, 'Show April').click(); await see(sc, 'Wednesday, Apr 14'); await button(sc, 'Show May').click(); await see(sc, 'Wednesday, May 19')
+  await answerOffer(sc, 'Confirm trade'); await callOn(sc, { 'May 19': 'JG' }); await month(sc, 'April 2027'); await callOn(sc, { 'Apr 14': 'SC' })
+})
+
+test("a day in the next month that's already on the page, in gray, is outlined there too (#75)", async () => {
+  await confirmDays({ '2027-03-30': 'JG', '2027-04-01': 'SC' }); await offerAs('JG', 'SC', ['2027-03-30'], ['2027-04-01'])
+  const sc = await signIn('SC'); await openOffer(sc); assert.deepEqual(await offerDays(sc), ['2027-03-30', '2027-04-01'])
+  assert.match(await deciding(sc).locator('.other-month').innerText(), /Thu Apr 1 is in April\.\s+Show April/)
+})
+
+test('an offer whose days have all passed still opens, says so, and can only be declined; one that partly passed too (#75)', async () => {
+  await confirmDays({ '2027-01-05': 'JG', '2027-01-12': 'SC', '2027-02-10': 'SC' })
+  const gone = await offerAs('JG', 'SC', ['2027-01-05'], ['2027-01-12']); const partly = await offerAs('JG', 'SC', ['2027-01-05'], ['2027-02-10'])
+  await itIs('2027-02-01'); const sc = await signIn('SC'); await see(sc, '2 swaps waiting for your answer')
+  await openOffer(sc, 0); assert.equal(await sc.innerText('h1'), 'January 2027'); await see(sc, "Tue Jan 5 already passed, so this swap can't go through. Decline it."); assert.ok(await button(sc, 'Confirm trade').isDisabled())
+  await openOffer(sc, 1); assert.equal(await sc.innerText('h1'), 'January 2027'); await see(sc, "Tue Jan 5, Tue Jan 12 already passed, so this swap can't go through. Decline it.")
+  assert.deepEqual(await offerDays(sc), ['2027-01-05', '2027-01-12']); assert.ok(await button(sc, 'Confirm trade').isDisabled())
+  await answerOffer(sc, 'Decline'); await see(sc, 'Declined. Nothing changed on the schedule.'); assert.deepEqual([await statusOf(gone), await statusOf(partly)], ['declined', 'proposed'])
+})
+
+test("a swap email's link opens its offer after signing in; one that was answered or cancelled says so (#75)", async () => {
+  await confirmDays({ '2027-03-06': 'JG', '2027-03-13': 'SC', '2027-03-16': 'JG', '2027-03-17': 'JG' })
+  const id = await offerAs('JG', 'SC', ['2027-03-06'], ['2027-03-13']); const link = async () => (await db.query("select body->>'link' as link from net.sent order by id desc limit 1")).rows[0].link
+  assert.equal(await link(), `#swap=${id}`)
+  const sc = await openApp('SC', 1360, `/${await link()}`); await sc.locator('input[type=password]').waitFor(); await enterPassword(sc, 'SC')
+  await deciding(sc).getByText('JG offered you a trade').waitFor(); assert.equal(await sc.innerText('h1'), 'March 2027'); assert.equal(new URL(sc.url()).hash, '')
+
+  // Someone who isn't in it (while the safety switch is on, MW gets every email) can look, and has nothing to press.
+  const mw = await openApp('MW', 1360, `/#swap=${id}`); await enterPassword(mw, 'MW'); await deciding(mw).getByText('JG offered SC a trade').waitFor()
+  await see(mw, 'SC takes Sat Mar 6. JG takes Sat Mar 13.'); await see(mw, 'Waiting for SC to confirm or decline.'); assert.equal(await deciding(mw).getByRole('button').count(), 0)
+
+  await answerOffer(sc, 'Decline')
+  await mw.evaluate((l) => { window.location.hash = l }, `#swap=${id}`); await refresh(mw)
+  for (const [who, says] of [['SC', /^You declined this trade on .+\. Nothing changed on the schedule\.$/], ['JG', /^SC declined this trade on .+\. Nothing changed on the schedule\.$/]]) {
+    const page = await openApp(who, 1360, `/#swap=${id}`); await enterPassword(page, who); assert.match(await page.locator('.linked-status').innerText(), says)
+    assert.deepEqual(await offerDays(page), ['2027-03-06', '2027-03-13']); assert.equal(await deciding(page).getByRole('button').count(), 0); await see(page, 'The offer was:')
+  }
+
+  // Offered and then cancelled while SC's page is open: the link finds it, though the page hadn't loaded it yet.
+  const next = await offerAs('JG', 'SC', ['2027-03-16']); await pages.SC.evaluate((l) => { window.location.hash = l }, `#swap=${next}`)
+  await deciding(pages.SC).getByText('JG asked you to take Tue Mar 16').waitFor()
+  await db.exec('begin'); await callAs(db, await userOf('JG'), 'cancel_swap', { p_id: next }); await db.exec('commit')
+  await button(deciding(pages.SC), 'Confirm swap').click(); await outcome(pages.SC).getByText('This swap is no longer open.').waitFor() // the page is behind: refused, and it catches up
+  await pages.SC.locator('.linked-status', { hasText: 'JG cancelled this offer on ' }).waitFor(); assert.equal(await button(pages.SC, 'Confirm swap').count(), 0)
+  const yes = await offerAs('JG', 'SC', ['2027-03-17']); await db.exec('begin'); await callAs(db, await userOf('SC'), 'respond_swap', { p_id: yes, p_accept: true }); await db.exec('commit')
+  await pages.JG.evaluate((l) => { window.location.hash = l }, `#swap=${yes}`); await pages.JG.locator('.linked-status', { hasText: 'SC confirmed this swap on ' }).waitFor()
+})
+
+test('looking at an offer and answering it with the keyboard alone (#75)', async () => {
+  await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])
+  const sc = await signIn('SC'); const focused = () => sc.evaluate(() => document.activeElement.innerText)
+  const tabTo = async (name) => { for (let i = 0; i < 80; i++) { await sc.keyboard.press('Tab'); if ((await focused()).trim() === name) return } throw new Error(`Tab never reached ${name}`) }
+  await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
+  await tabTo('Show May'); await sc.keyboard.press('Enter'); await see(sc, 'Wednesday, May 19')
+  await sc.keyboard.press('Escape'); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sc.evaluate(() => document.activeElement.dataset.day), '2027-05-19'); assert.equal(await sc.locator('.day.preview').count(), 0)
+  await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
+  await tabTo('Decline'); await sc.keyboard.press('Enter'); await outcome(sc).locator('.ok').waitFor(); await sc.waitForFunction(() => document.activeElement.innerText === 'Done'); await sc.keyboard.press('Enter')
+  await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'declined')
+})
+
+test('an offer on a phone, at 390 and 360 px: it fits, the day stays in view, and the buttons are big enough for a thumb (#75) (phone)', async () => {
+  await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC', '2027-04-21': 'JG' }); const ids = [await offerAs('JG', 'SC', ['2027-04-21'], ['2027-05-19'], 'A long note, to see that it wraps and does not push anything off the side of a small screen'), await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])]
+  for (const [width, first] of [[PHONE, '2027-04-14'], [SMALL, '2027-04-21']]) { // the newest offer is on top, and each one is declined
+    const sc = await signIn('SC', width); await tab(sc, 'My requests'); await shows(sc).first().waitFor(); assert.equal(await sideways(sc), 0); assert.deepEqual(await short(sc, '.main'), []); await tour(sc, `phone ${width} offer on My requests`)
+    await openOffer(sc); const { sheet, day: box } = await onScreen(sc); assert.ok(box.top >= 0 && box.bottom <= sheet.top, `the day shows above it (day ${box.top}–${box.bottom}, sheet from ${sheet.top})`)
+    assert.deepEqual(await offerDays(sc), [first]); await fits(sc, `the offer at ${width}`); assert.deepEqual(await short(sc, '.day-popup'), []); await tour(sc, `phone ${width} offer on the calendar`)
+    await tap(button(sc, 'Show May')); await see(sc, 'Wednesday, May 19'); await onScreen(sc); assert.deepEqual(await offerDays(sc), ['2027-05-19']); await fits(sc, `the other month at ${width}`); await tour(sc, `phone ${width} offer in the other month`)
+    await answerOffer(sc, 'Decline'); await tap(button(sc, 'Done')); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sideways(sc), 0)
+  }
+  assert.deepEqual(await Promise.all(ids.map(statusOf)), ['declined', 'declined'])
+})
+
+test('opening an offer while building a month shows the real schedule: building stops, and the draft is kept (#75)', async () => {
+  await confirmDays({ '2027-02-10': 'JG' }); await offerAs('JG', 'PC', ['2027-02-10'])
+  const pc = await signIn('PC'); await build(pc, 'February 2027'); await put(pc, '2027-02-02', 'TC'); await see(pc, 'Draft saved.')
+  await openOffer(pc); await deciding(pc).getByText('JG asked you to take Wed Feb 10').waitFor(); assert.equal(await pc.locator('.build-bar').count(), 0); await callOn(pc, { 'Feb 10': 'JG' }); assert.doesNotMatch(await cell(pc, '2027-02-02').innerText(), /TC/)
+  await answerOffer(pc, 'Confirm swap'); await button(pc, 'Done').click(); await build(pc, 'February 2027'); assert.match(await cell(pc, '2027-02-02').innerText(), /TC/)
+})
+
+test("the practice copy: JG offers SC a trade, SC declines, and Emails has both, by itself while it's open (#75)", async () => {
+  await confirmDays({ '2027-03-06': 'JG', '2027-03-13': 'SC' })
+  process.env.VITE_PRACTICE = '1'
+  const practice = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
+  delete process.env.VITE_PRACTICE
+  await practice.listen()
+  const testSite = address; address = `http://127.0.0.1:${practice.httpServer.address().port}`
+  try {
+    const emails = (page) => page.getByRole('region', { name: 'Emails the app would have sent' }); const heads = (page) => emails(page).locator('.email-head').allInnerTexts()
+    const sc = await openApp('SC'); await button(sc, 'SC').click(); await sc.waitForSelector('.topbar'); await button(sc, 'Emails').click(); await see(sc, 'No emails yet.')
+    const jg = await openApp('JG'); await button(jg, 'JG').click(); await jg.waitForSelector('.topbar')
+    await month(jg, 'March 2027'); await day(jg, 'Mar 6').click(); await jg.selectOption('.swap-box select', { label: 'SC' }); await jg.getByLabel("Trade for one of SC's days").check()
+    await swapBox(jg).getByLabel('Sat Mar 13').check(); await button(jg, 'Offer SC this trade').click(); await see(jg, 'Trade offered to SC.')
+
+    await emails(sc).getByText('Call schedule: JG offers you a trade: Sat Mar 6 for your Sat Mar 13').waitFor() // nobody pressed anything
+    await emails(sc).getByRole('link', { name: 'Open it on the calendar' }).click(); await deciding(sc).getByText('JG offered you a trade').waitFor(); await answerOffer(sc, 'Decline')
+    await button(sc, 'Done').click(); await button(sc, 'Emails').click(); await emails(sc).locator('.email').nth(1).waitFor()
+    const [second, first] = await heads(sc); assert.equal(await emails(sc).locator('.email').count(), 2)
+    assert.match(first, /To\s+sc@test\s+Subject\s+Call schedule: JG offers you a trade: Sat Mar 6 for your Sat Mar 13/); assert.match(second, /To\s+jg@test\s+Subject\s+Call schedule: SC declined your swap/)
+    await tour(sc, 'practice outbox after a declined trade')
+    await button(jg, 'Done').click(); await button(jg, 'Emails').click(); await emails(jg).locator('.email').nth(1).waitFor(); await emails(jg).getByRole('link', { name: 'Open it on the calendar' }).first().click()
+    await jg.locator('.linked-status', { hasText: 'SC declined this trade on ' }).waitFor()
+  } finally { address = testSite; await practice.close() }
 })
 
 // ---------- Emails (#6) ----------
@@ -1537,9 +1677,9 @@ test('post-call in a swap: both are warned, it can still go through, and the day
   assert.equal(await sc.locator('.swap-box .heads-up').count(), 0, 'judged on how the schedule ends up')
   await sc.locator('.swap-box label', { hasText: 'Give it away' }).click()
   await button(sc, 'Ask JG to take it').click(); await see(sc, 'Asked JG to take Sun Apr 18.')
-  const jg = await signIn('JG'); await tab(jg, 'My requests')
+  const jg = await signIn('JG'); await openOffer(jg)
   await see(jg, "If you confirm: you're on call Thu Apr 15, so you're post-call Fri Apr 16 – Sun Apr 18.")
-  await button(jg, 'Confirm swap').click(); await button(jg, 'Confirm swap').waitFor({ state: 'detached' })
+  await answerOffer(jg, 'Confirm swap')
   await month(jg, 'April 2027'); assert.match(await cell(jg, '2027-04-18').getAttribute('aria-label'), /on call JG/)
 })
 
@@ -1552,6 +1692,6 @@ test('a weekday swap into back-to-back call: both are warned, and the day after 
   await button(jg, 'Ask SC to take it').click(); await see(jg, 'Asked SC to take Wed Apr 14.'); await button(jg, 'Close').click()
   await day(jg, 'Apr 19').click(); await see(jg, 'PD (post-call: on call Sun Apr 18)'); await button(jg, 'Close').click()
   await month(jg, 'February 2027'); await day(jg, 'Feb 16').click(); await see(jg, 'SC (post-call: on call Mon Feb 15)')
-  const sc = await signIn('SC'); await tab(sc, 'My requests')
+  const sc = await signIn('SC'); await openOffer(sc)
   await see(sc, "If you confirm: you're on call Tue Apr 13, so you're post-call Wed Apr 14.")
 })

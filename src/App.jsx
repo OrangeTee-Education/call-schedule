@@ -18,8 +18,8 @@ const CHECK_EVERY = 60_000 // how often to look for other people's changes while
 const ACTIVE = ['pending', 'approved', 'withdrawal_pending']
 
 function readLink() {
-  const [, id, month] = window.location.hash.match(/^#(?:request=([\w-]+)|month=(\d{4}-(?:0[1-9]|1[0-2])))$/) ?? []
-  return id ? { id } : month ? { month } : null
+  const [, id, month, swap] = window.location.hash.match(/^#(?:request=([\w-]+)|month=(\d{4}-(?:0[1-9]|1[0-2]))|swap=([\w-]+))$/) ?? []
+  return id ? { id } : month ? { month } : swap ? { swap } : null
 }
 
 async function fetchAll() {
@@ -78,12 +78,12 @@ export default function App() {
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
-  const [focus, setFocus] = useState(null) // what to open on the calendar: a request { id }, or a month { month: '2027-02' }
+  const [focus, setFocus] = useState(null) // what to open on the calendar: a request { id }, a month { month: '2027-02' }, or a swap offer { swap: id } (#75)
   // A link to a request (#request=<id>), as the Approvals list and the emails (#6) use, or to a month (#month=2027-02), as
-  // the reminder emails do (#7). Read once, then dropped.
+  // the reminder emails do (#7), or to a swap offer (#swap=<id>), as the swap emails do (#75). Read once, then dropped.
   const [linked, setLinked] = useState(readLink)
   useEffect(() => { // and a link followed while the app is open (the practice outbox)
-    const follow = () => { const to = readLink(); if (to) setLinked(to) }
+    const follow = () => { const to = readLink(); if (to) setLinked({ ...to, whileOpen: true }) }
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
   }, [])
@@ -151,13 +151,24 @@ export default function App() {
     setTab('calendar')
     setFocus({ id })
   }, [])
+  // The same for a swap offer (#75). It's about the schedule as it is, so building stops; the draft is kept.
+  const openSwap = useCallback((swap) => {
+    setBuilding(false)
+    setTab('calendar')
+    setFocus({ swap })
+  }, [])
   useEffect(() => {
     if (!linked || !data?.me) return
+    if (linked.whileOpen) { // the email may be newer than what's on screen, so load first
+      load().catch(() => {}).then(() => setLinked((l) => (l === linked ? { ...l, whileOpen: false } : l)))
+      return
+    }
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
     setLinked(null)
     if (linked.month) { setTab('calendar'); setFocus({ month: linked.month }) }
     else if (data.requests.some((r) => r.id === linked.id)) openRequest(linked.id)
-  }, [linked, data, openRequest])
+    else if (data.swaps.some((s) => s.id === linked.swap)) openSwap(linked.swap)
+  }, [linked, data, load, openRequest, openSwap])
 
   const approvalsCount = useMemo(() => {
     if (!data?.me) return 0
@@ -236,7 +247,7 @@ export default function App() {
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
           isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
-        {tab === 'mine' && <MyRequests data={data} reload={reload} />}
+        {tab === 'mine' && <MyRequests data={data} reload={reload} openSwap={openSwap} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'rules' && <RulesPage data={data} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
