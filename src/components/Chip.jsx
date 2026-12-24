@@ -25,8 +25,16 @@ export function StatusChip({ status, type, request, children }) {
 
 // `opens` marks a tag that opens its request when clicked on the calendar (#44): to decide it, or to overrule it.
 export function RequestChip({ request, initials, opens = false }) {
-  return <StatusChip status={request.status} type={request.type} request={opens ? request.id : undefined}>{initials} {LABEL[request.type]}</StatusChip>
+  return (
+    <StatusChip status={request.status} type={request.type} request={opens ? request.id : undefined}>
+      <span>{initials} <span className="what">{request.type === 'vacation' ? <Words full="vacation" brief="vac" /> : LABEL[request.type]}</span></span>
+    </StatusChip>
+  )
 }
+
+// Words in a day's box, and what a phone shows in their place, where a box is about 50 px wide (#11). Everywhere else,
+// the day's sheet on a phone included, it's the full words. styles.css picks.
+export const Words = ({ full, brief }) => <><span className="full">{full}</span><span className="brief">{brief}</span></>
 
 export const typeLabel = (t) => LABEL[t]
 

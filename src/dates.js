@@ -77,6 +77,15 @@ export function packageDays(s, holidays, kind = 'call') {
 // Mirrors public.schedule_month.
 export const scheduleMonth = (s, holidays) => (packageFriday(s, holidays) ?? s).slice(0, 7)
 
+// The month as a phone shows it (#11): without the last week, unless one of its days is in the month or goes with one
+// of the month's weekends. December 2026 drops Jan 3–9; April 2027 keeps May 2–8, for Sun May 2 and Thu May 6.
+export function phoneGrid(year, month, holidays) {
+  const days = monthGrid(year, month)
+  const ym = `${year}-${pad(month + 1)}`
+  const belongs = (d) => d.startsWith(ym) || scheduleMonth(d, holidays) === ym
+  return days.slice(35).some(belongs) ? days : days.slice(0, 35)
+}
+
 // Last day to ask for these days. Every day of a weekend package follows its Friday's deadline, even if it crosses
 // into another month; other days follow their own month's. Mirrors public.days_deadline in the database.
 export function daysDeadline(days, { holidays, settings }) {

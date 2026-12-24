@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
-import { iso, monthGrid, monthName, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
+import { iso, monthGrid, monthName, phoneGrid, todayIso, requestDeadline, long, parse, dayList, scheduleMonth } from '../dates.js'
 import { daysGivenUp, waitingInMonth } from '../timeOff.js'
 import { countChanges, holderOf, monthDays, place, placedText, problemsIn, tidy, waitingOn } from '../build.js'
-import { RequestChip, StatusChip } from './Chip.jsx'
+import { RequestChip, StatusChip, Words } from './Chip.jsx'
 import CountsTable from './CountsTable.jsx'
 import DayPanel from './DayPanel.jsx'
 import DayPopup from './DayPopup.jsx'
 import BuildBar from './BuildBar.jsx'
 import BuildPanel from './BuildPanel.jsx'
-import WaitingList from './WaitingList.jsx'
+import WaitingList, { WaitingFold } from './WaitingList.jsx'
 import VacationCard, { BOTTOM } from './VacationCard.jsx'
 import { vacationAsk, whyNot } from '../vacation.js'
 import { opensFor, toDecide } from './Approvals.jsx'
+import { usePhone } from '../phone.js'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -35,6 +36,7 @@ function dayToOpen(data, r) {
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
 export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
+  const phone = usePhone()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
   const [pending, setPending] = useState(null) // a request to open once its month is on screen: { day, requestId }
   const [scope, setScope] = useState('anticipated')
@@ -162,7 +164,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
     })
   }
 
-  const days = monthGrid(view.y, view.m)
+  const days = phone ? phoneGrid(view.y, view.m, data.holidays) : monthGrid(view.y, view.m)
   const firstOfMonth = `${view.y}-${String(view.m + 1).padStart(2, '0')}-01`
   const deadlineDay = data.settings[view.y]?.request_deadline_day ?? 15
   const deadline = requestDeadline(firstOfMonth, deadlineDay)
@@ -178,11 +180,15 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const myDraft = data.drafts[ym]
   const lastSave = data.monthSaves.filter((x) => x.month.startsWith(ym)).at(-1)
   const staleBy = building && myDraft && lastSave && lastSave.saved_by !== data.me.id && lastSave.saved_at > myDraft.started_at ? lastSave : null
+  const builtWith = (d) => { // the month a day is built with: "January"
+    const [y, m] = scheduleMonth(d, data.holidays).split('-').map(Number)
+    return monthName(y, m - 1).split(' ')[0]
+  }
   const buildLabel = myDraft ? `Continue building ${month}` : entered ? `Change ${month}` : `Build ${month}`
 
   return (
     <div className="stack">
-      <div className="toolbar">
+      <div className="toolbar cal-toolbar">
         <div className="month-nav">
           <button className="icon-btn" aria-label="Previous month" disabled={noneBefore} onClick={() => move(-1)}>‹</button>
           <h1 className="month-title">{monthName(view.y, view.m)}</h1>
@@ -211,12 +217,14 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
           onSave={saveMonth} onStop={stopBuilding} />
       )}
 
-      {!building && waiting.length > 0 && (
+      {!building && waiting.length > 0 && (phone ? (
+        <WaitingFold title={`${waiting.length} ${waiting.length === 1 ? 'request' : 'requests'} to decide`} requests={waiting} data={data} openRequest={openRequest} />
+      ) : (
         <section className="todo" aria-label={`Requests to decide for ${month}`}>
           <h2>{waiting.length} {waiting.length === 1 ? 'request' : 'requests'} to decide {entered ? `in ${month}` : `before ${month} can be saved`}</h2>
           <WaitingList requests={waiting} data={data} openRequest={openRequest} />
         </section>
-      )}
+      ))}
 
       <div className={'layout' + (vacation ? ' asking' : '')}>
         <section aria-label={`${monthName(view.y, view.m)} calendar`} className="cal-wrap">
@@ -247,14 +255,14 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                 <button key={d} className={cls} onClick={click} data-day={d}
                   {...(picking ? { 'aria-pressed': vacDays.includes(d) } : { 'aria-haspopup': 'dialog', 'aria-expanded': open?.day === d })}
                   aria-label={`${long(d)}${holder ? `, on call ${initials(holder)}${changed ? ' in your draft' : ''}` : ', open'}${vacBlocks.includes(d) ? ', blocked by this vacation' : ''}`}>
-                  <span className="dn"><span>{parse(d).getDate()}</span>{hol && <span className="hol">{hol.name.replace(' (observed)', '')}</span>}</span>
+                  <span className="dn"><span>{parse(d).getDate()}</span>{hol && <span className="hol"><Words full={hol.name.replace(' (observed)', '')} brief="Holiday" /></span>}</span>
                   {holder ? (
                     <span className={'who' + (changed ? ' draft' : a?.source === 'committed' ? ' committed' : '')}>
                       {initials(holder)}
                       {changed && a && <span className="was"> was {initials(a.person_id)}</span>}
                     </span>
                   ) : (built || (!building && !out)) && <span className={'open-slot' + (built ? ' to-fill' : '')}>Open</span>}
-                  {building && !built && !out && <span className="built-with">with {monthName(Number(scheduleMonth(d, data.holidays).slice(0, 4)), Number(scheduleMonth(d, data.holidays).slice(5)) - 1).split(' ')[0]}</span>}
+                  {building && !built && !out && <span className="built-with">with <Words full={builtWith(d)} brief={builtWith(d).slice(0, 3)} /></span>}
                   {vacDays.includes(d) && <span className="vac-tag">Off</span>}
                   {vacBlocks.includes(d) && <span className="vac-tag">Blocked</span>}
                   {reqs.length > 0 && (
@@ -262,7 +270,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
                       {reqs.map((r) => <RequestChip key={r.id} request={r} initials={initials(r.person_id)} opens={Boolean(opensFor(r, data))} />)}
                     </span>
                   )}
-                  {vac.length > 0 && <span className="vac">Vacation: <b>{vac.join(', ')}</b></span>}
+                  {vac.length > 0 && <span className="vac"><Words full="Vacation:" brief="Vac" /> <b>{vac.join(', ')}</b></span>}
                 </button>
               )
             })}

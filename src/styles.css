@@ -17,6 +17,7 @@ h3 { font-size: 14px; }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 .strong { font-weight: 700; }
+.brief { display: none; } /* a phone's words in a day's box: see Words in Chip.jsx */
 .cap { display: inline-block; }
 .cap::first-letter { text-transform: uppercase; }
 .page-msg { padding: 40px; }
@@ -83,7 +84,7 @@ h3 { font-size: 14px; }
 .day:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .day.sel { box-shadow: inset 0 0 0 2px var(--accent); }
 .day.preview { background: #fff4e0; box-shadow: inset 0 0 0 3px #c77700; }
-.day.today .dn span:first-child { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; }
+.day.today .dn > span:first-child { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; }
 .day.out { background: #f1f2f4; }
 .day.out .dn, .day.out .who { color: #5f6672; }
 .dn { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 4px; }
@@ -147,7 +148,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
 
-/* day pop-up: beside the day on a wide window, a sheet at the bottom on a narrow one (same width as SHEET in DayPopup.jsx) */
+/* day pop-up: beside the day on a wide window, a sheet at the bottom on a narrow one (same width as PHONE in phone.js) */
 .day-popup { position: absolute; z-index: 20; width: 330px; max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; background: #fff; border: 2px solid var(--accent); border-radius: 12px; box-shadow: 0 10px 30px rgba(20, 30, 50, .22); }
 .day-popup:focus { outline: none; }
 .day-panel { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -163,7 +164,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .result { border-top: 1px solid var(--line); padding-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .result .btn { flex: none; }
 .sheet-backdrop { display: none; }
-@media (max-width: 840px) {
+@media screen and (max-width: 840px) {
   .sheet-backdrop { display: block; position: fixed; inset: 0; z-index: 19; background: rgba(20, 30, 50, .35); }
   .day-popup { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 85vh; max-height: min(85dvh, max(60dvh, 100dvh - 132px)); /* 132px: the day's box shows above it */ border-width: 2px 0 0; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .2s ease-out; }
   .day-panel { width: min(560px, 100%); margin: 0 auto; }
@@ -200,9 +201,6 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .login { width: min(380px, 100%); }
 .login h1 { font-size: 24px; }
 
-@media (max-width: 640px) {
-  .topbar, .main { padding-left: 16px; padding-right: 16px; }
-}
 .side .t { table-layout: fixed; font-size: 13.5px; }
 .side .t th, .side .t td { padding: 8px 5px; }
 .side .t thead th { font-size: 11px; padding: 8px 4px; }
@@ -288,4 +286,52 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .ex-cal td { padding: 2px 1px; }
   .ex-tag { padding: 1px 0; font-size: 11px; }
   .rule-list .link-btn, .example .link-btn { display: block; min-height: 44px; }
+}
+
+/* the phone layout (#11): the same calendar with smaller boxes. "screen", so it never ends up on paper (#12). Same width as
+   PHONE in phone.js. Last in the file, so it comes after what it changes. */
+@media screen and (max-width: 840px) {
+  .topbar { padding: 6px 12px; }
+  .main { padding: 10px 8px 32px; }
+  .stack { gap: 10px; }
+
+  /* the month's name and arrows on one line, then the deadline. The key moves below the calendar. */
+  .cal-toolbar, .layout { display: contents; }
+  .month-nav { gap: 8px; }
+  .month-nav .month-title { flex: 1; min-width: min(100% - 104px, 320px); font-size: 22px; }
+  .key { order: 1; gap: 8px; }
+  .side { order: 2; }
+  .card { padding: 14px 12px; }
+
+  /* requests to decide, on one line that opens */
+  .todo.fold { padding: 0; align-items: stretch; gap: 0; }
+  .fold-btn { all: unset; box-sizing: border-box; min-height: 44px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; cursor: pointer; }
+  .fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+  .fold .waiting { padding: 0 12px 6px 30px; }
+
+  /* seven columns that fit: a box is about 53 px wide on an iPhone, and 49 on a small Android phone */
+  .cal-wrap { flex-basis: auto; overflow: visible; }
+  .cal { min-width: 0; }
+  .wk { padding: 6px 0; font-size: 11px; text-align: center; }
+  .day { min-height: 68px; padding: 3px 2px; gap: 3px; }
+  .cal .full { display: none; }
+  .cal .brief { display: inline; }
+  .dn { flex-wrap: wrap; gap: 0 2px; font-size: 11.5px; line-height: 1.3; }
+  .hol { flex-basis: 100%; font-size: 10px; line-height: 1.4; text-align: left; }
+  .who { font-size: 15px; line-height: 1.2; letter-spacing: 0; }
+  .who .was { display: block; font-size: 10px; }
+  .open-slot { font-size: 11.5px; }
+  .open-slot.to-fill { padding: 0 4px; }
+  .built-with, .vac, .vac-tag { font-size: 10px; line-height: 1.25; }
+  .vac { padding-top: 2px; }
+  .chips { gap: 3px; }
+  .cal .chip { font-size: 10px; line-height: 1.2; padding: 1px 2px; border-radius: 6px; display: inline-block; white-space: normal; }
+  .cal .chip svg { width: 9px; height: 9px; margin-right: 2px; vertical-align: -1px; }
+  .cal .what { white-space: nowrap; }
+
+  /* big enough for a thumb. 16px in boxes to fill in: smaller text makes iPhones zoom in. */
+  .link-btn, .seg button, .main input:not([type=radio], [type=checkbox]), .main select { min-height: 44px; }
+  .main input:not([type=radio], [type=checkbox]), .main select, .main textarea { font-size: 16px; }
+  .seg button { padding: 6px 12px; }
+  .chip-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
 }
