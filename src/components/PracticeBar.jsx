@@ -1,21 +1,26 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../supabase.js'
 import { emailLook } from '../emailLook.js'
+import { short } from '../dates.js'
 
 // Only in the practice copy (npm run practice): says nothing here is real, and switches between the six people.
 // Emails lists every email the app would have sent (#6), newest first, the way each would arrive. Nothing is sent. While
 // it's open it looks for new ones every couple of seconds (#75), so an offer declined under it shows up by itself.
-const readOutbox = () => fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/outbox`, { method: 'POST' }).then((r) => r.json())
+// Phone calendar shows what each person's phone would get right now (#10), and keeps looking the same way.
+const read = (what) => fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/${what}`, { method: 'POST' }).then((r) => r.json())
+const readOutbox = () => read('outbox')
 
 export default function PracticeBar() {
   const [who, setWho] = useState('')
   const [outbox, setOutbox] = useState(null) // null while closed
+  const [phones, setPhones] = useState(false)
   useEffect(() => { supabase.auth.getSession().then(({ data }) => setWho(data.session?.user.email?.split('@')[0].toUpperCase() ?? '')) }, [])
   async function signIn(initials) {
     await supabase.auth.signInWithPassword({ email: `${initials.toLowerCase()}@test`, password: 'practice' })
     window.location.reload()
   }
   async function openOutbox() {
+    setPhones(false)
     setOutbox(await readOutbox())
   }
   const isOpen = outbox !== null
@@ -42,8 +47,10 @@ export default function PracticeBar() {
         <button className="outbox-btn" aria-expanded={outbox !== null} onClick={() => (outbox ? setOutbox(null) : openOutbox())}>
           Emails
         </button>
+        <button className="phones-btn" aria-expanded={phones} onClick={() => { setOutbox(null); setPhones(!phones) }}>Phone calendar</button>
       </div>
       {outbox && <Outbox emails={outbox} onClose={() => setOutbox(null)} />}
+      {phones && <PhoneCalendars onClose={() => setPhones(false)} />}
     </>
   )
 }
@@ -77,6 +84,45 @@ function Outbox({ emails, onClose }) {
           )
         })}
       </ol>
+    </section>
+  )
+}
+
+// Reads just enough of a calendar file to list its days. The checks read it with a real calendar reader.
+const entriesIn = (file) => file.split('BEGIN:VEVENT').slice(1).map((e) => {
+  const [, y, m, d] = e.match(/DTSTART;VALUE=DATE:(\d{4})(\d\d)(\d\d)/)
+  return { day: `${y}-${m}-${d}`, says: e.match(/SUMMARY:(.*)/)[1].trim() }
+})
+
+function PhoneCalendars({ onClose }) {
+  const [phones, setPhones] = useState([])
+  useEffect(() => {
+    const look = () => read('calendar').then(setPhones, () => {})
+    look()
+    const timer = setInterval(look, 2000)
+    return () => clearInterval(timer)
+  }, [])
+  return (
+    <section className="outbox" aria-label="What each phone's calendar would get">
+      <div className="card-head">
+        <h2>What each phone's calendar would get</h2>
+        <button className="btn" onClick={onClose}>Close</button>
+      </div>
+      <p className="muted small">From today on, as things stand right now. A real phone takes longer to look, up to a day or more. Each person only ever gets their own.</p>
+      <div className="phones">
+        {phones.map((p) => {
+          const entries = p.ok ? entriesIn(p.file) : []
+          return (
+            <section key={p.initials} aria-label={`${p.initials}'s phone`}>
+              <h3>{p.initials}</h3>
+              {!p.made && <p className="muted small">No link yet. This is what they'd get with one.</p>}
+              {!p.ok && <p className="error">{p.file}</p>}
+              {p.ok && entries.length === 0 && <p className="muted small">Nothing coming up.</p>}
+              <ul className="plain">{entries.map((e) => <li key={e.day + e.says}><span>{short(e.day)}, {e.day.slice(0, 4)}</span> <b>{e.says}</b></li>)}</ul>
+            </section>
+          )
+        })}
+      </div>
     </section>
   )
 }

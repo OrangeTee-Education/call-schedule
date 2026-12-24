@@ -2,10 +2,12 @@
 // all against the throwaway database and as the person who is signed in.
 import { createServer } from 'node:http'
 import { callAs } from './database.js'
+import { openCalendar } from './calendar.js'
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 
 export async function startSupabase(db, now) { // now() is the time the checks pretend it is, in milliseconds
+  const calendar = await openCalendar(db)
   // One connection, so requests take turns.
   let turn = Promise.resolve()
   const inTurn = (job) => {
@@ -44,6 +46,20 @@ export async function startSupabase(db, now) { // now() is the time the checks p
       const { rows } = await db.query('select public.send_month_reminder($1, public.next_open_month()) as who', [kind])
       return { emailed: rows[0].who }
     }
+    // The practice copy's Phone calendar (#10): the file each person's phone would get, from the real function. Someone
+    // who hasn't made a link gets one just for this look, and it's gone again right after.
+    if (url.pathname === '/practice/calendar') {
+      const { rows: people } = await db.query(`select p.initials, p.id, l.secret from public.people p left join public.calendar_links l on l.person_id = p.id order by p.initials`)
+      const files = []
+      await db.exec('savepoint look')
+      for (const p of people) {
+        const secret = p.secret ?? (await db.query('insert into public.calendar_links (person_id) values ($1) returning secret', [p.id])).rows[0].secret
+        const res = await calendar(`http://supabase.test/calendar/${secret}.ics`)
+        files.push({ initials: p.initials, made: Boolean(p.secret), ok: res.ok, file: await res.text() })
+      }
+      await db.exec('rollback to savepoint look')
+      return files
+    }
     if (!/^\w+$/.test(name)) throw new Error(`Unexpected table ${name}`)
     const order = url.searchParams.get('order')?.match(/^(\w+)(\.desc)?/)
     const where = url.searchParams.get('status') === 'eq.pending' ? "where status = 'pending'" : ''
@@ -62,6 +78,12 @@ export async function startSupabase(db, now) { // now() is the time the checks p
       res.end(JSON.stringify(value))
     }
     if (req.method === 'OPTIONS') return send(200, {})
+    // Someone's calendar link, answered by the real function (#10).
+    if (req.url.startsWith('/functions/v1/calendar/')) {
+      const file = await inTurn(() => calendar(new Request(new URL(req.url.replace('/functions/v1', ''), 'http://supabase.test'), { method: req.method })))
+      res.writeHead(file.status, Object.fromEntries(file.headers))
+      return res.end(await file.text())
+    }
     let text = ''
     try { for await (const chunk of req) text += chunk } catch (e) {
       if (e.code === 'ECONNRESET') return // the page closed while it was still sending, as a check ended

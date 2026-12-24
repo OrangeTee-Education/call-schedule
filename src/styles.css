@@ -29,8 +29,11 @@ h3 { font-size: 14px; }
 .practice button[aria-pressed=true] { background: #fff; color: #47237f; }
 .practice button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .practice .remind-btn { margin-left: auto; }
-.practice .remind-btn, .practice .remind-btn + button, .practice .outbox-btn { padding: 0 12px; }
+.practice .remind-btn, .practice .remind-btn + button, .practice .outbox-btn, .practice .phones-btn { padding: 0 12px; }
 .outbox { background: #fff; border-bottom: 3px solid #47237f; padding: 16px 32px; display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; }
+.phones { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+.phones h3 { margin: 0 0 6px; }
+.phones .plain { gap: 4px; }
 .outbox .email { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; max-width: 720px; }
 .email-head { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 8px; font-size: 13px; }
 .email-head dt { color: var(--muted); }
@@ -136,6 +139,11 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .day-choices label { flex-direction: row; align-items: center; gap: 6px; min-height: 32px; font-weight: 400; font-size: 13.5px; }
 .day-choices input { min-height: 0; width: 18px; height: 18px; flex: none; }
 .day-choices .whole { font-weight: 600; }
+/* your calendar link, in Settings (#10) */
+.link-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.link-row input { flex: 1 1 260px; min-width: 0; text-overflow: ellipsis; }
+.how-to summary { padding: 7px 0; width: max-content; max-width: 100%; color: var(--accent); font-weight: 600; font-size: 14px; cursor: pointer; }
+.how-to ol { margin: 0 0 8px; padding-left: 22px; font-size: 14px; }
 .moves { background: #eef4fb; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; }
 .error { color: #9b1c1c; margin: 0; font-size: 14px; }
 .ok { color: #14532d; margin: 0; font-size: 14px; }
@@ -467,6 +475,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .story .steps > li { grid-template-columns: minmax(0, 1fr); }
   .story .steps time { font-size: 12.5px; }
   .steps summary { min-height: 44px; display: flex; align-items: center; }
+  .how-to summary { padding: 13px 0; }
 
   /* the Counts page's two tables */
   .main .stack > .card > .t { table-layout: fixed; font-size: 13.5px; }

@@ -58,7 +58,8 @@ export async function openDatabase({ emailSafety = false } = {}) {
 
 // Call a database function the way the website does: as that signed-in person, with named arguments.
 // Returns what it returns, or throws the message the person would see. `db` can be any open connection.
-export async function callAs(db, userId, fn, args = {}) {
+// `role` is for a call that doesn't come from the website: an Edge Function calls as service_role (#10).
+export async function callAs(db, userId, fn, args = {}, role = userId ? 'authenticated' : 'anon') {
   const { rows: [f] } = await db.query(
     `select proargnames as names, (select array_agg(format_type(t, null) order by n) from unnest(proargtypes::oid[]) with ordinality x(t, n)) as types
        from pg_proc where proname = $1 and pronamespace = 'public'::regnamespace`, [fn])
@@ -70,7 +71,7 @@ export async function callAs(db, userId, fn, args = {}) {
   await db.exec('savepoint call')
   try {
     await db.query("select set_config('request.jwt.claim.sub', $1, true)", [userId ?? ''])
-    await db.exec(`set local role ${userId ? 'authenticated' : 'anon'}`)
+    await db.exec(`set local role ${role}`)
     const { rows } = await db.query(`select to_json(public.${fn}(${list}))::text as value${from}`, given.length ? [JSON.stringify(args)] : [])
     await db.exec('reset role; release savepoint call')
     return JSON.parse(rows[0].value)
