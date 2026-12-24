@@ -36,7 +36,7 @@ function dayToOpen(data, r) {
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
 // `focus` ({ swap }) opens that swap offer (#75) at its first day, passed or not, from My requests or a swap email.
-export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, keepDraft, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const phone = usePhone()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId, swapId }
@@ -106,9 +106,11 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const keep = useCallback((next) => {
     const month = `${ym}-01`
     setDraftState('Saving your draft…')
+    const saved = keepDraft(ym, next)
     saving.current = saving.current.then(() => rpc('save_draft', { p_month: month, p_days: next }))
       .then(() => setDraftState('Draft saved.'), (e) => setDraftState(`Couldn't save your draft: ${e.message}`))
-  }, [ym])
+      .then(saved)
+  }, [ym, keepDraft])
   const change = useCallback((next, message) => {
     setUndo((u) => [...u, { draft, last }])
     setDraft(next); setLast(message); setBuildMsg(null)

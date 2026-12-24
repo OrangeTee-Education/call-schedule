@@ -1596,10 +1596,10 @@ test('the answer to an offer shows on My requests for whoever made it, until Ack
 
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
   await confirmDays({ '2027-03-01': 'JG', '2027-03-03': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-01'], ['2027-03-03']); await askAs('JG', 'no_call', '2027-03-09')
-  // Onto the bottom right of the page, away from the first two weeks. It covers `hidden` before, and not after.
+  // Onto the counts, off the calendar's first five columns. It covers `hidden` before, and not after.
   const uncover = async (page, hidden, what) => {
     const other = await cell(page, hidden).boundingBox(); assert.ok(overlap(await popupBox(page), other), `${what}: covers ${hidden} at first`)
-    await drag(page, 700, 520); assert.ok(!overlap(await popupBox(page), other), `${what}: and not once it's dragged`)
+    await drag(page, 1200, 120); assert.ok(!overlap(await popupBox(page), other), `${what}: and not once it's dragged`)
   }
   const sc = await signIn('SC'); await openOffer(sc); await uncover(sc, '2027-03-03', 'an offer'); await tour(sc, 'offer dragged off its other day')
   assert.deepEqual(await offerDays(sc), ['2027-03-01', '2027-03-03'], 'still outlined'); assert.equal(await statusOf(id), 'proposed', 'dragging answers nothing')
@@ -1618,6 +1618,20 @@ test('an offer on a phone, at 390 and 360 px: it fits, the day stays in view, an
     await answerOffer(sc, 'Decline'); await tap(button(sc, 'Done')); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sideways(sc), 0)
   }
   assert.deepEqual(await Promise.all(ids.map(statusOf)), ['declined', 'declined'])
+})
+
+test('a draft is there again right after Stop building, leaving the page, or opening an offer, and the next click adds to it (#75)', async () => {
+  await confirmDays({ '2027-02-10': 'JG' }); await offerAs('JG', 'PC', ['2027-02-10'])
+  const inDraft = async () => Object.keys((await db.query('select days from month_drafts')).rows[0]?.days ?? {}).sort()
+  const pc = await signIn('PC'); await build(pc, 'February 2027'); const has = async (d, who) => assert.match(await cell(pc, d).innerText(), new RegExp(who), `${d} after coming back`)
+  await put(pc, '2027-02-02', 'TC'); await see(pc, 'Draft saved.')
+  await button(pc, 'Stop building').click(); await button(pc, 'Continue building February').click(); await has('2027-02-02', 'TC'); await put(pc, '2027-02-03', 'MW'); await see(pc, 'Draft saved.')
+  await tab(pc, 'Counts'); await tab(pc, 'Calendar'); await has('2027-02-03', 'MW'); await put(pc, '2027-02-23', 'TC'); await see(pc, 'Draft saved.')
+  await openOffer(pc); await closePopup(pc); await button(pc, 'Continue building February').click(); await has('2027-02-23', 'TC'); await put(pc, '2027-02-16', 'MW'); await see(pc, 'Draft saved.')
+  assert.deepEqual(await inDraft(), ['2027-02-02', '2027-02-03', '2027-02-16', '2027-02-23'])
+  // Another computer's clicks still come in with the next load. An empty draft is no draft.
+  await db.query("update month_drafts set days = days - '2027-02-16'"); await refresh(pc); await month(pc, 'February 2027'); await button(pc, 'Continue building February').click(); assert.match(await cell(pc, '2027-02-16').innerText(), /Open/)
+  await button(pc, 'Start over').click(); await pc.locator('.confirm').getByRole('button', { name: 'Start over', exact: true }).click(); await button(pc, 'Stop building').click(); await button(pc, 'Build February').waitFor()
 })
 
 test('opening an offer while building a month shows the real schedule: building stops, and the draft is kept (#75)', async () => {

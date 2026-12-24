@@ -67,6 +67,12 @@ async function fetchAll() {
   }
 }
 
+// The app's copy of your drafts (#32), with this month's days in it. No days, no draft, as in the database.
+function withDraft(drafts, ym, days) {
+  const { [ym]: old, ...rest } = drafts
+  return Object.keys(days).length ? { ...rest, [ym]: { ...old, days } } : rest
+}
+
 export default function App() {
   const phone = usePhone()
   const [session, setSession] = useState(undefined)
@@ -99,11 +105,25 @@ export default function App() {
 
   // Loads can overlap (a background check and your own change), so number them and never let an older one replace a newer one.
   const loads = useRef({ started: 0, shown: 0 })
+  // A draft is saved after every click, without loading everything again. So keep it here too, until a load that began after
+  // it was saved. Otherwise Stop building, then Continue, would start from an older draft, and the next click would save over
+  // the newer one (#75). keepDraft returns what to call once it's saved.
+  const kept = useRef({}) // '2027-02' → { days, until: the last load that may not have it }
+  const keepDraft = useCallback((ym, days) => {
+    const k = { days, until: Infinity }
+    kept.current[ym] = k
+    setData((d) => d && { ...d, drafts: withDraft(d.drafts, ym, days) })
+    return () => { k.until = loads.current.started }
+  }, [])
   const load = useCallback(async () => {
     const n = ++loads.current.started
     const fresh = await fetchAll()
     if (n < loads.current.shown) return
     loads.current.shown = n
+    for (const [ym, k] of Object.entries(kept.current)) {
+      if (n > k.until) delete kept.current[ym]
+      else fresh.drafts = withDraft(fresh.drafts, ym, k.days)
+    }
     setData(fresh)
     setError('')
   }, [])
@@ -120,6 +140,7 @@ export default function App() {
   const userId = session?.user.id
   useEffect(() => {
     loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
+    kept.current = {}
     setData(null)
     setMonth(null)
     setBuilding(false)
@@ -245,7 +266,7 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
+          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} keepDraft={keepDraft} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} openSwap={openSwap} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
