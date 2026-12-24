@@ -14,9 +14,10 @@ const inWindow = (el, at) => ({
 // A pop-up beside `anchor` (the day's box on the calendar): to its right if there's room, otherwise to its left,
 // and always inside the window. On a phone's width it can't fit beside every column, so it's a sheet at the bottom.
 // Closes with Esc or a click outside; clicking another day moves it there instead.
-// While a month is being built (#74): `avoid` is a ref to the counts, which it stays off when it can, and `spot` a ref
-// that keeps where it was dragged to ({ left, top } in the window). It then opens there for every day, until the
-// caller clears it.
+// While a month is being built (#74): `avoid` is a ref to the counts, so it opens on the left of a day where the right
+// would cover them. `spot` is a ref that keeps where it was dragged to ({ anchor, left, top }, in the window). That
+// only counts for the day it was dragged on: every other day opens beside itself, and so does this one once the
+// caller has cleared it.
 export default function DayPopup({ anchor, label, onClose, avoid, spot, children }) {
   const ref = useRef(null)
 
@@ -28,7 +29,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
       return
     }
     document.body.style.paddingBottom = ''
-    if (spot?.current) {
+    if (spot?.current?.anchor === anchor) {
       const at = inWindow(el, spot.current)
       el.style.position = 'fixed' // it stays put when the page scrolls
       el.style.left = `${at.left}px`
@@ -63,7 +64,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
       const y = m.clientY - e.clientY
       if (!moving && Math.hypot(x, y) < 4) return
       moving = true
-      spot.current = inWindow(ref.current, { left: box.left + x, top: box.top + y })
+      spot.current = { anchor, ...inWindow(ref.current, { left: box.left + x, top: box.top + y }) }
       place()
     }
     const stop = () => {
@@ -106,7 +107,8 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
 
   useEffect(() => {
     let pressedInside = false
-    const inside = (e) => e.composedPath().includes(ref.current)
+    // Any pop-up, not just this one: a request button in the picker (#32) has already swapped the pop-up by the time its click gets here.
+    const inside = (e) => e.composedPath().some((el) => el.classList?.contains('day-popup'))
     const onDown = (e) => { pressedInside = inside(e) }
     const onClick = (e) => {
       // A drag that starts in the pop-up (selecting the note's text) isn't a click outside. Days handle their own clicks.

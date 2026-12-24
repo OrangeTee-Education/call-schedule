@@ -948,47 +948,53 @@ test("while building, the blue numbers are each person's days that month, assign
   await build(pc, 'December 2027'); await see(pc, 'are in December, your draft included (with Sat Jan 1 – Sun Jan 2, Thu Jan 6, which count in 2028).')
 })
 
-test("while building, the pop-up stays off the counts for every day, at any computer width (#74)", async () => {
+test("while building, the pop-up opens beside every day and off the counts, at any computer width (#74)", async () => {
   const pc = await signIn('PC'); await build(pc, 'January 2027')
-  const side = pc.locator('.side .card')
+  const card = pc.locator('.side .card')
   const days = ['03', '04', '05', '06', '07', '08', '09', '27', '28', '29', '30'].map((d) => `2027-01-${d}`)
   for (const width of [1680, 1360, 1200]) {
     await pc.setViewportSize({ width, height: 900 })
     for (const d of days) {
       await cell(pc, d).locator('.dn').click(); const box = await popupBox(pc)
-      assert.ok(!overlap(box, await side.boundingBox()), `${d} at ${width}`); assert.ok(!overlap(box, await cell(pc, d).boundingBox()), `${d} at ${width}: the day shows too`)
+      assert.ok(!overlap(box, await card.boundingBox()), `${d} at ${width}`); const c = await cell(pc, d).boundingBox()
+      const side = new Date(`${d}T12:00:00`).getDay() <= 3 ? 'right' : 'left' // Thursday on, the right would cover the counts
+      assert.ok(Math.abs((side === 'right' ? box.x - c.x - c.width : c.x - box.x - box.width) - 8) < 2, `${d} at ${width}: beside the day, on its ${side}`)
       if (d === '2027-01-08' && width === 1360) await tour(pc, 'month counts 2 Friday')
       await closePopup(pc)
     }
   }
   await pc.setViewportSize({ width: 1000, height: 1300 }) // the counts are below the calendar here
-  for (const d of days) { await cell(pc, d).locator('.dn').click(); assert.ok(!overlap(await popupBox(pc), await side.boundingBox()), `${d} at 1000`); await closePopup(pc) }
+  for (const d of days) { await cell(pc, d).locator('.dn').click(); assert.ok(!overlap(await popupBox(pc), await card.boundingBox()), `${d} at 1000`); await closePopup(pc) }
   // Not building: on the right, as before.
   await pc.setViewportSize({ width: 1360, height: 900 }); await button(pc, 'Stop building').click()
   await cell(pc, '2027-01-08').locator('.dn').click(); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x)
   await drag(pc, 300, 300); assert.ok((await popupBox(pc)).x > (await cell(pc, '2027-01-08').boundingBox()).x, 'and it stays there')
 })
 
-test('the picker can be dragged by its heading, and stays there for the next days until Stop building (#74)', async () => {
+test('the picker opens beside each day, and can be dragged by its heading while that day is open (#74)', async () => {
   await askAs('TC', 'no_call', '2027-02-09')
   const pc = await signIn('PC'); await pc.setViewportSize({ width: 1360, height: 1200 }) // room for the longest list wherever it's put
   await build(pc, 'February 2027'); const { width, height } = pc.viewportSize()
-  const usual = async (d) => { await cell(pc, d).locator('.dn').click(); const b = await popupBox(pc); await closePopup(pc); return b }
-  const near = (a, b, what) => assert.ok(Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2, `${what}: ${JSON.stringify([a, b])}`)
-  const wed = await usual('2027-02-03')
-  await cell(pc, '2027-02-02').locator('.dn').click(); await pc.locator('.day-popup h2').click(); await see(pc, 'Tuesday, Feb 2'); await closePopup(pc)
-  near(await usual('2027-02-03'), wed, 'a click on the heading moves nothing')
+  const same = (a, b) => Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2
+  const beside = async (d, side, what) => {
+    const box = await popupBox(pc); const c = await cell(pc, d).boundingBox()
+    const gap = side === 'right' ? box.x - (c.x + c.width) : c.x - (box.x + box.width); assert.ok(Math.abs(gap - 8) < 2, `${d} ${what}: ${gap} px from its ${side}`)
+  }
+  await cell(pc, '2027-02-02').locator('.dn').click(); await pc.locator('.day-popup h2').click(); await see(pc, 'Tuesday, Feb 2'); await beside('2027-02-02', 'right', 'after a click on the heading')
 
-  // Let go over another day: still open, same day, nobody picked.
-  await cell(pc, '2027-02-02').locator('.dn').click(); const over = await cell(pc, '2027-02-15').boundingBox(); await drag(pc, over.x + 60, over.y + 40)
+  // Let go over another day: still open, same day, nobody picked. It stays put when the page scrolls.
+  const over = await cell(pc, '2027-02-12').boundingBox(); await drag(pc, over.x + 60, over.y + 40)
   await see(pc, 'Tuesday, Feb 2'); assert.equal(await cell(pc, '2027-02-02').getAttribute('aria-expanded'), 'true'); await see(pc, '6 of 28 days filled')
   const put1 = await popupBox(pc); assert.ok(Math.abs(put1.x + 40 - over.x - 60) < 30, 'it followed the pointer'); await tour(pc, 'month counts 3 dragged')
-  // The next days open there, by click or straight from one to the next, and after a pick, a scroll, another page, and with a request.
-  await cell(pc, '2027-02-26').locator('.dn').click(); await see(pc, 'Friday, Feb 26'); near(await popupBox(pc), put1, 'the next day')
-  await pick(pc, 'MW').click(); await cell(pc, '2027-02-05').locator('.dn').click(); near(await popupBox(pc), put1, 'after a pick')
-  await pc.evaluate(() => window.scrollBy(0, 80)); near(await popupBox(pc), put1, 'when the page scrolls'); await closePopup(pc)
-  await tab(pc, 'Counts'); await tab(pc, 'Calendar'); near(await usual('2027-02-03'), put1, 'after a look at another page')
-  await pill(pc, 'Feb 9', 'TC no call').click(); await deciding(pc).waitFor(); near(await popupBox(pc), put1, 'a request, too'); await closePopup(pc)
+  await pc.evaluate(() => window.scrollBy(0, 40)); assert.ok(same(await popupBox(pc), put1), 'when the page scrolls')
+
+  // Every day opens beside itself again: straight from one to the next, the same day reopened, after a pick, and with a request.
+  await cell(pc, '2027-02-01').locator('.dn').click(); await see(pc, 'Monday, Feb 1'); await beside('2027-02-01', 'right', 'straight from another day')
+  await drag(pc, 700, 200); await closePopup(pc); await cell(pc, '2027-02-01').locator('.dn').click(); await beside('2027-02-01', 'right', 'opened again')
+  await drag(pc, 700, 200); await pick(pc, 'MW').click(); await cell(pc, '2027-02-26').locator('.dn').click(); await beside('2027-02-26', 'left', 'after a pick'); await closePopup(pc)
+  await cell(pc, '2027-02-09').locator('.dn').click(); await drag(pc, 700, 200); const put2 = await popupBox(pc)
+  await button(pc, 'Open TC no call request').click(); await deciding(pc).waitFor(); assert.ok(same(await popupBox(pc), put2), "the same day's request opens where the picker was"); await closePopup(pc)
+  await pill(pc, 'Feb 9', 'TC no call').click(); await deciding(pc).waitFor(); await beside('2027-02-09', 'right', 'its request, opened again'); await closePopup(pc)
 
   // It can't leave the window, and letting go over someone's name picks nobody.
   await cell(pc, '2027-02-02').locator('.dn').click()
@@ -997,9 +1003,7 @@ test('the picker can be dragged by its heading, and stays there for the next day
   }
   await drag(pc, 300, 100); const h = await pc.locator('.day-popup h2').first().boundingBox(); const name = await pick(pc, 'PD').boundingBox()
   await pc.mouse.move(h.x + 40, h.y + 8); await pc.mouse.down(); await pc.mouse.move(name.x + 30, name.y + 20, { steps: 6 }); await pc.mouse.up()
-  await see(pc, 'Tuesday, Feb 2'); assert.match(await cell(pc, '2027-02-02').innerText(), /Open/); await closePopup(pc)
-
-  await button(pc, 'Stop building').click(); await build(pc, 'February 2027'); assert.ok(Math.abs((await usual('2027-02-03')).x - wed.x) < 2, 'back in its usual place')
+  await see(pc, 'Tuesday, Feb 2'); assert.match(await cell(pc, '2027-02-02').innerText(), /Open/)
 })
 
 test('building with the keyboard alone, without dragging: the picker is off the counts, and both numbers follow (#74)', async () => {

@@ -75,8 +75,6 @@ export default function App() {
   const [tab, setTab] = useState('calendar')
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
   const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
-  const popupSpot = useRef(null) // where they dragged its pop-up to (#74), kept here so it's still there after a look at another page
-  useEffect(() => { if (!building) popupSpot.current = null }, [building])
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
   const [loginMode, setLoginMode] = useState('signin')
@@ -236,7 +234,7 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'calendar' && <CalendarPage data={data} reload={reload} month={month} setMonth={setMonth} openCounts={() => setTab('counts')}
-          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} popupSpot={popupSpot} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
+          isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
         {tab === 'mine' && <MyRequests data={data} reload={reload} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}

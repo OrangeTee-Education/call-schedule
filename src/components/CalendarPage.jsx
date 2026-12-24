@@ -34,14 +34,15 @@ function dayToOpen(data, r) {
 // only they can see, and Save shows the month to everyone.
 // `focus` ({ id }) asks to open that request on the calendar: from the Approvals page, the bar while building a month, a link, or
 // "Next" after deciding one (`openRequest`). `focus` ({ month }) just shows that month, for the link in a reminder email (#7).
-// `popupSpot` is a ref to where the pop-up was dragged to while building (#74), or null: see DayPopup.jsx.
-export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, popupSpot, focus, focusDone, openRequest }) {
+export default function CalendarPage({ data, reload, month: movedTo, setMonth, openCounts, isScheduler, building, setBuilding, focus, focusDone, openRequest }) {
   const view = movedTo ?? currentMonth()
   const phone = usePhone()
   const [open, setOpen] = useState(null) // the day whose pop-up is open: { day, anchor, requestId }
   const [pending, setPending] = useState(null) // a request to open once its month is on screen: { day, requestId }
   const [scope, setScope] = useState('anticipated')
   const countsCard = useRef(null) // while building, the pop-up stays off it (#74)
+  const popupSpot = useRef(null) // where the open day's pop-up was dragged to while building, until it closes (#74): see DayPopup.jsx
+  useEffect(() => { if (!open) popupSpot.current = null }, [open])
   const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
 
   // Asking for vacation (#40): { start, days, note, refused, sent }. `start` is the day it was asked from, `days` the ones
@@ -298,7 +299,7 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
             })}
           </div>
           {building ? (
-            <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day.{!phone && ' Drag the pop-up by its heading to move it.'} Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
+            <p className="muted small">Click any day to put someone on it. A weekend, or the Monday before or Thursday after it, fills the whole package; you can also choose just that day.{!phone && ' If the pop-up hides a day, drag it by its heading.'} Days in your draft are in blue. Approved call and holiday sign-ups are never filled over, but you can click one to give it to someone else. Click a red tag to decide that request.</p>
           ) : <p className="muted small">Click any day to request call, no call or vacation, or to take back a request.{isScheduler && ' Click a red tag to decide that request.'} A weekend call request covers Fri–Sun plus the Monday before and Thursday after, and so does a call request on that Monday or Thursday. Committed days not yet confirmed show in lighter type.</p>}
         </section>
 
