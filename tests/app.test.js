@@ -1879,10 +1879,11 @@ async function timeOff(days) {
   }
 }
 // The page as paper: letter, sideways or upright, at 96 px to the inch. Everything inside runs with the print styles on.
+// They're on before the size changes and off after it's back, or an upright sheet would be a phone's width for a moment (#11).
 async function asPaper(page, job, [width, height] = [1056, 816]) {
   const was = page.viewportSize()
-  await page.setViewportSize({ width, height }); await page.emulateMedia({ media: 'print' })
-  try { return await job() } finally { await page.emulateMedia({ media: null }); await page.setViewportSize(was) }
+  await page.emulateMedia({ media: 'print' }); await page.setViewportSize({ width, height })
+  try { return await job() } finally { await page.setViewportSize(was); await page.emulateMedia({ media: null }) }
 }
 // How many times each letter size is used in the real PDF, in points: { 34: 29, 14: 34 }. Chrome doesn't always use the print
 // styles on paper that it uses on the screen, so asPaper can't show this.
@@ -2017,7 +2018,9 @@ test("while building, your draft prints, marked DRAFT; everyone else's paper has
   await button(pc, 'Stop building').click(); assert.equal(await status(pc), `Not final: ${before} of 28 days filled`); assert.equal(await boxText(pc, '2027-02-27'), '27 Open')
 
   await finishDraft('PC', '2027-02-01'); await refresh(pc); await build(pc, 'February 2027'); assert.equal(await status(pc), 'DRAFT 28 of 28 days filled')
-  await saveButton(pc).click(); await button(pc, 'Save and show everyone').click(); await see(pc, 'February 2027 is saved.'); assert.equal(await status(pc), 'On call'); assert.equal(await boxText(pc, '2027-02-27'), '27 PC')
+  await saveButton(pc).click(); await button(pc, 'Save and show everyone').click(); await see(pc, 'February 2027 is saved.')
+  await pc.locator('.paper-status', { hasText: /^On call$/ }).waitFor({ state: 'attached' }) // the message comes a moment before the saved month loads
+  assert.equal(await boxText(pc, '2027-02-27'), '27 PC')
   await month(pc, 'December 2026'); assert.equal(await status(pc), 'On call', '2026 is never "Not final"')
 })
 
