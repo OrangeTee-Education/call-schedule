@@ -55,9 +55,12 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
   }, [anchor, avoid, spot])
 
   // Drag it by its heading (#74). Only a real move counts, so a click on the heading does nothing.
+  const grabbed = (e) => e.button === 0 && !isPhone() && !e.target.closest('button') && e.target.closest('.day-panel > .card-head')
+  // Without this, Safari also selects the page's text along the way, and on the next drag it moves that text, not the pop-up (#75).
+  const dontSelect = (e) => { if (grabbed(e)) e.preventDefault() }
   const startDrag = (e) => {
-    const head = e.target.closest('.day-panel > .card-head')
-    if (!head || e.button !== 0 || e.target.closest('button') || isPhone()) return
+    const head = grabbed(e)
+    if (!head) return
     const box = ref.current.getBoundingClientRect()
     let moving = false
     const onMove = (m) => {
@@ -141,7 +144,7 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
   return createPortal(
     <>
       <div className="sheet-backdrop" />
-      <div className="day-popup" ref={ref} onPointerDown={startDrag} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
+      <div className="day-popup" ref={ref} onPointerDown={startDrag} onMouseDown={dontSelect} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
     </>,
     document.body,
   )

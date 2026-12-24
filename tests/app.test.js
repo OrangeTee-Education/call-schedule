@@ -1600,6 +1600,7 @@ test('a pop-up can be dragged off a day it covers: an offer, a request to decide
   const uncover = async (page, hidden, what) => {
     const other = await cell(page, hidden).boundingBox(); assert.ok(overlap(await popupBox(page), other), `${what}: covers ${hidden} at first`)
     await drag(page, 1200, 120); assert.ok(!overlap(await popupBox(page), other), `${what}: and not once it's dragged`)
+    assert.equal(await page.evaluate(() => String(getSelection())), '', `${what}: dragging selects no text`)
   }
   const sc = await signIn('SC'); await openOffer(sc); await uncover(sc, '2027-03-03', 'an offer'); await tour(sc, 'offer dragged off its other day')
   assert.deepEqual(await offerDays(sc), ['2027-03-01', '2027-03-03'], 'still outlined'); assert.equal(await statusOf(id), 'proposed', 'dragging answers nothing')
