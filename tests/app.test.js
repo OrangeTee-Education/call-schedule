@@ -903,8 +903,8 @@ test('building February (#32): a Friday fills its package, the counts follow eac
   await pick(pc, 'TC').click(); await see(pc, 'TC: Mon Feb 22, Fri Feb 26 – Sun Feb 28, Thu Mar 4.')
   for (const d of ['2027-02-22', '2027-02-26', '2027-02-27', '2027-02-28', '2027-03-04']) assert.match(await cell(pc, d).getAttribute('aria-label'), /on call TC in your draft/, d)
   await see(pc, '11 of 28 days filled')
-  assert.equal(await tc().locator('td').last().innerText(), `${Number(before) + 5}\n+5`, 'total goes up 5, and says so')
-  assert.match(await tc().locator('td').nth(1).innerText(), /\+1/, 'one weekend')
+  assert.deepEqual((await row(pc, 'TC')).at(-1), `${before} +5 = ${Number(before) + 5}`, 'total goes up 5, and shows the addition')
+  assert.equal((await row(pc, 'TC'))[1], '2 +1 = 3', 'one weekend')
 
   // Clicking the same weekend again moves the whole package; Undo puts it back.
   await put(pc, '2027-02-27', 'MW'); assert.match(await cell(pc, '2027-03-04').getAttribute('aria-label'), /on call MW/)
@@ -1344,7 +1344,7 @@ test('building on a phone: a bar stays at the bottom with the counts, how far al
   await put(pc, '2027-02-26', 'TC'); await see(pc, '11 of 28 filled'); assert.match(await strip(pc), /TC 17 total, 3 weekends/); await clear('after a sheet has closed'); await tour(pc, 'phone build bar')
 
   await tap(pc.locator('.counts-strip')); const panel = pc.locator('.bar-panel'); await panel.getByRole('button', { name: 'Actual' }).waitFor(); assert.deepEqual(await short(pc, '.phone-bar'), [])
-  assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /17\s*\+5/); await tap(button(panel, 'Actual')); assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /0$/)
+  assert.deepEqual((await row(pc, 'TC')).slice(0, 4), ['4 +2 = 6', '2 +1 = 3', '2', '12 +5 = 17']); await tap(button(panel, 'Actual')); assert.match(await panel.locator('tr', { hasText: 'TC' }).innerText(), /0$/)
   await tour(pc, 'phone build bar counts'); assert.match(await strip(pc), /TC 17 total/, 'the bar always counts the draft'); await tap(pc.locator('.counts-strip')); await panel.waitFor({ state: 'detached' })
   await tap(pc.locator('.bar-row .progress')); assert.match(await panel.innerText(), /Still open: Mon Feb 1 – Wed Feb 3, .*Tue Feb 23/); await pc.keyboard.press('Escape'); await panel.waitFor({ state: 'detached' })
 
