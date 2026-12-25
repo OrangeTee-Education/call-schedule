@@ -1774,7 +1774,7 @@ test('Settings: make your calendar link, copy it, and reset it, which asks first
   await jg.evaluate(() => { window.noCopying = true }); await button(jg, 'Copy').click(); await see(jg, "This browser won't copy it for you"); assert.equal(await jg.evaluate(() => { const b = document.activeElement; return b.value.slice(b.selectionStart, b.selectionEnd) }), old)
   await see(jg, 'Changes can take a day or more to show. For the next two days, trust the Call Schedule.')
   for (const app of ['iPhone', 'Google Calendar', 'Outlook']) await jg.getByText(`Add it to ${app}`).click()
-  await see(jg, 'Add Subscription Calendar'); await see(jg, 'From URL'); await see(jg, 'Subscribe from web'); await snapFeed(jg, 'link and steps')
+  await see(jg, 'Add Subscription Calendar'); await see(jg, 'From URL'); await see(jg, 'turn on Sync'); await see(jg, 'Subscribe from web'); await snapFeed(jg, 'link and steps')
   const days = await phoneGets(old); assert.ok(days.length > 0 && days.every((d) => d === 'On call'))
 
   await button(jg, 'Reset my link').click(); await button(jg, 'Keep it').click(); assert.equal(await linkIn(jg), old)

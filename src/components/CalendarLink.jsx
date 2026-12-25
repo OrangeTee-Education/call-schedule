@@ -16,6 +16,7 @@ const STEPS = [
     'Open calendar.google.com.',
     'Next to Other calendars, click +, then From URL.',
     'Paste the link and click Add calendar.',
+    'Not on your phone? In its Calendar app, tap the three lines, then Refresh. Still missing? Tap Settings there, tap this calendar, and turn on Sync.',
   ]],
   ['Outlook', [
     'Open the calendar at outlook.com, or in Outlook on the web.',
