@@ -329,7 +329,7 @@ They're published together. Only with Matt's go-ahead, each step on its own, in 
 1. Apply `20261224000002_history.sql`. The site as it was keeps working.
 2. Apply `20261224000004_calendar_feed.sql`: the table, "my link", "reset", and the function that lists the days. Nothing uses them yet. (Its number comes after step 6's on purpose: neither needs the other.)
 3. Deploy the `calendar` Edge Function with `verify_jwt` off. There's no key to add.
-4. Try a real link before publishing: `npm run dev`, sign in, make a link in Settings, and add it to Google Calendar first, then an iPhone, then Outlook.com. Google may refuse Supabase's address (robots.txt). If it does, stop: Matt decides whether to send the link through `call.orangeteelabs.com` instead. When the right days show, change one and see it change there too.
+4. Try a real link before publishing: `npm run dev`, sign in, make a link in Settings, and add it to Google Calendar first, then an iPhone, then Outlook.com. Google accepts Supabase's address: Matt's call days showed up there on a computer and an Android phone (Dec 25, 2026). The phone needed a nudge, which is now in the steps in Settings: Refresh, or Sync turned on for that calendar. When the right days show, change one and see it change there too.
 5. Publish.
 6. Apply `20261224000003_private_notes.sql` right after. Before the publish, it would stop the old site from loading.
 
