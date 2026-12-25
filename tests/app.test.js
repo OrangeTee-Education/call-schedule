@@ -1585,7 +1585,7 @@ test('looking at an offer and answering it with the keyboard alone (#75)', async
   const tabTo = async (name) => { for (let i = 0; i < 80; i++) { await sc.keyboard.press('Tab'); if ((await focused()).trim() === name) return } throw new Error(`Tab never reached ${name}`) }
   await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
   await tabTo('Show May'); await sc.keyboard.press('Enter'); await see(sc, 'Wednesday, May 19')
-  await sc.keyboard.press('Escape'); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sc.evaluate(() => document.activeElement.dataset.day), '2027-05-19'); assert.equal(await sc.locator('.day.preview').count(), 0)
+  await sc.keyboard.press('Escape'); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sc.evaluate(() => document.activeElement.dataset.day), '2027-05-19'); await sc.locator('.day.preview').first().waitFor({ state: 'detached' }) // the outline goes just after the pop-up
   await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
   await tabTo('Decline'); await sc.keyboard.press('Enter'); await outcome(sc).locator('.ok').waitFor(); await sc.waitForFunction(() => document.activeElement.innerText === 'Done'); await sc.keyboard.press('Enter')
   await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'declined')
