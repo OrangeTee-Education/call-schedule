@@ -7,34 +7,51 @@ import { short } from '../dates.js'
 // Emails lists every email the app would have sent (#6), newest first, the way each would arrive. Nothing is sent. While
 // it's open it looks for new ones every couple of seconds (#75), so an offer declined under it shows up by itself.
 // Phone calendar shows what each person's phone would get right now (#10), and keeps looking the same way.
-const read = (what) => fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/${what}`, { method: 'POST' }).then((r) => r.json())
-const readOutbox = () => read('outbox')
+// If the server behind it can't answer, the bar says so and what to do. The likely reason: it was started before an
+// update. The page picks up changed files by itself, but the server only reads them when it starts.
+const ask = async (what, body) => {
+  const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/${what}`, { method: 'POST', body: body && JSON.stringify(body) })
+  if (!res.ok) throw new Error(`practice/${what} failed: ${res.status}`)
+  return res.json()
+}
 
 export default function PracticeBar() {
   const [who, setWho] = useState('')
   const [outbox, setOutbox] = useState(null) // null while closed
-  const [phones, setPhones] = useState(false)
+  const [phones, setPhones] = useState(null) // null while closed, then what each phone would get
+  const [stuck, setStuck] = useState(false) // the server couldn't answer
   useEffect(() => { supabase.auth.getSession().then(({ data }) => setWho(data.session?.user.email?.split('@')[0].toUpperCase() ?? '')) }, [])
   async function signIn(initials) {
     await supabase.auth.signInWithPassword({ email: `${initials.toLowerCase()}@test`, password: 'practice' })
     window.location.reload()
   }
-  async function openOutbox() {
-    setPhones(false)
-    setOutbox(await readOutbox())
+  // Gives the answer to `then`, or says that there wasn't one.
+  const get = (what, then, body) => ask(what, body).then((now) => { setStuck(false); then(now) }, () => setStuck(true))
+  function close() {
+    setOutbox(null); setPhones(null); setStuck(false)
+  }
+  function openOutbox() {
+    setPhones(null)
+    return get('outbox', setOutbox)
+  }
+  function openPhones() {
+    setOutbox(null)
+    return get('calendar', setPhones)
   }
   const isOpen = outbox !== null
+  const phonesOpen = phones !== null
   useEffect(() => {
     if (!isOpen) return
-    const look = () => readOutbox().then((now) => setOutbox((was) => (was && now[0]?.id !== was[0]?.id ? now : was)), () => {})
-    const timer = setInterval(look, 2000)
+    const timer = setInterval(() => get('outbox', (now) => setOutbox((was) => (was && now[0]?.id !== was[0]?.id ? now : was))), 2000)
     return () => clearInterval(timer)
   }, [isOpen])
+  useEffect(() => {
+    if (!phonesOpen) return
+    const timer = setInterval(() => get('calendar', (now) => setPhones((was) => was && now)), 2000)
+    return () => clearInterval(timer)
+  }, [phonesOpen])
   // The two monthly emails (#7), without waiting for the date: sends the next open month's, then shows them.
-  async function remind(which) {
-    await fetch(`${import.meta.env.VITE_SUPABASE_URL}/practice/reminder`, { method: 'POST', body: JSON.stringify({ which }) })
-    openOutbox()
-  }
+  const remind = (which) => get('reminder', openOutbox, { which })
   return (
     <>
       <div className="practice" role="region" aria-label="Practice copy">
@@ -44,13 +61,19 @@ export default function PracticeBar() {
         ))}
         <button className="remind-btn" onClick={() => remind('10th')}>Send the 10th's reminder</button>
         <button onClick={() => remind('15th')}>Send the 15th's round-up</button>
-        <button className="outbox-btn" aria-expanded={outbox !== null} onClick={() => (outbox ? setOutbox(null) : openOutbox())}>
+        <button className="outbox-btn" aria-expanded={isOpen} onClick={() => (isOpen ? close() : openOutbox())}>
           Emails
         </button>
-        <button className="phones-btn" aria-expanded={phones} onClick={() => { setOutbox(null); setPhones(!phones) }}>Phone calendar</button>
+        <button className="phones-btn" aria-expanded={phonesOpen} onClick={() => (phonesOpen ? close() : openPhones())}>Phone calendar</button>
       </div>
-      {outbox && <Outbox emails={outbox} onClose={() => setOutbox(null)} />}
-      {phones && <PhoneCalendars onClose={() => setPhones(false)} />}
+      {stuck && (
+        <p className="outbox error" role="alert">
+          The practice copy couldn't answer that. It may have been started before an update. In its terminal, press Ctrl+C, run
+          npm run practice again, and reload this page.
+        </p>
+      )}
+      {outbox && <Outbox emails={outbox} onClose={close} />}
+      {phones && <PhoneCalendars phones={phones} onClose={close} />}
     </>
   )
 }
@@ -94,14 +117,7 @@ const entriesIn = (file) => file.split('BEGIN:VEVENT').slice(1).map((e) => {
   return { day: `${y}-${m}-${d}`, says: e.match(/SUMMARY:(.*)/)[1].trim() }
 })
 
-function PhoneCalendars({ onClose }) {
-  const [phones, setPhones] = useState([])
-  useEffect(() => {
-    const look = () => read('calendar').then(setPhones, () => {})
-    look()
-    const timer = setInterval(look, 2000)
-    return () => clearInterval(timer)
-  }, [])
+function PhoneCalendars({ phones, onClose }) {
   return (
     <section className="outbox" aria-label="What each phone's calendar would get">
       <div className="card-head">
