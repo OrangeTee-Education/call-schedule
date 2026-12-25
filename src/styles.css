@@ -58,7 +58,6 @@ h3 { font-size: 14px; }
 .waiting { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .heads-up { margin: 0; background: #fff4e0; border: 1px solid #e8b96a; border-radius: 8px; padding: 8px 10px; color: #5c2e00; font-size: 13.5px; }
 .plain .heads-up { margin: 8px 0; }
-.swap-offer .btn-row { margin-top: 10px; align-items: center; }
 .lines { white-space: pre-line; }
 
 /* layout */
@@ -155,6 +154,31 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .status.approved { background: #e6f4ea; color: #14532d; }
 .status.approved.no_call { background: #efe8fb; color: #47237f; }
 .status.taken_back { background: #fff4e0; color: #7a3e00; }
+.status.new { background: var(--accent); color: #fff; }
+/* A line on My requests (#84): its days, then what happened and what it's waiting for. Yellow for you, red for someone else. */
+.status.waiting-for { font-weight: 600; }
+.status.waiting-for.you { background: #fff3dc; color: #7a3e00; }
+.status.waiting-for.them { background: #fdecec; color: #8a1c12; }
+.mine-page h2 { font-size: 19px; }
+.mine-page h2:focus { outline: none; }
+.mine-page .card { padding: 4px 18px; gap: 0; }
+.mine-page .card > p { margin: 14px 0; }
+.mine-page .link-btn { min-height: 44px; }
+.mine-fold { all: unset; box-sizing: border-box; width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.mine-fold > span { font-size: 13px; }
+.mine-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mine-lines { list-style: none; margin: 0; padding: 0; }
+.mine-line { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 4px 16px; padding: 14px 0; line-height: 1.4; font-size: 14.5px; }
+.mine-line + .mine-line { border-top: 1px solid var(--line); }
+.line-days > span { display: block; }
+.line-days .comma { display: none; }
+.line-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.line-body p { margin: 0; font-size: 14px; color: var(--muted); }
+.line-body .confirm { align-self: stretch; }
+.line-body .confirm p { color: inherit; }
+.line-body .btn-row { margin-top: 6px; }
+.line-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.line-body .btn-row:empty { display: none; }
 
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
 
@@ -472,6 +496,8 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .story { padding: 12px; }
   .story .heads-up .link-btn { display: block; }
   .steps { gap: 8px; }
+  .mine-line { grid-template-columns: minmax(0, 1fr); }
+  .line-days > span, .line-days .comma { display: inline; }
   .story .steps > li { grid-template-columns: minmax(0, 1fr); }
   .story .steps time { font-size: 12.5px; }
   .steps summary { min-height: 44px; display: flex; align-items: center; }

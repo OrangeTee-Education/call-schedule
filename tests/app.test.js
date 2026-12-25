@@ -158,8 +158,13 @@ async function approveAll(page) {
   await see(page, 'Nothing is waiting for you.')
 }
 // Straight onto the schedule as confirmed days, for setting up a check. Pages already open need a refresh to see them.
-const confirmDays = (days) => Promise.all(Object.entries(days).map(([d, who]) => db.query(
-  "insert into assignments (day, person_id, source) select $1, id, 'confirmed' from people where initials = $2 on conflict (day) do update set person_id = excluded.person_id, source = 'confirmed'", [d, who])))
+async function confirmDays(days) {
+  await Promise.all(Object.entries(days).map(([d, who]) => db.query(
+    "insert into assignments (day, person_id, source) select $1, id, 'confirmed' from people where initials = $2 on conflict (day) do update set person_id = excluded.person_id, source = 'confirmed'", [d, who])))
+  await noNews()
+}
+// Setting up isn't news: the number on My requests starts again from here (#84), the way it does at launch.
+const noNews = () => db.query('update entries_start set after_id = (select coalesce(max(id), 0) from audit_log)')
 // Building a month on the calendar (#32)
 async function build(page, name) {
   await month(page, name)
@@ -319,9 +324,9 @@ test('withdrawing a weekend whose Monday is already on a finished schedule (#24)
   await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
   const pc = await signIn('PC'); await approveAll(pc)
   await confirmDays({ '2027-03-29': 'JG' })
-  await refresh(jg); await tab(jg, 'My requests'); await button(jg, 'Ask to withdraw').click()
+  await refresh(jg); await tab(jg, 'My requests'); await openSettled(jg); await button(jg, 'Ask to withdraw').click() // the set-up settled it (#84)
   await see(jg, "You keep Mon Mar 29, because that's already on the finished schedule.")
-  await jg.locator('.confirm .danger').click(); await see(jg, 'Withdrawal pending')
+  await jg.locator('.confirm .danger').click(); await see(jg, 'Waiting for a scheduler to decide')
   await openFirst(pc); await see(pc, 'JG · withdraw call')
   await see(pc, 'Releasing them opens Fri Apr 2 – Sun Apr 4, Thu Apr 8. JG keeps Mon Mar 29, which is on the finished schedule.')
   await button(deciding(pc), 'Release days').click(); await see(pc, 'Released. Fri Apr 2 – Sun Apr 4, Thu Apr 8 are open again.')
@@ -799,7 +804,7 @@ test('no call turns purple, a denied request disappears, and Next opens the foll
 test('a request to withdraw opens from its tag, and can be kept as is (#44)', async () => {
   const tc = await signIn('TC'); await month(tc, 'April 2027'); await day(tc, 'Apr 20').click(); await button(tc, 'Request no call').click(); await see(tc, 'No-call request sent')
   const pc = await signIn('PC'); await approveAll(pc)
-  await refresh(tc); await tab(tc, 'My requests'); await button(tc, 'Ask to withdraw').click(); await see(tc, 'Withdrawal pending')
+  await refresh(tc); await tab(tc, 'My requests'); await button(tc, 'Ask to withdraw').click(); await see(tc, 'Waiting for a scheduler to decide')
   await refresh(pc); await month(pc, 'April 2027'); await pill(pc, 'Apr 20', 'TC no call').click()
   await see(pc, 'TC · withdraw no call'); await see(pc, 'Releasing them opens Tue Apr 20.')
   await button(deciding(pc), 'Keep as is').click(); await see(pc, 'Kept as is. TC still has Tue Apr 20.')
@@ -1294,14 +1299,14 @@ test("the card says whose request came before whose, by initials, whichever one 
   }
 })
 
-test('decided requests for the same day go oldest first in the pop-up too, and My requests stays newest first (#72)', async () => {
+test('decided requests for the same day go oldest first in the pop-up too, and My requests goes by date (#72, #84)', async () => {
   await sameDay(); await askAs('JG', 'no_call', '2027-02-17')
   await db.query("update requests set status = 'denied', decided_by = (select id from people where initials = 'PC'), decided_at = now() where person_id in (select id from people where initials in ('JG', 'SC')) and days = '{2027-02-10}'")
   const pd = await signIn('PD'); await month(pd, 'February 2027'); await cell(pd, '2027-02-10').locator('.dn').click()
   const decided = pd.locator('.day-popup .mine-box', { hasText: 'Already decided' }).locator('li'); await decided.nth(1).waitFor()
   assert.deepEqual((await lines(decided)).map((t) => t.slice(0, 2)), ['JG', 'SC'])
   const jg = await signIn('JG'); await tab(jg, 'My requests')
-  assert.match((await lines(jg.locator('.main')))[0], /Feb 17.+Feb 10/)
+  assert.match((await lines(jg.locator('.main')))[0], /Feb 10.+Feb 17/)
 })
 
 test('a phone leaves out a last week that has nothing to do with the month, and a computer keeps it (#11) (phone)', async () => {
@@ -1402,6 +1407,7 @@ test('the menu counts the swaps waiting for your answer, and the count goes away
   await openOffer(tc); await answerOffer(tc, 'Decline')
   await myRequestsTab(tc).locator('.badge').waitFor({ state: 'detached' })
   assert.equal(await myRequestsTab(tc).innerText(), 'My requests')
+  await refresh(jg); await myRequestsTab(jg).getByText('2 new changes').waitFor() // both answers are news to JG (#84)
 })
 
 // ---------- Someone else's day is a swap, not a request (#35) ----------
@@ -1416,10 +1422,10 @@ test("a day someone else has: no Request call, who has it, and Ask them to swap;
   assert.ok(await jg.getByLabel(/All SC's days in this package \(Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29\)/).isVisible())
   mkdirSync(TOUR, { recursive: true }); await jg.screenshot({ path: `${TOUR}ask to swap.png`, animations: 'disabled' })
   await button(jg, 'Ask SC for it').click(); await see(jg, 'Asked SC for Sat Apr 24. It takes effect when they confirm.')
-  await tab(jg, 'My requests'); await see(jg, 'Waiting for SC to confirm. You take Sat Apr 24.')
+  await tab(jg, 'My requests'); await see(jg, 'You asked SC for it'); await see(jg, 'Waiting for SC to answer')
 
   const sc = await signIn('SC'); await see(sc, '1 swap waiting for your answer') // #29
-  await tab(sc, 'My requests'); await see(sc, 'JG asks you for Sat Apr 24'); await openOffer(sc); await answerOffer(sc, 'Confirm swap')
+  await tab(sc, 'My requests'); await see(sc, 'JG asks you for it'); await openOffer(sc); await answerOffer(sc, 'Confirm swap')
   await refresh(jg); await month(jg, 'April 2027')
   for (const [d, who] of [['Apr 23', 'SC'], ['Apr 24', 'JG'], ['Apr 25', 'SC']]) assert.match(await day(jg, d).getAttribute('aria-label'), new RegExp(`on call ${who}`), d)
   const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'JG took Sat Apr 24 from SC')
@@ -1451,10 +1457,10 @@ test('a trade from your own day: pick one of theirs, both sides are spelled out,
   await button(jg, 'Offer TC this trade').click(); await see(jg, 'Trade offered to TC. TC takes Sat Mar 6. You take Sat Mar 13. Nothing changes until they confirm.')
   await jg.waitForFunction(() => { const el = document.querySelector('.day-popup .result'); const box = el.closest('.day-popup').getBoundingClientRect(); return el.getBoundingClientRect().bottom <= box.bottom + 1 }) // in view, not below the fold
   await callOn(jg, { 'Mar 6': 'JG', 'Mar 13': 'TC' })
-  await tab(jg, 'My requests'); await see(jg, 'Waiting for TC to confirm. TC takes Sat Mar 6. You take Sat Mar 13.')
+  await tab(jg, 'My requests'); await see(jg, 'Waiting for TC to answer'); await see(jg, 'TC takes Sat Mar 6. You take Sat Mar 13.')
 
   const tc = await signIn('TC'); await tab(tc, 'My requests')
-  await see(tc, 'JG offers you a trade.'); await see(tc, 'You take Sat Mar 6. JG takes Sat Mar 13.')
+  await see(tc, 'JG offers you a trade'); await see(tc, 'You take Sat Mar 6. JG takes Sat Mar 13.')
   await tour(tc, 'trade on My requests'); await openOffer(tc); await tour(tc, 'trade to confirm'); await answerOffer(tc, 'Confirm trade')
   await month(tc, 'March 2027'); await callOn(tc, { 'Mar 6': 'TC', 'Mar 13': 'JG', 'Mar 14': 'TC' })
   const pc = await signIn('PC'); await tab(pc, 'Approvals'); await see(pc, 'TC took Sat Mar 6 from JG; JG took Sat Mar 13 from TC')
@@ -1508,7 +1514,7 @@ const statusOf = async (id) => (await db.query('select status from swaps where i
 
 test('an offer opens on the calendar from My requests: days outlined, both sides spelled out, and it is answered there, not on My requests (#75)', async () => {
   await confirmDays({ '2027-03-06': 'JG', '2027-03-13': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-06'], ['2027-03-13'], 'My sister visits')
-  const sc = await signIn('SC'); await tab(sc, 'My requests'); await see(sc, 'JG offers you a trade. You take Sat Mar 6. JG takes Sat Mar 13.')
+  const sc = await signIn('SC'); await tab(sc, 'My requests'); await see(sc, 'JG offers you a trade'); await see(sc, 'You take Sat Mar 6. JG takes Sat Mar 13.')
   for (const gone of ['Confirm trade', 'Confirm swap', 'Decline', 'Cancel']) assert.equal(await button(sc, gone).count(), 0, `${gone} isn't on My requests`)
   await button(sc, 'Show trade with JG Sat Mar 6, Sat Mar 13 on the calendar').click()
   await deciding(sc).getByText('JG offered you a trade').waitFor(); assert.equal(await sc.innerText('h1'), 'March 2027')
@@ -1541,12 +1547,12 @@ test("a day in the next month that's already on the page, in gray, is outlined t
   assert.match(await deciding(sc).locator('.other-month').innerText(), /Thu Apr 1 is in April\.\s+Show April/)
 })
 
-test('an offer whose days have all passed still opens, says so, and can only be declined; one that partly passed too (#75)', async () => {
+test('an offer whose days have all passed still opens from its link, says so, and can only be declined; one that partly passed is still listed (#75)', async () => {
   await confirmDays({ '2027-01-05': 'JG', '2027-01-12': 'SC', '2027-02-10': 'SC' })
   const gone = await offerAs('JG', 'SC', ['2027-01-05'], ['2027-01-12']); const partly = await offerAs('JG', 'SC', ['2027-01-05'], ['2027-02-10'])
-  await itIs('2027-02-01'); const sc = await signIn('SC'); await see(sc, '2 swaps waiting for your answer')
-  await openOffer(sc, 0); assert.equal(await sc.innerText('h1'), 'January 2027'); await see(sc, "Tue Jan 5 already passed, so this swap can't go through. Decline it."); assert.ok(await button(sc, 'Confirm trade').isDisabled())
-  await openOffer(sc, 1); assert.equal(await sc.innerText('h1'), 'January 2027'); await see(sc, "Tue Jan 5, Tue Jan 12 already passed, so this swap can't go through. Decline it.")
+  await itIs('2027-02-01'); const sc = await openApp('SC', 1360, `/#swap=${gone}`); await enterPassword(sc, 'SC'); await deciding(sc).waitFor(); await see(sc, '1 swap waiting for your answer') // only the one with a day still to come (#84)
+  await openOffer(sc); assert.equal(await shows(sc).count(), 0); assert.equal(await sc.innerText('h1'), 'January 2027'); await see(sc, "Tue Jan 5 already passed, so this swap can't go through. Decline it."); assert.ok(await button(sc, 'Confirm trade').isDisabled())
+  await sc.evaluate((l) => { window.location.hash = l }, `#swap=${gone}`); await see(sc, "Tue Jan 5, Tue Jan 12 already passed, so this swap can't go through. Decline it.")
   assert.deepEqual(await offerDays(sc), ['2027-01-05', '2027-01-12']); assert.ok(await button(sc, 'Confirm trade').isDisabled())
   await answerOffer(sc, 'Decline'); await see(sc, 'Declined. Nothing changed on the schedule.'); assert.deepEqual([await statusOf(gone), await statusOf(partly)], ['declined', 'proposed'])
 })
@@ -1595,16 +1601,15 @@ test('the answer to an offer shows on My requests for whoever made it, until Ack
   await itIs('2026-12-24'); await confirmDays({ '2026-12-28': 'JG', '2026-12-30': 'SC', '2027-01-05': 'JG', '2027-01-06': 'JG' })
   const reply = async (id, yes) => { await db.exec('begin'); await callAs(db, await userOf('SC'), 'respond_swap', { p_id: id, p_accept: yes }); await db.exec('commit') }
   await reply(await offerAs('JG', 'SC', ['2026-12-28'], ['2026-12-30']), false); const yes = await offerAs('JG', 'SC', ['2027-01-05']); await reply(yes, true)
-  const acks = (page) => button(page, 'Acknowledge'); const answer = (page, text) => page.locator('.swap-offer', { hasText: text })
-  const no = /SC declined your trade, .+ [AP]M\. The offer was: SC takes Mon Dec 28\. You take Wed Dec 30\./; const took = /SC confirmed your swap, .+ [AP]M\. SC takes Tue Jan 5\./
-  const jg = await signIn('JG', PHONE); assert.equal(await jg.locator('.badge').count(), 0, 'nothing for JG to answer'); await tab(jg, 'My requests')
-  await answer(jg, no).waitFor(); await answer(jg, took).waitFor(); assert.equal(await button(jg, 'Cancel').count(), 0); assert.equal(await sideways(jg), 0); assert.deepEqual(await short(jg, '.main'), []); await tour(jg, 'answers on My requests')
-  await tap(answer(jg, took).getByRole('button', { name: /^Show / })); await see(jg, 'SC confirmed this swap'); await tap(button(jg, 'Close')); await tab(jg, 'My requests')
-  await tap(answer(jg, took).getByRole('button', { name: 'Acknowledge' })); await answer(jg, took).waitFor({ state: 'detached' }); assert.equal(await acks(jg).count(), 1, 'the other one stays')
-  await refresh(jg); await tab(jg, 'My requests'); await answer(jg, no).waitFor(); assert.equal(await acks(jg).count(), 1); assert.equal(await statusOf(yes), 'confirmed')
-  const sc = await signIn('SC', PHONE); await tab(sc, 'My requests'); await see(sc, 'No requests yet.'); assert.equal(await sc.locator('.swap-offer').count(), 0, "SC gave the answer, so it isn't listed for SC")
-  // The trade's last day is Wed Dec 30: listed that day, gone the next, without a click.
-  for (const [today, count] of [['2026-12-30', 1], ['2026-12-31', 0]]) { await itIs(today); const later = await signIn('JG', PHONE); await tab(later, 'My requests'); await see(later, 'No requests yet.'); assert.equal(await acks(later).count(), count, today) }
+  const jg = await signIn('JG', PHONE); await jg.locator('.menu-btn .badge', { hasText: '2 to look at' }).waitFor(); await tab(jg, 'My requests') // both answers are news (#84)
+  const no = line(jg, /SC declined it, .+ [AP]M\. SC would have taken Mon Dec 28, and you Wed Dec 30\./), took = line(jg, /SC confirmed it, .+ [AP]M\. Now SC has Tue Jan 5\./); const acks = (page) => button(page, 'Acknowledge')
+  await no.waitFor(); await took.waitFor(); assert.equal(await button(jg, 'Cancel').count(), 0); assert.equal(await sideways(jg), 0); assert.deepEqual(await short(jg, '.main'), []); await tour(jg, 'answers on My requests')
+  await tap(took.getByRole('button', { name: /^Show / })); await see(jg, 'SC confirmed this swap'); await tap(button(jg, 'Close')); await tab(jg, 'My requests')
+  await tap(took.getByRole('button', { name: 'Acknowledge' })); await took.waitFor({ state: 'detached' }); assert.equal(await acks(jg).count(), 1, 'the other one stays')
+  await refresh(jg); await tab(jg, 'My requests'); await no.waitFor(); assert.equal(await acks(jg).count(), 1); assert.equal(await statusOf(yes), 'confirmed')
+  const sc = await signIn('SC', PHONE); await tab(sc, 'My requests'); await see(sc, 'Nothing is open right now.'); await openSettled(sc); assert.equal(await inHistory(sc).locator('.mine-line').count(), 2, "SC gave the answers, so for SC they're settled")
+  // The trade's last day is Wed Dec 30: open that day, in History the next, without a click.
+  for (const [today, count] of [['2026-12-30', 1], ['2026-12-31', 0]]) { await itIs(today); const later = await signIn('JG', PHONE); await tab(later, 'My requests'); await isOpen(later); assert.equal(await acks(later).count(), count, today); await openSettled(later); assert.equal(await inHistory(later).locator('.mine-line').count(), 2 - count) }
 })
 
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
@@ -1624,7 +1629,7 @@ test('a pop-up can be dragged off a day it covers: an offer, a request to decide
 
 test('an offer on a phone, at 390 and 360 px: it fits, the day stays in view, and the buttons are big enough for a thumb (#75) (phone)', async () => {
   await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC', '2027-04-21': 'JG' }); const ids = [await offerAs('JG', 'SC', ['2027-04-21'], ['2027-05-19'], 'A long note, to see that it wraps and does not push anything off the side of a small screen'), await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])]
-  for (const [width, first] of [[PHONE, '2027-04-14'], [SMALL, '2027-04-21']]) { // the newest offer is on top, and each one is declined
+  for (const [width, first] of [[PHONE, '2027-04-14'], [SMALL, '2027-04-21']]) { // the soonest day is on top (#84), and each one is declined
     const sc = await signIn('SC', width); await tab(sc, 'My requests'); await shows(sc).first().waitFor(); assert.equal(await sideways(sc), 0); assert.deepEqual(await short(sc, '.main'), []); await tour(sc, `phone ${width} offer on My requests`)
     await openOffer(sc); const { sheet, day: box } = await onScreen(sc); assert.ok(box.top >= 0 && box.bottom <= sheet.top, `the day shows above it (day ${box.top}–${box.bottom}, sheet from ${sheet.top})`)
     assert.deepEqual(await offerDays(sc), [first]); await fits(sc, `the offer at ${width}`); assert.deepEqual(await short(sc, '.day-popup'), []); await tour(sc, `phone ${width} offer on the calendar`)
@@ -2338,4 +2343,188 @@ test('a weekday swap into back-to-back call: both are warned, and the day after 
   await month(jg, 'February 2027'); await day(jg, 'Feb 16').click(); await see(jg, 'SC (post-call: on call Mon Feb 15)')
   const sc = await signIn('SC'); await openOffer(sc)
   await see(sc, "If you confirm: you're on call Tue Apr 13, so you're post-call Wed Apr 14.")
+})
+
+// ---------- My requests: the number, Current and History (#84) ----------
+const line = (page, text) => page.locator('.mine-line', { hasText: text })
+const inCurrent = (page) => page.locator('section[aria-labelledby="mine-current"]')
+const inHistory = (page) => page.getByRole('region', { name: 'History', exact: true })
+const fold = (page) => inHistory(page).getByRole('button', { name: 'History', exact: true })
+// Its lines, top to bottom. The days have a row each on a computer, and commas on a phone.
+const said = async (where) => (await where.locator('.mine-line').evaluateAll((l) => l.map((x) => `${x.querySelector('.line-days').textContent} ${x.querySelector('.line-body').innerText}`))).map(plain)
+const isOpen = (page) => inCurrent(page).locator('.mine-line, p').first().waitFor()
+async function openSettled(page) { if (await fold(page).getAttribute('aria-expanded') === 'false') await tap(fold(page)); await inHistory(page).getByText('See every step on the History page').waitFor(); await inHistory(page).getByText('Loading…').waitFor({ state: 'detached' }) }
+const mineSays = async (page) => { await openMenu(page); return plain(await myRequestsTab(page).innerText()) }
+const mineIs = async (page, says) => { await openMenu(page); await myRequestsTab(page).filter({ hasText: says }).waitFor() } // it catches up a moment later
+const menuSays = async (page, n) => { await page.locator('.menu-btn .badge', { hasText: new RegExp(`^${n} to look at$`) }).waitFor() }
+// A minute later, on a page that's open: it asks for everything again, as it does once a minute.
+const aMinuteLater = async (page, then = () => page.waitForResponse(/rpc\/my_entries/)) => {
+  const next = new Date(await page.evaluate(() => Date.now()) + 61_000); await page.clock.setFixedTime(next)
+  const loaded = then(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await loaded
+}
+const asks = (who, type, start, end) => doAs(who, 'submit_request', { p_type: type, p_start: start, ...(end && { p_end: end }) })
+const decides = (who, id, yes, note) => doAs(who, 'decide_request', { p_id: id, p_approve: yes, ...(note && { p_note: note }) })
+const answers = (who, id, yes) => doAs(who, 'respond_swap', { p_id: id, p_accept: yes })
+const seenAll = async (who) => doAs(who, 'mark_entries_seen', { p_ids: (await doAs(who, 'my_entries')).map((e) => e.id) })
+const settle = async (who) => doAs(who, 'acknowledge_entries', { p_ids: (await doAs(who, 'my_entries')).map((e) => e.id) })
+// Without when it happened: the checks' clock doesn't reach the database's.
+const timeless = (list) => list.map((t) => t.replace(/,? \w{3} \w{3} \d+(?:, \d{4})?, \d+:\d\d [AP]M/g, ''))
+const WEEKEND_19 = 'Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29'
+// PC denies SC's weekend of Fri Apr 23, then SC's no call on Tue Mar 9.
+async function twoDenials() {
+  const call = await asks('SC', 'call', '2027-04-23'), noCall = await asks('SC', 'no_call', '2027-03-09')
+  await decides('PC', call, false, 'JG asked first'); await decides('PC', noCall, false)
+}
+
+// The page in the plan's sketches, with JG's requests: something of every kind, open and settled.
+async function sketched() {
+  await confirmDays({ '2027-02-17': 'TC', '2027-03-24': 'TC', '2027-03-28': 'JG', '2027-04-24': 'JG', '2027-05-15': 'SC' })
+  await itIs('2027-01-10'); await decides('PC', await asks('JG', 'no_call', '2027-02-09'), true); await doAs('JG', 'withdraw_request', { p_id: await asks('JG', 'vacation', '2027-02-19', '2027-02-19') })
+  await offerAs('TC', 'JG', ['2027-02-17']); await settle('JG')
+  await db.query("insert into assignments (day, person_id, source) select '2027-02-23', id, 'committed' from people where initials = 'JG'"); await itIs('2027-01-27')
+  await doAs('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(db, '2027-02-01', { '2027-02-23': await personOf('TC') }) }); await itIs('2027-03-01')
+  await decides('PC', await asks('JG', 'call', '2027-06-04'), false, 'TC asked first'); await seenAll('JG')
+  await offerAs('TC', 'JG', ['2027-03-24']); await offerAs('JG', 'PD', ['2027-03-28']); await answers('SC', await offerAs('JG', 'SC', ['2027-04-24'], ['2027-05-15']), false)
+  await decides('PC', await asks('JG', 'call', '2027-05-11'), true); await asks('JG', 'vacation', '2027-07-12', '2027-07-16')
+}
+
+test('My requests as in the plan: every line starts with its days and says who it waits for, soonest first, and History opens and closes under it (#84) (phone)', async () => {
+  await sketched()
+  for (const width of BROWSER === 'iphone' ? [PHONE, SMALL] : [1360, PHONE, SMALL]) {
+    const jg = await signIn('JG', width); await jg.evaluate(() => document.fonts.ready)
+    if (width === 1360) { await mineIs(jg, '1 swap waiting for your answer, 2 new changes'); await tour(jg, 'my requests 1 calendar') }
+    else { await menuSays(jg, width === PHONE && BROWSER === 'iphone' ? 3 : 1); await openMenu(jg); await tour(jg, `my requests ${width} menu`); assert.equal(await sideways(jg), 0) }
+    await tab(jg, 'My requests'); await isOpen(jg)
+    assert.deepEqual(timeless(await said(inCurrent(jg))).map((t) => t.replace(/New /, '')), [
+      'Wed Mar 24 TC asks you to take it TC asked Waiting for you to answer Show on calendar',
+      'Sun Mar 28 You asked PD to take it You asked Waiting for PD to answer Show on calendar Cancel',
+      'Sat Apr 24, Sat May 15 Your trade with SC Declined SC declined it. SC would have taken Sat Apr 24, and you Sat May 15. Waiting for you to acknowledge it Acknowledge Show on calendar',
+      'Tue May 11 Call request Approved by PC PC approved it Waiting for you to acknowledge it Acknowledge Ask to withdraw',
+      'Fri Jun 4 – Sun Jun 6, Thu Jun 10 Call request Denied by PC PC denied it. “TC asked first” Waiting for you to acknowledge it Acknowledge',
+      'Mon Jul 12 – Fri Jul 16 Vacation request You asked Waiting for a scheduler to decide Delete request'])
+    await tour(jg, `my requests ${width} current`)
+    for (const [text, color] of [['Waiting for you to answer', 'rgb(122, 62, 0)'], ['Waiting for PD to answer', 'rgb(138, 28, 18)']]) assert.equal(await jg.getByText(text).evaluate((e) => getComputedStyle(e).color), color)
+    const [days, words] = await line(jg, 'Your trade with SC').evaluate((l) => ['.line-days', '.line-body'].map((c) => l.querySelector(c).getBoundingClientRect()).map(({ left, top, right, bottom }) => ({ left, top, right, bottom })))
+    if (width === 1360) assert.ok(days.right <= words.left && days.top <= words.top + 1, 'days on the left'); else assert.ok(days.bottom <= words.top && days.left === words.left, 'days above the rest')
+    // History starts closed, and a click, a tap or the keyboard opens and closes it.
+    assert.equal(await fold(jg).getAttribute('aria-expanded'), 'false'); assert.equal(await inHistory(jg).locator('.mine-line').count(), 0); await openSettled(jg)
+    assert.deepEqual(timeless(await said(inHistory(jg))), ['Tue Feb 23 PC gave your day to TC when saving February', 'Fri Feb 19 Vacation request Withdrawn', 'Wed Feb 17 TC asked you to take it Never answered', 'Tue Feb 9 No-call request Approved by PC'], 'latest first, each thing once')
+    assert.equal(await sideways(jg), 0); if (width <= PHONE) assert.deepEqual(await short(jg, '.main'), []); await jg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await tour(jg, `my requests ${width} history`)
+    await tap(fold(jg)); await inHistory(jg).locator('.mine-line').first().waitFor({ state: 'detached' })
+    await fold(jg).focus(); await jg.keyboard.press('Enter'); await openSettled(jg); await jg.keyboard.press('Space'); await inHistory(jg).locator('.mine-line').first().waitFor({ state: 'detached' })
+  }
+  const jg = pages.JG; await openSettled(jg); await tap(button(jg, 'See every step on the History page')); await jg.locator('.story').first().waitFor(); assert.equal(await jg.innerText('h1'), 'History')
+  const pd = await signIn('PD', PHONE); await tab(pd, 'My requests'); await line(pd, 'JG asks you to take it').waitFor(); await openSettled(pd); await see(pd, 'Nothing is settled yet.'); assert.equal(await pd.locator('.mine-line').count(), 1, 'only your own')
+})
+
+test('the number on My requests: up when someone does something, New until you leave the page, and Acknowledge moves the line to History (#84) (phone)', async () => {
+  await confirmDays({ '2027-03-06': 'JG' }); await twoDenials(); await offerAs('JG', 'SC', ['2027-03-06'])
+  for (const width of [PHONE, SMALL]) {
+    if (width === SMALL) await db.query('delete from entries_seen')
+    const sc = await signIn('SC', width); await menuSays(sc, 3); assert.equal(await sideways(sc), 0); assert.deepEqual(await short(sc, '.topbar'), [])
+    await mineIs(sc, '1 swap waiting for your answer, 2 new changes'); assert.equal(await myRequestsTab(sc).locator('.badge').getAttribute('title'), '1 swap waiting for your answer, 2 new changes')
+    await tab(sc, 'My requests'); await isOpen(sc); assert.equal(await sc.locator('.status.new').count(), 2); assert.equal(await line(sc, 'JG asks you to take it').locator('.status.new').count(), 0, "an offer isn't news: it waits for an answer")
+    await menuSays(sc, 1); assert.match(await mineSays(sc), /^My requests ?1 ?1 swap waiting for your answer$/, 'seen or not, it counts until you answer'); await sc.keyboard.press('Escape'); assert.equal(await sc.locator('.status.new').count(), 2, 'New stays for the visit')
+    await tab(sc, 'Calendar'); await tab(sc, 'My requests'); await isOpen(sc); assert.equal(await sc.locator('.status.new').count(), 0, 'not new the second time'); assert.equal(await inCurrent(sc).locator('.mine-line').count(), 3, "but seeing it isn't enough to settle it")
+  }
+  const sc = pages.SC; await openSettled(sc); await see(sc, 'Nothing is settled yet.')
+  await tap(button(line(sc, 'Tue Mar 9'), 'Acknowledge')); await inHistory(sc).locator('.mine-line', { hasText: 'Tue Mar 9' }).waitFor(); await inCurrent(sc).locator('.mine-line', { hasText: 'Tue Mar 9' }).waitFor({ state: 'detached' })
+  assert.equal(await sc.evaluate(() => document.activeElement.innerText), 'Current', 'the keyboard goes on from the top of the list')
+  await refresh(sc); await tab(sc, 'My requests'); await isOpen(sc); assert.deepEqual(timeless(await said(inCurrent(sc))).map((t) => t.slice(0, 10)), ['Sat Mar 6 ', 'Mon Apr 19'])
+  // PD overrules the one that was acknowledged: it comes back, and it's news again.
+  await doAs('PD', 'overrule_request', { p_id: (await db.query("select id from requests where type = 'no_call'")).rows[0].id, p_approve: true }); await aMinuteLater(sc); await menuSays(sc, 2)
+  await inCurrent(sc).locator('.mine-line', { hasText: 'PD overruled PC and approved it' }).waitFor(); assert.match(timeless(await said(inCurrent(sc)))[1], /^Tue Mar 9 New No-call request Approved by PD PD overruled PC and approved it/)
+  await itIs('2027-04-29'); const last = await signIn('SC', PHONE); await tab(last, 'My requests'); await isOpen(last); assert.equal(await inCurrent(last).locator('.mine-line').count(), 1)
+  await itIs('2027-04-30'); const after = await signIn('SC', PHONE); assert.equal(await after.locator('.menu-btn').innerText(), 'Menu'); await tab(after, 'My requests'); await see(after, 'Nothing is open right now.'); await openSettled(after); assert.equal(await inHistory(after).locator('.mine-line').count(), 3)
+})
+
+test("while the page is open, a decision shows on the line that's there, a new line goes in at its date, and it counts until you click My requests again or leave (#84)", async () => {
+  const first = await asks('SC', 'no_call', '2027-03-09'); await asks('SC', 'call', '2027-04-23'); const sc = await signIn('SC'); await tab(sc, 'My requests'); await isOpen(sc); await mineIs(sc, /^My requests$/)
+  await line(sc, 'Tue Mar 9').evaluate((l) => { l.dataset.same = 'yes' })
+  await decides('PC', first, false); await aMinuteLater(sc); await line(sc, 'PC denied it').waitFor(); assert.equal(await line(sc, 'PC denied it').getAttribute('data-same'), 'yes', 'the same line'); await mineIs(sc, '1 new change')
+  await confirmDays({ '2027-03-16': 'JG' }); await db.query("update entries_start set after_id = 0"); await db.query('delete from entries_seen')
+  await doAs('JG', 'propose_swap', { p_to: await personOf('SC'), p_give: ['2027-03-16'] }); await aMinuteLater(sc); await line(sc, 'JG asks you').waitFor()
+  const order = (await said(inCurrent(sc))).map((t) => t.match(/^\w{3} \w{3} \d+/)[0]); assert.ok(order.indexOf('Tue Mar 9') < order.indexOf('Tue Mar 16') && order.indexOf('Tue Mar 16') < order.indexOf('Mon Apr 19'), order.join())
+  await aMinuteLater(sc); await mineIs(sc, 'new change') // still there a minute later: nobody clicked
+  await tab(sc, 'My requests'); await mineIs(sc, /^My requests\s*1/); await mineIs(sc, /[^,] waiting for your answer$/)
+  await isOpen(sc); assert.equal(await sc.locator('.status.new').count(), 1, 'the one the number was for'); await tab(sc, 'My requests'); await isOpen(sc); assert.equal(await sc.locator('.status.new').count(), 0, 'and only for that visit')
+  await decides('PC', await asks('SC', 'no_call', '2027-03-10'), true); await aMinuteLater(sc); await mineIs(sc, '1 new change'); await tab(sc, 'Calendar'); await mineIs(sc, /[^,] waiting for your answer$/)
+  await refresh(sc); await see(sc, 'December 2026'); assert.match(await mineSays(sc), /^My requests ?1 ?1 swap waiting for your answer$/, 'the database knows')
+})
+
+test("two devices: seen or acknowledged on one is the same on the other, whose New stays until you leave it (#84)", async () => {
+  await twoDenials(); const work = await signIn('SC'); await mineIs(work, '2 new changes'); const phone = await signIn('SC', PHONE)
+  const home = await signIn('SC'); await tab(home, 'My requests'); await isOpen(home); await tab(phone, 'My requests'); await isOpen(phone); await phone.locator('.menu-btn .badge').waitFor({ state: 'detached' })
+  await aMinuteLater(work); await mineIs(work, /^My requests$/)
+  await tap(button(line(phone, 'Tue Mar 9'), 'Acknowledge')); await inCurrent(phone).locator('.mine-line', { hasText: 'Tue Mar 9' }).waitFor({ state: 'detached' })
+  assert.equal(await home.locator('.status.new').count(), 2); await aMinuteLater(home); await inCurrent(home).locator('.mine-line', { hasText: 'Tue Mar 9' }).waitFor({ state: 'detached' }); assert.equal(await home.locator('.status.new').count(), 1, 'the one still there stays New until you leave')
+  await aMinuteLater(work); await tab(work, 'My requests'); await line(work, 'Mon Apr 19').waitFor(); assert.equal(await work.locator('.mine-line').count(), 1); assert.equal(await work.locator('.status.new').count(), 0)
+  // Acknowledged on both at once: the second click finds nothing left to do, and that isn't an error.
+  await button(work, 'Acknowledge').click(); await see(work, 'Nothing is open right now.'); await button(home, 'Acknowledge').click(); await see(home, 'Nothing is open right now.'); assert.equal(await home.locator('.error').count(), 0)
+})
+
+test("one Acknowledge covers the news on the line, and not a decision the page didn't have yet (#84)", async () => {
+  const id = await asks('SC', 'no_call', '2027-03-09'); await decides('PC', id, true); await doAs('PD', 'overrule_request', { p_id: id, p_approve: false })
+  const sc = await signIn('SC'); await mineIs(sc, '2 new changes'); await tab(sc, 'My requests'); await isOpen(sc)
+  assert.deepEqual(timeless(await said(inCurrent(sc))), ['Tue Mar 9 New No-call request Denied by PD PD overruled PC and denied it PC approved it Waiting for you to acknowledge it Acknowledge'], 'both steps, newest first')
+  await doAs('PD', 'overrule_request', { p_id: id, p_approve: true }); await button(sc, 'Acknowledge').click() // the page is a minute old
+  await line(sc, 'PD changed the decision and approved it').waitFor(); assert.doesNotMatch((await said(inCurrent(sc)))[0], /overruled/); await mineIs(sc, '1 new change')
+  await button(sc, 'Acknowledge').click(); await see(sc, 'Nothing is open right now.'); await openSettled(sc); assert.deepEqual(await said(inHistory(sc)), ['Tue Mar 9 No-call request Approved by PD Ask to withdraw'])
+  // Asking to withdraw opens it again, from History.
+  await button(sc, 'Ask to withdraw').click(); await line(sc, 'Waiting for a scheduler to decide').waitFor(); assert.deepEqual(await said(inCurrent(sc)), ['Tue Mar 9 No-call request You asked to withdraw it Waiting for a scheduler to decide']); await see(sc, 'Nothing is settled yet.')
+})
+
+test("if marking as seen fails the number stays, and a load that began before the page was opened can't bring it back (#84)", async () => {
+  await twoDenials(); const sc = await signIn('SC'); await mineIs(sc, '2 new changes'); let tries = 0
+  const broken = (r) => { tries++; return r.fulfill({ status: 400, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"message":"no connection"}' }) }
+  await sc.route(/rpc\/mark_entries_seen/, broken); const answered = sc.waitForResponse(/rpc\/mark_entries_seen/); await tab(sc, 'My requests'); await isOpen(sc); await answered
+  await aMinuteLater(sc); await mineIs(sc, '2 new changes'); assert.equal(await sc.locator('.error').count(), 0, 'nothing else is wrong'); assert.ok(await button(line(sc, 'Tue Mar 9'), 'Acknowledge').isEnabled()); assert.ok(tries > 0)
+  await sc.unroute(/rpc\/mark_entries_seen/, broken); await tab(sc, 'Calendar'); await mineIs(sc, /^My requests$/) // leaving tries again
+  // A load begins, and answers only after My requests was opened.
+  await decides('PC', await asks('SC', 'no_call', '2027-03-10'), true); await aMinuteLater(sc); await mineIs(sc, '1 new change')
+  let letGo; const held = new Promise((r) => { letGo = r }); let asked; const began = new Promise((r) => { asked = r })
+  await sc.route(/rpc\/my_entries/, async (r) => { const old = await r.fetch(); assert.match(await old.text(), /"seen":\s*false/); asked(); await held; await r.fulfill({ response: old }) }, { times: 1 })
+  await aMinuteLater(sc, () => began); await tab(sc, 'My requests'); await mineIs(sc, /^My requests$/)
+  const late = sc.waitForResponse(/rpc\/my_entries/); letGo(); await late; await sc.waitForTimeout(300); assert.equal(await mineSays(sc), 'My requests')
+})
+
+test('an offer nobody answered and a request nobody decided move to History the day after their last day, and both Histories say so (#84)', async () => {
+  await itIs('2026-12-24'); await confirmDays({ '2026-12-28': 'JG', '2026-12-30': 'SC' }); const id = await offerAs('JG', 'SC', ['2026-12-28'], ['2026-12-30'])
+  await db.query("insert into requests (person_id, type, days, approver_role) select id, 'no_call', '{2026-12-30}', 'call_scheduler' from people where initials = 'JG'")
+  for (const [today, there] of [['2026-12-30', true], ['2026-12-31', false]]) {
+    await itIs(today); const [sc, jg] = [await signIn('SC'), await signIn('JG')]
+    if (there) await mineIs(sc, '1 swap waiting for your answer'); else assert.equal(await mineSays(sc), 'My requests')
+    for (const [page, n] of [[sc, 1], [jg, 2]]) {
+      await tab(page, 'My requests'); await isOpen(page); assert.equal(await inCurrent(page).locator('.mine-line').count(), there ? n : 0, today); await openSettled(page); assert.equal(await inHistory(page).locator('.mine-line').count(), there ? 0 : n, today)
+    }
+    if (!there) assert.deepEqual(await said(inHistory(jg)), ['Wed Dec 30 No-call request Never decided Delete request', 'Mon Dec 28, Wed Dec 30 Your trade with SC Never answered SC would have taken Mon Dec 28, and you Wed Dec 30'])
+    await tab(jg, 'History'); for (const [title, ran] of [['JG offered SC a trade', 'Never answered'], ['JG asked for no call', 'Never decided']]) { await story(jg, title).waitFor(); assert.match(await story(jg, title).innerText(), there ? /Waiting|Pending/ : new RegExp(ran), `${title} on ${today}`) }
+    await tour(jg, `history ${there ? 'last day' : 'the day after'}`)
+  }
+  const jg = await openApp('JG', 1360, `/#swap=${id}`); await enterPassword(jg, 'JG'); await see(jg, 'Waiting for SC to confirm or decline.'); assert.equal(await jg.getByText('cancel it on My requests').count(), 0, "it can't be cancelled there any more")
+  const sc = await openApp('SC', 1360, `/#swap=${id}`); await enterPassword(sc, 'SC'); await button(deciding(sc), 'Decline').click(); await see(sc, 'Declined. Nothing changed on the schedule.'); assert.equal(await statusOf(id), 'declined')
+})
+
+test('every kind of news is on the line it is about, in the words History uses, for the right people (#84)', async () => {
+  await confirmDays({ '2027-03-06': 'JG', '2027-03-16': 'JG' }); const TC = await personOf('TC')
+  const yes = await asks('JG', 'call', '2027-04-23'); await decides('PC', yes, true); await doAs('PD', 'overrule_request', { p_id: yes, p_approve: false })
+  const vac = await asks('TC', 'vacation', '2027-04-12', '2027-04-16'); await decides('PC', vac, true); await doAs('PD', 'take_back_vacation', { p_person: TC, p_days: ['2027-04-16'] })
+  await answers('SC', await offerAs('JG', 'SC', ['2027-03-06']), true); await doAs('JG', 'cancel_swap', { p_id: await offerAs('JG', 'SC', ['2027-03-16']) })
+  await itIs('2027-01-15'); await doAs('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(db, '2027-02-01', { '2027-02-13': TC }) }) // SC's, from the holiday sign-up
+  await db.query("update assignments set person_id = (select id from people where initials = 'SC') where day = '2027-03-16'")
+  const ACK = 'Waiting for you to acknowledge it Acknowledge'
+  const wants = {
+    JG: [4, `Sat Mar 6 New You asked SC to take it Confirmed SC confirmed it. Now SC has Sat Mar 6. ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from you to SC ${ACK}`, `${WEEKEND_19} New Call request Denied by PD PD overruled PC and denied it PC approved it ${ACK}`],
+    SC: [3, `Sat Feb 13 New PC gave your day to TC when saving February ${ACK}`, `Tue Mar 16 New JG asked you to take it Cancelled JG cancelled it ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from JG to you ${ACK}`],
+    TC: [3, `Sat Feb 13 New PC gave you SC's day when saving February ${ACK}`, `Mon Apr 12 – Thu Apr 15 New Vacation request Approved by PC PC approved it ${ACK} Give back all 4 days`, `Fri Apr 16 New Vacation request Taken back by PD PD took back Fri Apr 16 ${ACK}`],
+    PC: [2, `Fri Apr 16 New PD took back Fri Apr 16 from TC's vacation ${ACK}`, `${WEEKEND_19} New PD overruled you and denied JG's call request ${ACK}`],
+    PD: [0], MW: [0],
+  }
+  for (const [who, [n, ...want]] of Object.entries(wants)) {
+    const page = await signIn(who); if (n) await mineIs(page, `${n} new changes`); await tab(page, 'My requests'); await isOpen(page)
+    assert.deepEqual(timeless(await said(inCurrent(page))), want, who); if (n) await tour(page, `my requests news for ${who}`)
+  }
+  const mw = pages.MW; await tab(mw, 'History'); await button(mw, 'Show all months').click(); await story(mw, 'JG asked for call').waitFor(); const history = plain(await mw.innerText('.history'))
+  for (const words of ['PC approved it', 'PD overruled PC and denied it', "SC confirmed JG's swap. Now SC has Sat Mar 6", 'JG cancelled the offer to SC', 'PD took back Fri Apr 16', 'Sat Feb 13 went from SC to TC', 'A fix in the database moved Tue Mar 16 from JG to SC']) assert.ok(history.includes(words), words)
+  await tap(button(pages.JG, 'Show swap with SC Sat Mar 6 on the calendar')); await see(pages.JG, 'SC confirmed this swap'); assert.equal(await pages.JG.innerText('h1'), 'March 2027')
 })

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-// The menu on a phone (#11): one button at the top, with how many things wait for you, that opens every page, who's signed
+// The menu on a phone (#11): one button at the top, with how many things there are to look at (#84), that opens every page, who's signed
 // in and Sign out (the children). It closes after a choice, with a tap outside, or with Esc.
-export default function PhoneMenu({ waiting, children }) {
+export default function PhoneMenu({ count, children }) {
   const [open, setOpen] = useState(false)
   const button = useRef(null)
   const close = () => { setOpen(false); button.current?.focus({ preventScroll: true }) }
@@ -21,7 +21,7 @@ export default function PhoneMenu({ waiting, children }) {
   return (
     <>
       <button ref={button} className="btn menu-btn" aria-expanded={open} aria-controls="phone-menu" onClick={() => setOpen(!open)}>
-        Menu{waiting > 0 && <span className="badge">{waiting}<span className="sr"> waiting for you</span></span>}
+        Menu{count > 0 && <span className="badge">{count}<span className="sr"> to look at</span></span>}
       </button>
       {open && (
         <>

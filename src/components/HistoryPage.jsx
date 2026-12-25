@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, monthName, pad, todayIso } from '../dates.js'
-import { KINDS, byPerson, cardsFor, cardsIn, historyCards, stepAt } from '../history.js'
+import { KINDS, byPerson, cardsFor, cardsIn, endedAs, historyCards, stepAt } from '../history.js'
 import { STATUS_TEXT } from './Chip.jsx'
 import { usePhone } from '../phone.js'
 
 const AT_ONCE = 50 // cards on the page before "Show more", when it's showing every month
-const STATUS = { ...STATUS_TEXT, removed: 'Removed', proposed: 'Waiting', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' }
+export const STATUS = { ...STATUS_TEXT, removed: 'Removed', proposed: 'Waiting', unanswered: 'Never answered', undecided: 'Never decided', confirmed: 'Confirmed', declined: 'Declined', cancelled: 'Cancelled' }
 
 // What the log says about a month ('2027-04'), or about everything (null), as cards (src/history.js). Asked again whenever
 // the rest of the app loads, so it keeps up with it. `cards` stays null until the first answer.
@@ -32,6 +32,7 @@ const nameOf = (month) => monthName(Number(month.slice(0, 4)), Number(month.slic
 function Card({ card: c, data, month, onShow }) {
   const inMonth = (people) => Object.fromEntries(Object.entries(people).filter(([d]) => !month || d.startsWith(month)))
   const days = c.kind === 'schedule' && !c.key.startsWith('fix:') ? '' : dayList(c.days) // a whole month's days would only be in the way
+  const status = c.status && endedAs(c.status, c.days) // "Never answered", if it ran out of time (#84)
   return (
     <article className="card story" aria-labelledby={`h ${c.key}`}>
       <div className="story-head">
@@ -39,7 +40,7 @@ function Card({ card: c, data, month, onShow }) {
           <h2 id={`h ${c.key}`} tabIndex={-1}>{c.title}</h2>
           {days && <p>{days}</p>}
         </div>
-        {c.status && <span className={`status ${c.status} ${c.kind}`}>{STATUS[c.status] ?? c.status}</span>}
+        {status && <span className={`status ${status} ${c.kind}`}>{STATUS[status] ?? status}</span>}
       </div>
       <ol className="steps">
         {c.steps.map((s) => (
