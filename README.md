@@ -320,7 +320,7 @@ Two emails a month, for the month whose requests are about to close (February's 
 
 **When someone leaves,** their link stops by itself the day after their last day (`people.active_to`), with the same notice. Removing a person removes their link, ZZ's at launch included.
 
-**Trying it:** `npm run practice` has **Phone calendar** in the purple bar. It shows what each person's phone would get, from the real function, and keeps up with changes while it's open. A real phone can't open a practice link.
+**Trying it:** `npm run practice` has **Phone calendar** in the purple bar. It shows what each person's phone would get, from the real function, and keeps up with changes while it's open. A real phone can't open a practice link. After a `git pull`, stop the practice copy (Ctrl+C) and start it again: the page picks up changed files by itself, but the server behind it only reads them when it starts. If it can't answer, the purple bar says so.
 
 ## Putting the history (#8) and the calendar feed (#10) live
 

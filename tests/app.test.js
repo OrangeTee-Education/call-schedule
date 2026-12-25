@@ -1585,7 +1585,7 @@ test('looking at an offer and answering it with the keyboard alone (#75)', async
   const tabTo = async (name) => { for (let i = 0; i < 80; i++) { await sc.keyboard.press('Tab'); if ((await focused()).trim() === name) return } throw new Error(`Tab never reached ${name}`) }
   await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
   await tabTo('Show May'); await sc.keyboard.press('Enter'); await see(sc, 'Wednesday, May 19')
-  await sc.keyboard.press('Escape'); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sc.evaluate(() => document.activeElement.dataset.day), '2027-05-19'); assert.equal(await sc.locator('.day.preview').count(), 0)
+  await sc.keyboard.press('Escape'); await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await sc.evaluate(() => document.activeElement.dataset.day), '2027-05-19'); await sc.locator('.day.preview').first().waitFor({ state: 'detached' }) // the outline goes just after the pop-up
   await myRequestsTab(sc).focus(); await sc.keyboard.press('Enter'); await tabTo('Show on calendar'); await sc.keyboard.press('Enter'); await deciding(sc).waitFor()
   await tabTo('Decline'); await sc.keyboard.press('Enter'); await outcome(sc).locator('.ok').waitFor(); await sc.waitForFunction(() => document.activeElement.innerText === 'Done'); await sc.keyboard.press('Enter')
   await sc.locator('.day-popup').waitFor({ state: 'detached' }); assert.equal(await statusOf(id), 'declined')
@@ -1817,6 +1817,15 @@ test("the practice copy's Phone calendar shows what each person's phone would ge
     await month(jg, 'April 2027'); await day(jg, 'Apr 20').click(); await button(jg, 'Request call').click(); await see(jg, 'Call request sent')
     await phone('JG').getByText('Tue Apr 20, 2027 Asked: call').waitFor(); assert.equal(await phone('SC').getByText('Apr 20').count(), 0) // nobody pressed anything
     await snapFeed(jg, 'practice')
+
+    // A server started before an update doesn't know what the page asks for, and answers with an error. The page says so.
+    const old = (r) => r.fulfill({ status: 400, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"message":"relation \\"public.calendar\\" does not exist"}' })
+    const says = jg.getByRole('alert').filter({ hasText: "The practice copy couldn't answer that." })
+    await jg.route(/\/practice\//, old); await says.waitFor(); assert.equal(await jg.locator('.phones section').count(), 6, 'what was there stays')
+    await button(jg, 'Phone calendar').click(); assert.equal(await says.count(), 0, 'closing it clears the message'); await refresh(jg)
+    for (const name of ['Phone calendar', 'Emails', "Send the 10th's reminder"]) { await button(jg, name).click(); await says.waitFor(); await jg.locator('.topbar').waitFor() }
+    await see(jg, 'run npm run practice again'); await snapFeed(jg, 'practice server too old')
+    await jg.unroute(/\/practice\//, old); await button(jg, 'Phone calendar').click(); await phone('TC').waitFor(); assert.equal(await says.count(), 0)
   } finally { address = testSite; await practice.close() }
 })
 
