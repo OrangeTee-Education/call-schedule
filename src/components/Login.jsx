@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../supabase.js'
+import { FIRST_TIME } from '../howTo.js'
+import HowToSteps from './HowToSteps.jsx'
 
 const LOOK_FOR = 'Look for an email from Anesthesia Schedule (check spam too)'
 
@@ -99,6 +101,13 @@ export default function Login({ initialMode = 'signin' }) {
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('signup')}>Create an account</button>}
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('forgot')}>Forgot password?</button>}
         </div>
+        {/* The first task of the How to page (#88), and nothing else from the app. It stays open while they create the account. */}
+        {['signin', 'signup'].includes(mode) && (
+          <details className="task">
+            <summary>First time here?</summary>
+            <HowToSteps task={FIRST_TIME} />
+          </details>
+        )}
       </form>
     </div>
   )

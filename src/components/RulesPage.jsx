@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { AREAS, RULES, exampleWeeks } from '../rules.js'
 import { long, short } from '../dates.js'
 
@@ -5,7 +6,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // To an example, or back to its rule. Moves the keyboard and screen readers there too. Not a # link: the app reads
 // those as a request to open (#44).
-function goTo(id) {
+export function goTo(id) {
   const el = document.getElementById(id)
   el?.scrollIntoView({ block: 'start' })
   el?.focus({ preventScroll: true })
@@ -37,7 +38,9 @@ function ExampleCalendar({ example, holidays, label }) {
 }
 
 // The rules everyone goes by (#9), then an example of each. What it says is in src/rules.js.
-export default function RulesPage({ data }) {
+// `from` is the rule someone came to from a task on the How to page (#88). It opens there, with a link back next to it.
+export default function RulesPage({ data, from, onBack }) {
+  useEffect(() => { if (from) goTo(`rule-${from}`) }, []) // eslint-disable-line react-hooks/exhaustive-deps -- only on arriving
   return (
     <div className="stack rules">
       <h1 className="month-title">Rules</h1>
@@ -49,6 +52,7 @@ export default function RulesPage({ data }) {
               <li key={r.id} id={`rule-${r.id}`} tabIndex={-1}>
                 <b>{r.title}</b> {r.text}{' '}
                 <button className="link-btn" onClick={() => goTo(`example-${r.id}`)}>See example<span className="sr"> of rule {r.n}</span></button>
+                {from === r.id && <> <button className="link-btn back-link" onClick={onBack}>Back to How to</button></>}
               </li>
             ))}
           </ol>

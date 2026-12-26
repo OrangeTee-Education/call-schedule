@@ -5,6 +5,7 @@ import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
 import CalendarPage from './components/CalendarPage.jsx'
 import CountsPage from './components/CountsPage.jsx'
 import MyRequests from './components/MyRequests.jsx'
+import HowToPage from './components/HowToPage.jsx'
 import RulesPage from './components/RulesPage.jsx'
 import HistoryPage from './components/HistoryPage.jsx'
 import Approvals, { canDecide, isScheduler as schedulerIn } from './components/Approvals.jsx'
@@ -95,6 +96,8 @@ export default function App() {
   const [visit, setVisit] = useState(0) // clicking My requests while it's open is a new visit to it (#84)
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
   const [historyMonth, setHistoryMonth] = useState(null) // the month a day's pop-up opened History on ('2027-04'); null follows the calendar
+  const [howOpen, setHowOpen] = useState([]) // the tasks open on the How to page, still open after a look at another page (#88)
+  const [why, setWhy] = useState(null) // the "why" link they followed there: { task, rule }, and just { task } once they're back
   const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
   const [recovering, setRecovering] = useState(false)
   const [emailLink, setEmailLink] = useState(readEmailLink)
@@ -172,6 +175,8 @@ export default function App() {
     setData(null)
     setMonth(null)
     setBuilding(false)
+    setHowOpen([])
+    setWhy(null)
     if (userId) reload()
   }, [userId, reload])
 
@@ -259,6 +264,7 @@ export default function App() {
     ['mine', 'My requests'],
     ...(isScheduler ? [['approvals', 'Approvals']] : []),
     ['history', 'History'],
+    ['howto', 'How to'],
     ['rules', 'Rules'],
     ['settings', 'Settings'],
   ]
@@ -268,7 +274,7 @@ export default function App() {
     <nav aria-label="Main" className="nav">
       {tabs.map(([key, label]) => (
         <button key={key} className={'nav-link' + (tab === key ? ' active' : '')}
-          aria-current={tab === key ? 'page' : undefined} onClick={() => { setHistoryMonth(null); setVisit((v) => v + 1); setTab(key) }}>
+          aria-current={tab === key ? 'page' : undefined} onClick={() => { setHistoryMonth(null); setVisit((v) => v + 1); setWhy(null); setTab(key) }}>
           {label}
           {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
           {key === 'mine' && mineCount > 0 && (
@@ -303,7 +309,9 @@ export default function App() {
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'history' && <HistoryPage key={historyMonth} data={data} isScheduler={isScheduler}
           month={historyMonth ?? (month ? `${month.y}-${pad(month.m + 1)}` : todayIso().slice(0, 7))} />}
-        {tab === 'rules' && <RulesPage data={data} />}
+        {tab === 'howto' && <HowToPage open={howOpen} setOpen={setHowOpen} back={why?.task}
+          onWhy={(task, rule) => { setWhy({ task, rule }); setTab('rules') }} />}
+        {tab === 'rules' && <RulesPage data={data} from={why?.rule} onBack={() => { setWhy({ task: why.task }); setTab('howto') }} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}
       </main>
     </div>

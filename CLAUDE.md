@@ -33,6 +33,10 @@ Matt publishes on Netlify himself.
 4. A copy you touch gets a check comparing it with what it copies. That's usually the database,
    but `src/emailLook.js` copies the `send-email` function.
 
+## Changing a screen
+In the same pull request, update that screen's steps on the How to page. They're in `src/howTo.js`, and the checks follow them.
+A renamed button makes a check fail. A new or changed step may not, so read the whole task again.
+
 ## Before asking Matt to merge
 1. Wait for the GitHub checks to pass.
 2. Tell Matt in plain words what changed and that it's ready.

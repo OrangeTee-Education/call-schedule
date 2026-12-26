@@ -14,6 +14,7 @@ import { emailLook } from '../src/emailLook.js'
 import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
+import { TASKS } from '../src/howTo.js'
 import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
 import { myLines, unseenChanges } from '../src/myRequests.js'
 import { daysGivenUp } from '../src/timeOff.js'
@@ -1989,6 +1990,27 @@ describe('One set of names for people (#88)', () => {
   test('the History page says someone was made a scheduler or the chair', () => {
     const said = (role) => historyCards([{ id: 1, at: '2026-12-16T12:00:00Z', by: 'm', table: 'user_roles', action: 'INSERT', key: 'j', role }], { peopleById: { m: { initials: 'MW' }, j: { initials: 'JG' } } })[0].steps[0].text
     assert.deepEqual(['call_scheduler', 'admin', 'vacation_scheduler'].map(said), ['MW made JG a scheduler', 'MW made JG a scheduler', 'MW made JG the chair'])
+  })
+})
+
+describe('What the How to page says (#88)', () => {
+  const texts = (t) => [...t.steps, ...(t.table?.rows.flat() ?? []), ...(t.tips ?? []), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
+  test('every "why" is a rule on the Rules page, and every task has a check that follows it', () => {
+    const followed = readFileSync(new URL('./app.test.js', import.meta.url), 'utf8')
+    for (const t of TASKS) {
+      for (const id of t.why ?? []) assert.ok(RULES.some((r) => r.id === id), `${t.title}: ${id}`)
+      assert.ok(followed.includes(`checkTask('${t.id}'`), `${t.title} has no checkTask in app.test.js`)
+    }
+    assert.equal(new Set(TASKS.map((t) => t.id)).size, TASKS.length)
+  })
+  test('the people in it are made up, its dates fall on the days it says, and its stars and brackets come in pairs', () => {
+    let dates = 0
+    for (const text of TASKS.flatMap(texts)) {
+      assert.doesNotMatch(text, /\b(JG|SC|TC|PC|PD|MW)\b/, text)
+      assert.equal(text.split('**').length % 2, 1, text); assert.equal(text.split('{').length, text.split('}').length, text)
+      for (const [, weekday, date] of text.matchAll(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ((?:Apr|May|Jun) \d+)/g)) { dates++; assert.equal(new Date(`${date}, 2027`).toLocaleDateString('en-US', { weekday: 'short' }), weekday, text) }
+    }
+    assert.ok(dates > 10)
   })
 })
 

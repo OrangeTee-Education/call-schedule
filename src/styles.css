@@ -344,6 +344,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .rule-list li { padding-left: 4px; scroll-margin-top: 16px; }
 .rule-list li:focus, .example h3:focus { outline: none; }
 .rule-list li:focus-visible, .example h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.rule-list .back-link { display: block; margin-top: 6px; font-weight: 600; }
 .rule-list .link-btn { padding: 0; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .examples-title { margin-top: 14px; }
 .examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 18px; align-items: start; }
@@ -360,6 +361,26 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .ex-tag.vacation { background: #e6effa; color: var(--accent-dark); }
 .ex-tag.off { background: #efe8fb; color: #47237f; }
 .ex-tag.open { background: #fff4e0; color: #7a4a00; }
+
+/* how to do each task: a line that opens to its steps, here and on the sign-in page (#88) */
+.how-page { max-width: 760px; }
+.how-page h2 { font-size: 18px; }
+.how-page .task { border-top: 1px solid var(--line); }
+.task summary { padding: 11px 0; color: var(--accent); font-weight: 600; font-size: 15px; cursor: pointer; scroll-margin-top: 16px; }
+.task summary:focus { outline: none; }
+.task summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.task-steps { padding: 0 0 14px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.5; }
+.task-steps ol, .task-steps ul { margin: 0; padding-left: 24px; display: flex; flex-direction: column; gap: 6px; }
+.task-steps p { margin: 0; }
+.task-steps table { width: 100%; margin: 8px 0 4px; border-collapse: collapse; font-size: 14px; line-height: 1.4; }
+.task-steps th, .task-steps td { padding: 7px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.task-steps th { font-size: 12.5px; color: var(--muted); }
+.task-example { background: #f6f8fb; border-radius: 8px; padding: 8px 12px; }
+.task-why { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+.task-why .link-btn { font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.login .task { border-top: 1px solid var(--line); margin-bottom: -12px; }
+.login .task-steps { font-size: 14px; }
+
 @media (max-width: 640px) {
   .example { padding: 14px 8px; }
   .example h3, .example p, .example .link-btn { margin-left: 6px; margin-right: 6px; }
@@ -510,7 +531,7 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .story .steps > li { grid-template-columns: minmax(0, 1fr); }
   .story .steps time { font-size: 12.5px; }
   .steps summary { min-height: 44px; display: flex; align-items: center; }
-  .how-to summary { padding: 13px 0; }
+  .how-to summary, .task summary { padding: 13px 0; }
 
   /* the Counts page's two tables */
   .main .stack > .card > .t { table-layout: fixed; font-size: 13.5px; }
