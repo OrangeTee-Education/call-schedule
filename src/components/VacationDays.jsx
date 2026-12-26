@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, short, todayIso } from '../dates.js'
 import { daysOnCall, newlyBlocked } from '../timeOff.js'
@@ -23,7 +23,7 @@ export function PickVacationDays({ data, personId, choices, start, back = false,
     (box.current.querySelector('input:checked') ?? box.current.querySelector('input:enabled'))?.focus({ preventScroll: true })
     box.current.scrollIntoView({ block: 'nearest' })
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     preview(key ? key.split(',') : [])
     return () => preview([])
   }, [key, preview])
