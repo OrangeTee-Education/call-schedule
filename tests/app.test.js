@@ -1613,6 +1613,18 @@ test('the answer to an offer shows on My requests for whoever made it, until Ack
   for (const [today, count] of [['2026-12-30', 1], ['2026-12-31', 0]]) { await itIs(today); const later = await signIn('JG', PHONE); await tab(later, 'My requests'); await isOpen(later); assert.equal(await acks(later).count(), count, today); await openSettled(later); assert.equal(await inHistory(later).locator('.mine-line').count(), 2 - count) }
 })
 
+test('Esc closes a day the instant it opens, even before anything else has happened (#75, #88)', async () => {
+  await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC' }); await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])
+  const sc = await signIn('SC'); await openOffer(sc)
+  await sc.evaluate(() => { // as quick as a key can be: when the pop-up is in the page, and before the browser has drawn it
+    new MutationObserver((_, watch) => {
+      if (!document.querySelector('.day-popup[aria-label="Wednesday, May 19"]')) return
+      watch.disconnect(); window.pressed = true; document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    }).observe(document.body, { childList: true })
+  })
+  await button(sc, 'Show May').click(); await sc.waitForFunction(() => window.pressed); await sc.locator('.day-popup').waitFor({ state: 'detached' })
+})
+
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
   await confirmDays({ '2027-03-01': 'JG', '2027-03-03': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-01'], ['2027-03-03']); await askAs('JG', 'no_call', '2027-03-09')
   // Onto the counts, off the calendar's first five columns. It covers `hidden` before, and not after.
