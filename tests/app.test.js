@@ -2743,21 +2743,21 @@ checkTask('build', async ({ phone, width, steps }) => {
 
 checkTask('change-month', async ({ phone, width, steps }) => {
   await itIs('2027-01-20'); await doAs('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(db, '2027-02-01') })
-  const pc = await signIn('PC', width); const how = steps(pc); const [change, save, everyone] = how.names
+  const pc = await signIn('PC', width); const how = steps(pc); const [change, save, everyone, justSave] = how.names
   await month(pc, 'February 2027'); await how.click(change, 'February'); await pc.locator('.build-bar').waitFor()
   const had = await holds('2027-02-06'); await tap(cell(pc, '2027-02-06').locator('.dn')); await pc.locator('.day-popup .radios label').nth(1).waitFor(); await choose(pc, /^ ?Just /) // the whole package, or just that day
   const other = pc.locator('.day-popup .pick:enabled', { hasNot: pc.locator('b', { hasText: new RegExp(`^${had}$`) }) }).first(); const now = await other.locator('b').first().innerText(); await tap(other); await pc.locator('.day-popup').waitFor({ state: 'detached' })
-  await (phone ? tap(saveButton(pc)) : how.click(save, 'February')); if (phone) how.skip(save) // on a phone it's just Save, as "Build a month" says
+  if (phone) { how.skip(save); await how.click(justSave) } else await how.click(save, 'February') // as the tip says
   await see(pc, `loses Sat Feb 6 to ${now}`); await how.click(everyone); await see(pc, `Emailed ${had}`); assert.equal(await holds('2027-02-06'), now)
   how.done()
 })
 
 checkTask('take-back', async ({ width, steps }) => {
   await onVacation('JG', ['2027-06-07', '2027-06-08', '2027-06-09', '2027-06-10', '2027-06-11'], 'MW')
-  const pc = await signIn('PC', width); const how = steps(pc); const [open, take, putBack] = how.names
+  const pc = await signIn('PC', width); const how = steps(pc); const [open, take, putBack, putThem] = how.names
   await clickDay(pc, '2027-06-11'); await how.click(open); await see(pc, 'which the vacation blocks now'); await pc.getByLabel('Note to JG (optional)').fill('short that Friday')
   await how.click(take, ' Fri Jun 11'); await see(pc, "Took back Fri Jun 11 from JG's vacation."); await see(pc, 'Emailed JG')
-  await tap(button(pc, 'Done')); await clickDay(pc, '2027-06-11'); await how.click(putBack); await see(pc, 'JG will be off Fri Jun 11 again'); await tap(button(pc, 'Put back Fri Jun 11')); await see(pc, 'JG is off then again.')
+  await tap(button(pc, 'Done')); await clickDay(pc, '2027-06-11'); await how.click(putBack); await see(pc, 'JG will be off Fri Jun 11 again'); await how.click(putThem, ' Fri Jun 11'); await see(pc, 'JG is off then again.')
   await doAs('PD', 'take_back_vacation', { p_person: await personOf('JG'), p_days: ['2027-06-10'] }); await refresh(pc); await clickDay(pc, '2027-06-10'); await see(pc, "The chair's decision is final, so only the chair can put it back.")
   how.done()
 })

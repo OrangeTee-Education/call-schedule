@@ -167,6 +167,7 @@ export const SECTIONS = [
         'Click the person to put on it.',
         'Click **Save {February}**, then **Save and show everyone**. Before you do, it lists who loses which days. Each of them gets an email.',
       ],
+      tips: ['On a phone, **Save {February}** is just **Save**.'],
       more: [{ text: "Days that have passed and days from a swap can't be changed." }] },
 
     { id: 'take-back', title: 'Take back or put back a vacation day',
@@ -176,7 +177,7 @@ export const SECTIONS = [
         'Read what else opens up, such as the weekend next to it. Add a note if you want one.',
         'Click **Take back{}**. The button names the day, or how many. It happens right away, and the person gets an email.',
       ],
-      more: [{ text: 'To undo it, click the same day, then **Put back vacation days**. If the chair took the day back, only the chair can put it back.' }],
+      more: [{ text: 'To undo it, click the same day, then **Put back vacation days**, tick the days, and click **Put back{}**. If the chair took the day back, only the chair can put it back.' }],
       why: ['approved', 'who-decides'] },
 
     { id: 'account', title: 'Approve a new account',

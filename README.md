@@ -124,7 +124,7 @@ There is only one calendar in the code. The phone styles say `@media screen and 
 - **Why** links go from a task to the rules behind it. That rule then has **Back to How to** next to it, and the task is still open, by that link or by the menu. Someone who opens Rules from the menu doesn't see that link.
 - **"First time here?"** on the sign-in page is the first task, for someone who can't sign in yet. It shows nothing else from the app.
 - **What stays off:** the screens of other calendar apps, which change without us knowing. The steps for each are on the Settings page (#10).
-- **On a phone** two things look different: the pages are under **Menu**, which the top of the page says, and **Save February** is just **Save**, which "Build a month and save it" says.
+- **On a phone** two things look different: the pages are under **Menu**, which the top of the page says, and **Save February** is just **Save**, which both tasks that use it say.
 
 **My requests (#84, Matt, Dec 25, 2026).** Each request, swap or other change is one line, with its days first, because people look for a day and not for a kind of thing.
 
