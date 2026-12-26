@@ -1,8 +1,9 @@
 // The scheduling rules, checked in the database, which is where they're enforced.
 // Run with: npm run test:rules
 // Each check starts from the 2026 schedule and the 2027 starting one, and undoes everything it did.
-import { after, before, beforeEach, afterEach, describe, test } from 'node:test'
+import { after, before, beforeEach, afterEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
 import { openSendEmail } from './support/send-email.js'
@@ -13,6 +14,7 @@ import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
 import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
+import { myLines, unseenChanges } from '../src/myRequests.js'
 import { daysGivenUp } from '../src/timeOff.js'
 import ICAL from 'ical.js' // a calendar reader that isn't ours, the one Thunderbird uses
 
@@ -2302,5 +2304,330 @@ describe('The history (#8)', () => {
   test('a line written into the log by hand is there for everyone', async () => {
     await h.query("insert into audit_log (table_name, action, new_row) values ('history', 'NOTE', '{\"text\": \"Test entries from before launch were removed.\"}')")
     assert.deepEqual(steps(await cards('JG'), 'About this history'), ['Test entries from before launch were removed.'])
+  })
+
+  // ---------- My requests: what other people did that touches you (#84) ----------
+  describe('My requests: the number, Current and History (#84)', () => {
+    // Everything on someone's page, worked out as the site does (src/myRequests.js), with today as the checks pretend it is.
+    const page = async (who) => {
+      const [mine, past] = [await act(who, 'my_page'), await act(who, 'my_entries', { p_past: true })]; const { entries } = mine
+      const table = (name) => all(`select to_jsonb(x) as r from ${name} x order by created_at desc`).then((l) => l.map(({ r }) => r))
+      const all_ = { ...data, me: { id: pid[who] }, ...mine, requests: await table('requests'), swaps: await table('swaps') }
+      const [{ now }] = await all("select today_local()::text as now")
+      mock.timers.enable({ apis: ['Date'], now: new Date(`${now}T12:00:00`) })
+      try { return { entries, past, number: unseenChanges(entries), data: all_, ...myLines(all_, past) } } finally { mock.timers.reset() }
+    }
+    const words = (s) => s.text + (s.then ? `. ${s.then}` : '') + (s.note ? ` “${s.note}”` : '')
+    const brief = (l) => [dayList(l.days), l.title, ...(l.status ? [`[${l.status}${l.by ? ` ${data.peopleById[l.by].initials}` : ''}]`] : []), ...l.steps.map(words).filter(Boolean), ...l.waiting.map((w) => `(${w.text})`)].join(' | ')
+    const lists = async (who) => { const p = await page(who); return { current: p.current.map(brief), history: p.history.map(brief) } }
+    const number = async (who) => (await page(who)).number
+    const ACK = '(Waiting for you to acknowledge it)', DECIDE = '(Waiting for a scheduler to decide)'
+    const acknowledge = async (who, title) => { const l = (await page(who)).current.find((x) => x.title === title && x.news.length); await act(who, 'acknowledge_entries', { p_ids: l.news.map((n) => n.id) }); return l }
+    const startAgain = () => h.exec('update entries_start set after_id = (select coalesce(max(id), 0) from audit_log)') // the line in the README
+    const fix = async (...sql) => { await new Promise((r) => setTimeout(r, 3)); await h.exec(`begin; ${sql.join('; ')}; commit`) } // in the SQL editor
+    const put = (days, who, source = 'confirmed') => `insert into assignments (day, person_id, source) select x, '${pid[who]}', '${source}' from unnest('{${days}}'::date[]) x`
+    const have = async (days, who) => { await fix(put(days, who)); await startAgain() } // set up for a check, which isn't news
+    const WEEK = ['2027-04-12', '2027-04-13', '2027-04-14', '2027-04-15', '2027-04-16']
+    const PACKAGE = 'Mon Apr 19, Fri Apr 23 – Sun Apr 25, Thu Apr 29'
+
+    // Everyone who heard about what was just done: the line it's on, and the words. Nobody else did. Then it starts again.
+    // Whenever something happened, everyone's page also has to hold together, and use the History page's words.
+    const heard = async ({ same = true, clicks = 1 } = {}) => {
+      const got = {}
+      const history = new Set((await cards('MW')).flatMap((c) => c.steps).flatMap((s) => [s.text, s.full]))
+      for (const who of Object.keys(pid)) {
+        const p = await page(who)
+        for (const l of [...p.current, ...p.history]) assert.doesNotMatch(brief(l), /undefined|null|no longer in the app|you (has|takes|is)\b|yous?'s/, who)
+        const keys = [...p.current, ...p.history].map((l) => l.key); assert.equal(new Set(keys).size, keys.length, `${who}: a line is in both`)
+        for (const x of [...p.data.requests.filter((r) => r.person_id === pid[who]).map((r) => `r:${r.id}`), ...p.data.swaps.filter((s) => [s.from_person, s.to_person].includes(pid[who])).map((s) => `s:${s.id}`)]) assert.ok(keys.includes(x), `${who}: a line is in neither`)
+        for (const l of [...p.current, ...p.history]) {
+          const at = l.steps.map((s) => Date.parse(s.at)); assert.ok(at.length > 0 && at.every((x, i) => x > 0 && (i === 0 || x >= at[i - 1])), `${who}: every step has its time, oldest first`)
+          assert.equal(new Set(l.steps.map((s) => s.id)).size, l.steps.length, `${who}: a step is there twice`)
+          assert.ok(l.news.every((n) => l.steps.some((s) => s.at === n.at)), `${who}: news without its step`)
+        }
+        assert.deepEqual(p.current.flatMap((l) => l.news.map((n) => n.id)).sort(), p.entries.map((e) => e.id).sort(), `${who}: every entry is on one line in Current`)
+        for (const s of p.entries.flatMap((e) => historyCards(e.log, data)).flatMap((c) => c.steps)) if (same && !s.told && !s.quiet) assert.ok(history.has(s.full), `History doesn't say: ${s.full}`)
+        assert.equal(p.number, p.entries.length ? clicks : 0, `${who}: one click counts once`)
+        const news = p.current.filter((l) => l.news.length)
+        if (news.length) got[who] = news.map((l) => [l.title, l.steps.filter((s) => s.text && l.news.some((n) => n.at === s.at)).map(words).join(' / ')].filter(Boolean).join(': '))
+      }
+      await startAgain()
+      return got
+    }
+
+    test('a request: the person who asked hears each decision, and a scheduler hears when theirs is changed', async () => {
+      const jg = await ask('JG', 'call', WEEKEND), sc = await ask('SC', 'call', WEEKEND)
+      assert.deepEqual(await heard(), {}, 'asking is what you do yourself, and it waits on Approvals')
+      await say('PC', jg, true); assert.deepEqual(await heard(), { JG: ['Call request: PC approved it'] })
+      await say('PC', sc, false); assert.deepEqual(await heard(), { SC: ['Call request: PC denied it'] })
+      await act('PD', 'overrule_request', { p_id: jg, p_approve: false })
+      assert.deepEqual(await heard(), { JG: ['Call request: PD overruled PC and denied it'], PC: ["PD overruled you and denied JG's call request"] })
+      await act('PD', 'overrule_request', { p_id: jg, p_approve: true }); assert.deepEqual(await heard(), { JG: ['Call request: PD changed the decision and approved it'] }, 'it was already their decision')
+      await act('JG', 'withdraw_request', { p_id: jg }); assert.deepEqual(await heard(), {})
+      await say('PC', jg, false); assert.deepEqual(await heard(), { JG: ['Call request: PC kept it as it was'] })
+      await fix(`update assignments set person_id = '${pid.TC}', request_id = null where day = '2027-04-24'`)
+      assert.deepEqual(await heard(), { JG: ['Call request: A fix in the database gave Sat Apr 24 to TC'], TC: ['A fix in the database moved Sat Apr 24 from JG to you'] })
+      await act('JG', 'withdraw_request', { p_id: jg }); await startAgain()
+      await say('PC', jg, true); assert.deepEqual(await heard(), { JG: ['Call request: PC released it. Only Mon Apr 19, Fri Apr 23, Sun Apr 25, Thu Apr 29 came off the schedule'] }, 'as History says')
+    })
+
+    test('vacation taken back and put back: the person who is off, and the scheduler whose decision it was', async () => {
+      const tc = await ask('TC', 'vacation', WEEK); await say('PC', tc, true); await startAgain()
+      const click = (who, fn, ...days) => act(who, fn, { p_person: pid.TC, p_days: days })
+      await click('PD', 'take_back_vacation', '2027-04-16'); assert.deepEqual(await lists('TC'), {
+        current: [`Fri Apr 16 | Vacation request | [taken_back PD] | You asked | PC approved it | PD took back Fri Apr 16 | ${ACK}`], history: ['Mon Apr 12 – Thu Apr 15 | Vacation request | [approved PC] | You asked | PC approved it'] }, 'two lines now, each from the start')
+      assert.deepEqual(await heard(), { TC: ['Vacation request: PD took back Fri Apr 16'], PC: ["PD took back Fri Apr 16 from TC's vacation"] })
+      await click('PD', 'put_back_vacation', '2027-04-16'); assert.deepEqual(await heard(), { TC: ['Vacation request: PD put back Fri Apr 16'] }, 'PD had taken it back')
+      await click('PC', 'take_back_vacation', '2027-04-12'); assert.deepEqual(await heard(), { TC: ['Vacation request: PC took back Mon Apr 12'] }, 'PC had approved it')
+      await click('PD', 'put_back_vacation', '2027-04-12'); assert.deepEqual(await heard(), { TC: ['Vacation request: PD put back Mon Apr 12'], PC: ["PD put back Mon Apr 12 of TC's vacation"] }, 'PC had taken it back')
+      await act('TC', 'give_back_day', { p_id: tc, p_day: '2027-04-14' }); const [{ id: part }] = await all("select id from requests where status = 'withdrawal_pending'"); assert.deepEqual(await heard(), {})
+      assert.deepEqual((await lists('TC')).current, [`Wed Apr 14 | Vacation request | You asked | PC approved it | You asked to give back Wed Apr 14 | ${DECIDE}`], 'the rest stays where it was')
+      await say('PD', part, true); assert.deepEqual(await heard(), { TC: ['Vacation request: PD released Wed Apr 14'] })
+      // One click over days from two vacations, one PC approved and one PD did: a line each for TC, and 1 in the number.
+      const other = await ask('TC', 'vacation', ['2027-04-20']); await say('PD', other, true); await startAgain()
+      await click('PD', 'take_back_vacation', '2027-04-13', '2027-04-20')
+      assert.deepEqual(await heard(), { TC: ['Vacation request: PD took back Tue Apr 13', 'Vacation request: PD took back Tue Apr 20'], PC: ["PD took back Tue Apr 13 from TC's vacation"] })
+    })
+
+    test("a scheduler's own request, decided by the other one, is one entry, not two", async () => {
+      const pc = await ask('PC', 'vacation', ['2027-04-12', '2027-04-13']); await say('PD', pc, true); assert.deepEqual(await heard(), { PC: ['Vacation request: PD approved it'] })
+      await act('PD', 'take_back_vacation', { p_person: pid.PC, p_days: ['2027-04-13'] }); assert.deepEqual(await heard(), { PC: ['Vacation request: PD took back Tue Apr 13'] })
+    })
+
+    test("a swap: whoever didn't click hears the answer or the cancelling, and a new offer isn't an entry", async () => {
+      await have('2027-04-20', 'JG'); await have('2027-04-22', 'SC')
+      const trade = () => act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-20'], p_take: ['2027-04-22'] })
+      const no = await trade(); assert.deepEqual(await heard(), {}, 'it waits for an answer, which the menu counts')
+      await act('SC', 'respond_swap', { p_id: no, p_accept: false }); assert.deepEqual(await heard(), { JG: ['Your trade with SC: SC declined it. SC would have taken Tue Apr 20, and you Thu Apr 22'] })
+      await act('JG', 'acknowledge_swap', { p_id: no }); assert.deepEqual(await heard(), {}, 'the old Acknowledge')
+      await act('JG', 'cancel_swap', { p_id: await trade() }); assert.deepEqual(await heard(), { SC: ['Your trade with JG: JG cancelled it. You would have taken Tue Apr 20, and JG Thu Apr 22'] })
+      await act('SC', 'respond_swap', { p_id: await trade(), p_accept: true }); assert.deepEqual(await heard(), { JG: ['Your trade with SC: SC confirmed it. Now SC has Tue Apr 20, and you have Thu Apr 22'] })
+      const asks = await act('SC', 'propose_swap', { p_to: pid.JG, p_give: [], p_take: ['2027-04-22'] }); await act('JG', 'respond_swap', { p_id: asks, p_accept: false }); assert.deepEqual(await heard(), { SC: ['You asked JG for it: JG declined it'] })
+      // A swapped day stays on its old request (#26): JG gets one entry, for the answer, and nobody hears about the request.
+      const id = await ask('JG', 'call', WEEKEND); await say('PC', id, true); const sat = await act('JG', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-24'] }); await startAgain()
+      await act('TC', 'respond_swap', { p_id: sat, p_accept: true }); assert.deepEqual(await heard(), { JG: ['You asked TC to take it: TC confirmed it'] })
+    })
+
+    test('a saved month: both people for each day that moved, whoever approved it, and nobody for the open days', async () => {
+      const jg = await ask('JG', 'call', '2027-02-26'); await say('PD', jg, true); await today('2027-01-15'); await startAgain()
+      const save = async (who, days, fill) => act(who, 'save_month', { p_month: '2027-02-01', p_days: fill ? await fillMonth(h, '2027-02-01', days) : days })
+      await save('PC', { '2027-02-13': pid.TC, '2027-02-27': pid.TC }, true) // SC's day from the holiday sign-up, and JG's approved one
+      const M = 'when saving February'
+      assert.deepEqual((await lists('SC')).current, [`Sat Feb 13 | PC gave your day to TC ${M} | ${ACK}`])
+      assert.deepEqual(await heard(), {
+        SC: [`PC gave your day to TC ${M}`], JG: ['Call request: PC gave Sat Feb 27 to TC when saving February 2027'],
+        TC: [`PC gave you SC's Sat Feb 13 and JG's Sat Feb 27 ${M}`], PD: [`PC gave JG's day to TC ${M}`] }, 'on the request it came from, and PD had approved it')
+      await save('PC', { '2027-02-13': pid.MW }); assert.deepEqual(await heard(), { TC: [`PC gave your day to MW ${M}`], MW: [`PC gave you TC's day ${M}`] }, 'an earlier saved month')
+      await save('PC', { '2027-02-13': pid.TC, '2027-02-27': pid.MW }); assert.deepEqual(await heard(), { MW: [`PC gave your Sat Feb 13 to TC, and gave you TC's Sat Feb 27 ${M}`], TC: [`PC gave your Sat Feb 27 to MW, and gave you MW's Sat Feb 13 ${M}`] }, 'one each way')
+      await save('PC', { '2027-02-13': pid.PC }); assert.deepEqual(await heard(), { TC: [`PC gave your day to PC ${M}`] }, 'PC did it, so PC hears nothing')
+    })
+    test('saving a month with nobody moved: nobody hears anything', async () => {
+      const jg = await ask('JG', 'call', '2027-02-26'); await say('PD', jg, true); await today('2027-01-15'); await startAgain()
+      await act('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(h, '2027-02-01') }); assert.deepEqual(await heard(), {}, 'open days filled in, and days it only confirmed')
+    })
+
+    test('a fix in the SQL editor: everyone whose call, vacation, request or swap it changed', async () => {
+      const off = (days, who) => `insert into unavailable_days (person_id, day, reason) select '${pid[who]}', x, 'vacation' from unnest('{${days}}'::date[]) x`
+      const says = async (sql, want, why, same = true) => { await fix(...[sql].flat()); assert.deepEqual(await heard({ same }), want, why ?? sql) }
+      const NEW = [undefined, false] // the History page has never listed these two: they're only news to the person
+      const S = 'A fix in the database', N = 'No-call request: A fix in the database'
+      await says(put('2027-04-19', 'JG'), { JG: [`${S} put you on Mon Apr 19`] })
+      await says(`update assignments set person_id = '${pid.SC}' where day = '2027-04-19'`, { JG: [`${S} moved Mon Apr 19 from you to SC`], SC: [`${S} moved Mon Apr 19 from JG to you`] })
+      await says("update assignments set day = '2027-04-20' where day = '2027-04-19'", { SC: [`${S} took you off Mon Apr 19. A fix in the database put you on Tue Apr 20`] }, ...NEW)
+      await says("update assignments set source = 'committed' where day = '2027-04-20'", {}, 'nobody has a different day')
+      await says("delete from assignments where day = '2027-04-20'", { SC: [`${S} took you off Tue Apr 20`] })
+      await says(off('2027-06-07,2027-06-08', 'MW'), { MW: [`A fix in the database marked you off Mon Jun 7 – Tue Jun 8`] }, ...NEW)
+      await says("delete from unavailable_days where day = '2027-06-08'", { MW: [`You are no longer off Tue Jun 8. A fix in the database`] })
+      await says(`insert into requests (person_id, type, days, status, approver_role) values ('${pid.MW}', 'no_call', '{2027-06-15}', 'pending', 'call_scheduler')`, { MW: [`${N} added it`] })
+      await says("update requests set days = '{2027-06-16}'", { MW: [`${N} changed its days to Wed Jun 16`] })
+      await says("update requests set note = 'Dentist'", {}, 'only the note')
+      await says("update requests set status = 'approved'", { MW: [`${N} approved it`] })
+      await says('delete from requests', { MW: ['A fix in the database removed your no-call request'] }, 'with the request gone, it has a line of its own')
+      await have('2027-04-22', 'JG'); const swap = await act('JG', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-22'] })
+      await fix(`delete from swaps where id = '${swap}'`); assert.deepEqual(Object.keys(await heard()).sort(), ['JG', 'TC'], 'both people of a swap')
+      await says([put('2027-04-27', 'PD'), "delete from assignments where day = '2027-04-22'"], { PD: [`${S} put you on Tue Apr 27`], JG: [`${S} took you off Thu Apr 22`] }, 'two people in one go')
+      // A day of a request taken away goes on the request, though the words are about the schedule.
+      const id = await ask('JG', 'call', '2027-04-28'); await say('PC', id, true); await startAgain(); await says("delete from assignments where day = '2027-04-28'", { JG: ['Call request: A fix in the database took you off Wed Apr 28'] })
+    })
+
+    test("what isn't an entry: loads, blocked weekends, settings, holidays, reminders, accounts, roles and drafts", async () => {
+      // A load or a fix? The database decides who hears, and src/history.js what History calls it. They have to agree.
+      const year = (from, n) => `insert into assignments (day, person_id, source) select '${from}'::date + g, '${pid.TC}', 'confirmed' from generate_series(0, ${n - 1}) g`
+      for (const [sql, load] of [
+        [[year('2029-01-01', 365)], true], [[year('2030-01-01', 364)], false],
+        [[put('2028-07-04,2028-07-05', 'TC', 'committed')], true], [[put('2028-08-01', 'TC', 'committed'), put('2028-08-02', 'TC')], false],
+        [[put('2028-09-01', 'TC', 'committed'), "delete from assignments where day = '2028-07-04'"], false],
+        [["update assignments set source = 'committed' where day = '2028-08-02'"], true], // nobody's day changed, so nothing to say
+      ]) {
+        await fix(...sql)
+        const [{ after_id }] = await all('select after_id from entries_start')
+        const fixes = historyCards((await act('MW', 'history')).filter((e) => e.id > after_id), data).filter((c) => c.title === 'A change to the schedule')
+        assert.equal((await act('TC', 'my_entries')).length > 0, !load, sql.join('; ')); assert.equal(fixes.length > 0, !load, sql.join('; ')); await startAgain()
+      }
+      const nothing = async (what) => assert.deepEqual(await heard(), {}, what)
+      await fix("update settings set request_deadline_day = 12 where year = 2027", "update holidays set name = 'Fall Day' where observed_date = '2027-10-11'"); await nothing('settings and holidays')
+      await fix(`insert into user_roles select '${pid.JG}', 'call_scheduler' where not exists (select 1 from user_roles where person_id = '${pid.JG}' and role = 'call_scheduler')`); await nothing('roles')
+      await act('JG', 'update_my_notifications', { p_notify: { swaps: false } }); await today('2027-01-10'); await fix('select send_reminders()'); await nothing('email settings and reminders')
+      await act('PC', 'save_draft', { p_month: '2027-03-01', p_days: { '2027-03-02': pid.TC } }); await nothing('a draft')
+      // PC approves vacation Mon May 10 and Fri May 14, which blocks both weekends, and PD takes back the Friday, which opens one.
+      const id = await ask('TC', 'vacation', ['2027-05-10', '2027-05-14']); await say('PC', id, true); await startAgain()
+      await act('PD', 'take_back_vacation', { p_person: pid.TC, p_days: ['2027-05-14'] }); assert.deepEqual((await heard()).TC, ['Vacation request: PD took back Fri May 14'], 'nothing about the weekend')
+      await fix("delete from unavailable_days where reason = 'blackout'"); await nothing('blocked weekends')
+    })
+
+    test('what each line in Current is waiting for: an answer, a scheduler, or you to acknowledge it', async () => {
+      await have('2027-03-24,2027-05-15', 'TC'); await have('2027-04-24', 'SC')
+      await act('TC', 'propose_swap', { p_to: pid.SC, p_give: ['2027-03-24'] }); await act('JG', 'propose_swap', { p_to: pid.SC, p_take: ['2027-04-24'], p_give: [] })
+      await act('SC', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-24'], p_take: ['2027-05-15'] }); await ask('SC', 'vacation', ['2027-07-12', '2027-07-13'])
+      assert.deepEqual((await lists('SC')).current, [
+        'Wed Mar 24 | TC asks you to take it | TC asked | (Waiting for you to answer)',
+        'Sat Apr 24 | JG asks you for it | JG asked | (Waiting for you to answer)',
+        'Sat Apr 24, Sat May 15 | Your trade with TC | You offered it. TC takes Sat Apr 24. You take Sat May 15 | (Waiting for TC to answer)',
+        `Mon Jul 12 – Tue Jul 13 | Vacation request | You asked | ${DECIDE}`])
+      assert.deepEqual((await lists('TC')).current, [
+        'Wed Mar 24 | You asked SC to take it | You asked | (Waiting for SC to answer)',
+        'Sat Apr 24, Sat May 15 | SC offers you a trade | SC offered it. You take Sat Apr 24. SC takes Sat May 15 | (Waiting for you to answer)'])
+      // JG asks to withdraw a call before acknowledging its approval: both, and it leaves when neither is left.
+      const id = await ask('JG', 'call', '2027-06-08'); await say('PC', id, true); await act('JG', 'withdraw_request', { p_id: id })
+      const june = async () => { const l = await lists('JG'); return [l.current.find((x) => /Jun 8/.test(x)), l.history.find((x) => /Jun 8/.test(x))] }
+      assert.deepEqual(await june(), [`Tue Jun 8 | Call request | You asked | PC approved it | You asked to withdraw it | ${DECIDE} | ${ACK}`, undefined])
+      await acknowledge('JG', 'Call request'); assert.deepEqual(await june(), [`Tue Jun 8 | Call request | You asked | PC approved it | You asked to withdraw it | You acknowledged it | ${DECIDE}`, undefined])
+      await say('PC', id, true); assert.deepEqual(await june(), [`Tue Jun 8 | Call request | [withdrawn] | You asked | PC approved it | You asked to withdraw it | You acknowledged it | PC released it | ${ACK}`, undefined])
+      await acknowledge('JG', 'Call request'); assert.deepEqual(await june(), [undefined, 'Tue Jun 8 | Call request | [withdrawn] | You asked | PC approved it | You asked to withdraw it | You acknowledged it | PC released it | You acknowledged it'])
+      for (const who of ['JG', 'SC', 'TC']) for (const l of (await page(who)).current) assert.ok(l.waiting.length > 0 && l.waiting.every((w) => /^Waiting for /.test(w.text)), who)
+      await heard({ clicks: 0 })
+    })
+
+    test('Current or History: settled when it is acknowledged, answered, cancelled or deleted, and a line comes back when something changes', async () => {
+      const so = 'You asked | PC denied it | You acknowledged it', then = `${so} | PD overruled PC and approved it` // the trail so far
+      const where = async (who) => { const l = await lists(who); return [l.current.length, l.history.length] }
+      const id = await ask('SC', 'call', WEEKEND); assert.deepEqual(await where('SC'), [1, 0]); await say('PC', id, false)
+      await act('SC', 'mark_entries_seen', { p_ids: (await page('SC')).entries.map((e) => e.id) }); assert.deepEqual([await where('SC'), await number('SC')], [[1, 0], 0], "seeing it isn't enough")
+      await acknowledge('SC', 'Call request'); assert.deepEqual((await lists('SC')), { current: [], history: [`${PACKAGE} | Call request | [denied PC] | ${so}`] })
+      await act('PD', 'overrule_request', { p_id: id, p_approve: true }); assert.deepEqual([await lists('SC'), await number('SC')], [{ current: [`${PACKAGE} | Call request | [approved PD] | ${then} | ${ACK}`], history: [] }, 1], 'back again')
+      await acknowledge('SC', 'Call request'); assert.deepEqual((await lists('SC')).history, [`${PACKAGE} | Call request | [approved PD] | ${then} | You acknowledged it`], 'settled, though the days are still ahead')
+      await act('SC', 'withdraw_request', { p_id: id }); assert.deepEqual((await lists('SC')).current, [`${PACKAGE} | Call request | ${then} | You acknowledged it | You asked to withdraw it | ${DECIDE}`]); await say('PC', id, false); await acknowledge('SC', 'Call request')
+      const gone = await ask('SC', 'no_call', '2027-03-09'); await act('SC', 'withdraw_request', { p_id: gone }); assert.deepEqual((await lists('SC')).history.at(-1), 'Tue Mar 9 | No-call request | [withdrawn] | You asked | You took the request back')
+      // A swap: settled for SC on answering, and for JG on Acknowledge. Cancelled: at once for JG, on Acknowledge for SC.
+      await have('2027-03-16', 'JG'); const offer = () => act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-03-16'] })
+      await act('SC', 'respond_swap', { p_id: await offer(), p_accept: false }); const no = 'Tue Mar 16 | You asked SC to take it | [declined] | You asked | SC declined it'
+      assert.ok((await lists('SC')).history.includes('Tue Mar 16 | JG asked you to take it | [declined] | JG asked | You declined it')); assert.deepEqual(await lists('JG'), { current: [`${no} | ${ACK}`], history: [] })
+      await acknowledge('JG', 'You asked SC to take it'); assert.deepEqual(await lists('JG'), { current: [], history: [`${no} | You acknowledged it`] })
+      assert.ok((await lists('SC')).history.includes('Tue Mar 16 | JG asked you to take it | [declined] | JG asked | You declined it | JG acknowledged it'), 'both people see it'); assert.equal(await number('SC'), 0, "and it isn't news")
+      await act('JG', 'cancel_swap', { p_id: await offer() }); assert.equal((await lists('JG')).history.at(-1), 'Tue Mar 16 | You asked SC to take it | [cancelled] | You asked | You cancelled it'); assert.equal((await lists('SC')).current.length, 1)
+      await have('2027-03-17', 'JG'); await have('2027-03-18', 'SC'); await act('SC', 'respond_swap', { p_id: await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-03-17'], p_take: ['2027-03-18'] }), p_accept: true })
+      assert.ok((await lists('SC')).history.includes('Wed Mar 17 – Thu Mar 18 | Your trade with JG | [confirmed] | JG offered it | You confirmed it. Now you have Wed Mar 17, and JG has Thu Mar 18'), 'a trade says who has which day')
+      // A change with no request behind it, for the two people it touched.
+      await fix(`update assignments set person_id = '${pid.TC}' where day = '2027-03-16'`); const words = 'Tue Mar 16 | A fix in the database moved Tue Mar 16 from JG to you'
+      assert.deepEqual(await lists('TC'), { current: [`${words} | ${ACK}`], history: [] }); await acknowledge('TC', words.slice(13)); assert.deepEqual(await lists('TC'), { current: [], history: [`${words} | You acknowledged it`] })
+    })
+
+    test('the whole trail: every step of a request and a swap with its time, for everyone it belongs to and nobody else', async () => {
+      const trail = async (who, of) => { const p = await page(who); return [...p.current, ...p.history].find((l) => l.key === of)?.steps.map(words) }
+      const jg = await ask('JG', 'call', WEEKEND, 'Family in town'); await say('PC', jg, true, 'Enjoy'); await acknowledge('JG', 'Call request')
+      const s = await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-24'], p_note: 'Dentist' }); await act('SC', 'respond_swap', { p_id: s, p_accept: true })
+      const swap = ['You asked “Dentist”', 'SC confirmed it']; assert.deepEqual(await trail('JG', `s:${s}`), swap)
+      const [{ n }] = await all('select count(*)::int as n from audit_log'); await acknowledge('JG', 'You asked SC to take it')
+      assert.deepEqual(await trail('JG', `s:${s}`), [...swap, 'You acknowledged it']); assert.deepEqual(await trail('SC', `s:${s}`), ['JG asked “Dentist”', 'You confirmed it', 'JG acknowledged it'], 'both people see it')
+      assert.deepEqual([await number('SC'), (await page('SC')).current.length, await all('select count(*)::int as n from audit_log')], [0, 0, [{ n }]], "not news to SC, and not in the log")
+      assert.deepEqual(await trail('JG', `r:${jg}`), ['You asked “Family in town”', 'PC approved it “Enjoy”', 'You acknowledged it', 'SC confirmed your swap. Now SC has Sat Apr 24'], 'the request says where its day went')
+      for (const who of ['MW', 'PC', 'TC']) { const p = await act(who, 'my_page'); assert.deepEqual([p.log, p.acknowledged], [[], []], who) }
+      assert.doesNotMatch(JSON.stringify(await act('SC', 'my_page')), /Family in town|Enjoy/, "SC is in the swap, not the request")
+      // The steps are the ones on the History page, at the same times.
+      const history = (await cards('MW')).find((c) => c.key === jg).steps.map((x) => x.at); assert.ok((await page('JG')).history.find((l) => l.key === `r:${jg}`).steps.every((x) => x.text === 'You acknowledged it' || history.includes(x.at)))
+      // The Acknowledge from before this (#75) kept its time on the swap.
+      await have('2027-04-20', 'JG'); const old = await act('JG', 'propose_swap', { p_to: pid.TC, p_give: ['2027-04-20'] }); await act('TC', 'respond_swap', { p_id: old, p_accept: false }); await act('JG', 'acknowledge_swap', { p_id: old }); await startAgain()
+      assert.deepEqual([await trail('JG', `s:${old}`), await trail('TC', `s:${old}`)], [['You asked', 'TC declined it', 'You acknowledged it'], ['JG asked', 'You declined it', 'JG acknowledged it']])
+    })
+
+    test('days that became a request of their own keep the trail from before, and not what happened to the rest', async () => {
+      const id = await ask('TC', 'vacation', WEEK); await say('PC', id, true); await acknowledge('TC', 'Vacation request')
+      await act('PD', 'take_back_vacation', { p_person: pid.TC, p_days: ['2027-04-16'] }); await acknowledge('TC', 'Vacation request')
+      const start = 'Vacation request | [approved PC] | You asked | PC approved it | You acknowledged it', taken = 'You asked | PC approved it | You acknowledged it | PD took back Fri Apr 16 | You acknowledged it'
+      assert.deepEqual((await lists('TC')).history, [`Fri Apr 16 | Vacation request | [taken_back PD] | ${taken}`, `Mon Apr 12 – Thu Apr 15 | ${start}`])
+      await act('TC', 'give_back_day', { p_id: id, p_day: '2027-04-13' }); const { current, history } = await lists('TC')
+      assert.deepEqual(current, [`Tue Apr 13 | Vacation request | You asked | PC approved it | You acknowledged it | You asked to give back Tue Apr 13 | ${DECIDE}`], "not Friday's")
+      assert.equal(history[1], `Mon Apr 12, Wed Apr 14 – Thu Apr 15 | ${start}`); await heard()
+    })
+
+    test('the day after its last day everything is settled, and what ran out of time says so; not the day itself', async () => {
+      await have('2027-04-20', 'JG'); await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-20'] }); const id = await ask('SC', 'call', '2027-04-21'); await ask('MW', 'no_call', '2027-04-22')
+      await say('PC', id, true); await fix(put('2027-04-19,2027-04-22', 'TC')); const kept = await ask('PD', 'no_call', '2027-04-26'); await say('PC', kept, true); await startAgain(); await act('PD', 'withdraw_request', { p_id: kept })
+      const id2 = await ask('SC', 'no_call', '2027-04-22'); await say('PC', id2, false); await fix("delete from assignments where day in ('2027-04-19', '2027-04-22')")
+      const state = async (who) => { const l = await lists(who); return [l.current.length, l.history.length, await number(who)] }
+      for (const [d, want] of [['2027-04-19', { JG: [1, 0, 0], SC: [2, 1, 1], MW: [1, 0, 0], TC: [1, 0, 1] }], ['2027-04-20', { JG: [1, 0, 0], SC: [2, 1, 1] }], ['2027-04-21', { JG: [0, 1, 0], SC: [1, 2, 1] }], ['2027-04-22', { SC: [1, 2, 1], MW: [1, 0, 0], TC: [1, 0, 1] }], ['2027-04-23', { SC: [0, 3, 0], MW: [0, 1, 0], TC: [0, 1, 0] }]]) {
+        await today(d); for (const [who, w] of Object.entries(want)) assert.deepEqual(await state(who), w, `${who} on ${d}`)
+      }
+      assert.deepEqual((await lists('JG')).history, ['Tue Apr 20 | You asked SC to take it | [unanswered] | You asked']); assert.ok((await lists('SC')).history.includes('Tue Apr 20 | JG asked you to take it | [unanswered] | JG asked'))
+      assert.deepEqual((await lists('MW')).history, ['Thu Apr 22 | No-call request | [undecided] | You asked']); assert.match((await lists('TC')).history[0], /^Mon Apr 19, Thu Apr 22 \| .*took you off Mon Apr 19, Thu Apr 22$/, 'never acknowledged')
+      await today('2027-04-27'); assert.deepEqual((await lists('PD')).history, ['Mon Apr 26 | No-call request | [undecided] | You asked | PC approved it | You asked to withdraw it'], 'nobody decided this one either')
+      // What's past is past: a fix to a day that has gone by is no news, and only on record.
+      await startAgain(); await fix(put('2027-04-05', 'PC')); assert.deepEqual(await state('PC'), [0, 1, 0])
+    })
+
+    test('both lists go by date, by a line\'s first day, and then by who asked first', async () => {
+      await ask('JG', 'no_call', '2027-02-17'); await ask('JG', 'no_call', '2027-02-10'); await ask('JG', 'call', WEEKEND); await have('2027-04-19', 'JG'); await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-19'] }); await ask('JG', 'vacation', ['2027-04-20', '2027-06-01'])
+      const days = (l) => l.map((x) => x.split(' | ').slice(0, 2).join(' | '))
+      const byDate = ['Wed Feb 10 | No-call request', 'Wed Feb 17 | No-call request', `${PACKAGE} | Call request`, 'Mon Apr 19 | You asked SC to take it', 'Tue Apr 20, Tue Jun 1 | Vacation request']
+      assert.deepEqual(days((await lists('JG')).current), byDate)
+      await today('2027-06-02'); const [a, b, c, d, e] = byDate; assert.deepEqual(days((await lists('JG')).history), [e, c, d, b, a], 'latest first, and still who asked first on Apr 19')
+    })
+
+    test('one Acknowledge covers all the news on its line, and not what came after the page loaded', async () => {
+      const mw = await ask('MW', 'no_call', '2027-03-09'); await say('PC', mw, true); await act('PD', 'overrule_request', { p_id: mw, p_approve: false })
+      assert.deepEqual([(await lists('MW')).current, await number('MW')], [[`Tue Mar 9 | No-call request | [denied PD] | You asked | PC approved it | PD overruled PC and denied it | ${ACK}`], 2], 'one line, both steps, and two clicks')
+      const loaded = (await page('MW')).current[0].news.map((n) => n.id); await act('PD', 'overrule_request', { p_id: mw, p_approve: true }) // 30 seconds after the page loaded
+      await act('MW', 'acknowledge_entries', { p_ids: loaded }); assert.deepEqual([(await lists('MW')).current, await number('MW')], [[`Tue Mar 9 | No-call request | [approved PD] | You asked | PC approved it | PD overruled PC and denied it | PD changed the decision and approved it | You acknowledged it | ${ACK}`], 1])
+      await act('MW', 'acknowledge_entries', { p_ids: loaded }) // the other device had them on the screen still
+      const [last] = (await page('MW')).entries; await refused(act('SC', 'acknowledge_entries', { p_ids: [last.id] }), /isn't open any more/); assert.equal(await number('MW'), 1)
+      await acknowledge('MW', 'No-call request'); assert.equal((await lists('MW')).current.length, 0); assert.deepEqual((await lists('PC')).current.length, 1, "PC's own is still there")
+      await today('2027-03-10'); const pc = (await all(`select min(id)::int as id from audit_log where table_name = 'requests'`))[0].id; await refused(act('PC', 'acknowledge_entries', { p_ids: [pc] }), /isn't open any more/)
+    })
+
+    test("only the entries the page showed are marked: one that came after it loaded stays unseen, and someone else's are left alone", async () => {
+      const [a, b] = [await ask('SC', 'call', WEEKEND), await ask('SC', 'no_call', '2027-03-09')]; await say('PC', a, false)
+      const shown = (await page('SC')).entries.map((e) => e.id); await say('PC', b, false)
+      const mark = (who, ids) => act(who, 'mark_entries_seen', { p_ids: ids })
+      await mark('JG', shown); assert.equal(await number('SC'), 2); await mark('SC', shown); await mark('SC', shown) // two devices
+      const now = await page('SC'); assert.deepEqual([now.number, now.entries.map((e) => e.seen), now.current.length], [1, [false, true], 2], 'seen ones stay in Current')
+      await mark('SC', [1, 999999]); await mark('SC', []); assert.deepEqual((await all('select count(*)::int as n from entries_seen')), [{ n: 1 }])
+    })
+
+    test('everyone starts at zero: when the file is applied, when someone joins, and when it is set again at launch', async () => {
+      for (const who of Object.keys(pid)) assert.equal(await number(who), 0, who)
+      // Applied over a log with things in it, as it will be on the live project.
+      const jg = await ask('JG', 'call', WEEKEND); await say('PC', jg, true); assert.equal(await number('JG'), 1)
+      await h.exec('drop table entries_seen, entries_start; drop function my_page, my_entries, mark_entries_seen, acknowledge_entries')
+      await h.exec(readFileSync(new URL('../supabase/migrations/20261225000001_my_requests_number.sql', import.meta.url), 'utf8'))
+      assert.deepEqual([await number('JG'), await lists('JG')], [0, { current: [], history: [`${PACKAGE} | Call request | [approved PC] | You asked | PC approved it`] }], 'what was decided before is settled, with its steps')
+      await say('PC', await ask('JG', 'no_call', '2027-03-09'), false); assert.equal(await number('JG'), 1); await startAgain(); assert.equal(await number('JG'), 0)
+      // Someone new: zero, then their first change counts, even if they've never opened the page.
+      const { rows: [rb] } = await h.query("insert into auth.users (email, raw_user_meta_data) values ('rb@test', '{\"initials\":\"RB\",\"full_name\":\"Robin B\"}') returning id"); uid.RB = rb.id
+      await act('PC', 'decide_account', { p_id: (await all("select id from account_requests where initials = 'RB'"))[0].id, p_approve: true })
+      pid.RB = (await all("select id from people where initials = 'RB'"))[0].id; data.peopleById[pid.RB] = { id: pid.RB, initials: 'RB' }
+      assert.deepEqual([await number('RB'), await lists('RB')], [0, { current: [], history: [] }]); await say('PC', await ask('RB', 'call', '2027-04-20'), true); assert.equal(await number('RB'), 1)
+    })
+
+    test('nobody can read the tables, looking adds nothing to the log, and no note, email address or waiting account gets in', async () => {
+      const id = await ask('TC', 'vacation', ['2027-04-12', '2027-04-13'], 'Family trip'); await say('PD', id, true, 'Enjoy'); await act('PC', 'take_back_vacation', { p_person: pid.TC, p_days: ['2027-04-12'], p_note: 'Short that week' })
+      await have('2027-04-20', 'JG'); const swap = await act('JG', 'propose_swap', { p_to: pid.SC, p_give: ['2027-04-20'], p_note: 'Dentist' }); await act('SC', 'respond_swap', { p_id: swap, p_accept: false })
+      await h.exec('update entries_start set after_id = 0'); const [{ n }] = await all('select count(*)::int as n from audit_log')
+      for (const who of Object.keys(pid)) for (const p_past of [false, true]) {
+        const got = JSON.stringify(await act(who, 'my_entries', { p_past })); assert.doesNotMatch(got, /@|notify|Family trip|Enjoy|Short that week|Dentist|_note|"note"/, who)
+        await act(who, 'mark_entries_seen', { p_ids: JSON.parse(got).map((e) => e.id) })
+      }
+      const [first] = await act('TC', 'my_entries'); await act('TC', 'acknowledge_entries', { p_ids: [first.id] }); assert.deepEqual(await all('select count(*)::int as n from audit_log'), [{ n }])
+      for (const table of ['entries_seen', 'entries_start']) {
+        assert.deepEqual(await all('select tgname from pg_trigger where tgrelid = $1::regclass and not tgisinternal', [table]), [], 'no log trigger, ever')
+        for (const role of ['anon', 'authenticated', 'service_role']) for (const sql of [`select * from ${table}`, `delete from ${table}`]) {
+          await h.exec('begin'); await h.query("select set_config('request.jwt.claim.sub', $1, true)", [uid.MW]); await h.exec(`set local role ${role}`)
+          await refused(h.query(sql), /permission denied/); await h.exec('rollback')
+        }
+      }
+      const { rows: [xx] } = await h.query("insert into auth.users (email, raw_user_meta_data) values ('xx@test', '{\"initials\":\"XX\"}') returning id"); uid.XX = xx.id
+      for (const [fn, args] of [['my_page'], ['my_entries'], ['mark_entries_seen', { p_ids: [first.id] }], ['acknowledge_entries', { p_ids: [first.id] }]]) {
+        await refused(act('XX', fn, args), /not linked/); await refused(act(null, fn, args), /permission denied/)
+      }
+    })
   })
 })

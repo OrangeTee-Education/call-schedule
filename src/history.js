@@ -4,11 +4,13 @@
 // A card is { key, kind, title, days, start, steps, others, ... }. A step is { id, at, text, note, days, full, person }:
 //   text    what it says on the card: "PC approved it"
 //   full    what it says in a day's trail, where the card's title isn't there: "PC approved JG's call request"
+//   told    what it says on My requests to someone it happened to, where that isn't `full` (src/myRequests.js, #84)
+//   line    what it says on My requests under the swap it's about, and `then` who takes what: "SC declined it"
 //   people  for a load or a saved month: who got which of its days, { day: person id }
-import { dayList, long, monthName, printedAt, sentAt, short } from './dates.js'
+import { dayList, long, monthName, printedAt, sentAt, short, todayIso } from './dates.js'
 
 const KIND = { call: 'call', no_call: 'no call', vacation: 'vacation' }
-const ADJ = { call: 'call', no_call: 'no-call', vacation: 'vacation' } // "MW's no-call request"
+export const ADJ = { call: 'call', no_call: 'no-call', vacation: 'vacation' } // "MW's no-call request"
 const ROLE = { admin: 'an admin', call_scheduler: 'the call scheduler', vacation_scheduler: 'the vacation scheduler' }
 const DATABASE = 'A fix in the database' // done in the SQL editor, so the log has no person
 
@@ -23,9 +25,14 @@ const ordinal = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : { 1: 'st', 2
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 const same = (a, b) => a.length === b.length && a.every((d) => b.includes(d))
 
-// Every card in `entries` (what public.history returned), in the order people asked.
-export function historyCards(entries, data) {
-  const ini = (id) => data.peopleById[id]?.initials ?? 'Someone no longer in the app'
+// Every card in `entries` (what public.history returned), in the order people asked. `you` is only for My requests: the
+// person it's talking to, so "PC approved JG's call request" says "PC approved your call request" to JG (#84).
+export function historyCards(entries, data, you = null) {
+  const isYou = (id) => you !== null && id === you
+  const ini = (id) => (isYou(id) ? 'you' : data.peopleById[id]?.initials ?? 'Someone no longer in the app')
+  const whose = (id) => (isYou(id) ? 'your' : `${ini(id)}'s`)
+  const has = (id) => `${ini(id)} ${isYou(id) ? 'have' : 'has'}`
+  const takes = (id) => `${ini(id)} ${isYou(id) ? 'take' : 'takes'}`
   const cards = new Map()
   const card = (key, make) => {
     if (!cards.has(key)) cards.set(key, { key, days: [], steps: [], others: [], ...make() })
@@ -55,18 +62,25 @@ export function historyCards(entries, data) {
     const of = (table) => all.filter((e) => e.table === table)
     const assigned = of('assignments')
     const decided = new Set(of('requests').filter((e) => e.action !== 'INSERT').map((e) => e.part))
+    const asked = new Set(of('requests').map((e) => e.part))
     const merged = {} // several parts of one vacation, taken back in one click, are one step
 
-    for (const e of of('requests')) request(e, assigned, merged)
+    for (const e of of('requests')) request(e, assigned, merged, of('requests'))
     for (const e of of('swaps')) swap(e)
-    schedule(all, assigned, of('month_saves')[0], of('swaps').length > 0)
+    // Days a request put on the schedule, or took off it, are part of that request's step. A day that moved isn't.
+    schedule(all, assigned.filter((e) => e.action === 'UPDATE' || !asked.has(e.request)), of('month_saves')[0], of('swaps').length > 0)
 
-    // Time off that ended because of a call, not because the request itself changed.
+    // Time off that ended because of a call, not because the request itself changed. My requests also hears about time off
+    // a fix put there.
     for (const e of of('unavailable_days')) {
-      const c = cards.get(parts[e.request]?.key)
+      if (e.action === 'INSERT') {
+        if (!asked.has(e.request)) add(card(`off:${e.id}`, () => ({ kind: 'schedule', title: 'A change to time off' })), e, { text: `${DATABASE} marked ${ini(e.was)} off ${dayList(e.days)}`, days: e.days })
+        continue
+      }
+      const c = cards.get(parts[e.request]?.key) ?? (you && card(`off:${e.id}`, () => ({ kind: 'schedule', title: 'A change to time off' })))
       if (!c || decided.has(e.request)) continue
       const why = !e.by ? `. ${DATABASE}` : of('swaps').length ? ', because of a call taken in a swap' : ', because a call then was approved'
-      add(c, e, { text: `${ini(e.was)} is no longer off ${dayList(e.days)}${why}`, days: e.days })
+      add(c, e, { text: `${ini(e.was)} ${isYou(e.was) ? 'are' : 'is'} no longer off ${dayList(e.days)}${why}`, days: e.days })
     }
     // A swap leaves the request behind a day; giving it to someone else any other way doesn't.
     for (const e of assigned) for (const d of e.days) cameFrom[d] = e.action === 'INSERT' || (e.action === 'UPDATE' && of('swaps').length) ? e.request : null
@@ -74,32 +88,37 @@ export function historyCards(entries, data) {
   }
 
   // One change to a request. `r` is how it is now.
-  function request(e, assigned, merged) {
+  function request(e, assigned, merged, all) {
     const r = e.new ?? e.old
     const was = e.old
     const who = ini(r.person_id)
     const by = e.by ? ini(e.by) : DATABASE
-    if (e.action === 'INSERT' && r.status !== 'pending') { // some of its days, now a request of their own
+    // Someone's request that only changed because some of its days became a request of their own.
+    const split = all.some((x) => x.action !== e.action && x.action !== 'DELETE' && (x.new ?? x.old).person_id === r.person_id)
+    const fixed = !e.by && !split && Boolean(data.peopleById[r.person_id])
+    if (e.action === 'INSERT' && r.status !== 'pending' && !fixed) { // some of its days, now a request of their own
       parts[e.part] = { key: e.key, status: r.status, days: r.days }
       return
     }
     const c = card(e.key, () => ({ kind: r.type, person: r.person_id, title: `${who} asked for ${KIND[r.type]}`, days: r.days, status: r.status }))
-    const theirs = `${who}'s ${ADJ[r.type]} request`
+    const theirs = `${whose(r.person_id)} ${ADJ[r.type]} request`
     parts[e.part] = { key: e.key, status: r.status, days: r.days }
     if (e.part === e.key) Object.assign(c, { status: r.status, decidedBy: r.decided_by })
+    if (e.action === 'INSERT' && fixed) return add(c, e, { text: `${by} added it`, full: `${by} added ${theirs}`, note: r.note, days: r.days })
     if (e.action === 'INSERT') return add(c, e, { text: `${who} asked`, full: `${who} asked for ${KIND[r.type]}`, note: r.note, days: r.days })
     if (e.action === 'DELETE') {
       if (e.part === e.key) Object.assign(c, { status: 'removed', ended: e.at })
       return add(c, e, { text: `${by} removed it`, full: `${by} removed ${theirs}`, days: r.days })
     }
-    if (was.status === r.status) return // only its days changed, because some became a request of their own
-
     const list = dayList(r.days)
+    if (was.status === r.status) { // only its days changed: a fix, or some became a request of their own
+      return fixed && !same(was.days, r.days) ? add(c, e, { text: `${by} changed its days to ${list}`, full: `${by} changed the days of ${theirs} to ${list}`, days: r.days }) : undefined
+    }
     const whole = same(r.days, c.days)
     const note = was.decided_at !== r.decided_at ? r.decision_note : r.status === 'taken_back' ? r.taken_back_note : null
     // The days that really came off the schedule. A day on a finished schedule, or one swapped away, stays.
     const off = r.type === 'call' ? assigned.filter((a) => a.action === 'DELETE' && a.request === e.part).flatMap((a) => a.days) : r.days
-    const cameOff = same(off, r.days) ? '' : off.length ? `. Only ${dayList(off)} came off the schedule` : '. No days came off the schedule'
+    const cameOff = e.ended || same(off, r.days) ? '' : off.length ? `. Only ${dayList(off)} came off the schedule` : '. No days came off the schedule'
     const step = (text, full) => {
       const s = merged[`${e.key} ${was.status} ${r.status}`]
       if (s) { // the next part of the same vacation
@@ -125,9 +144,9 @@ export function historyCards(entries, data) {
     }
     if (change === 'withdrawal_pending withdrawn') {
       if (whole) c.ended = e.at
-      return step(`${by} released ${whole ? 'it' : list}${cameOff}`, `${by} released ${who}'s ${KIND[r.type]}${cameOff}`)
+      return step(`${by} released ${whole ? 'it' : list}${cameOff}`, `${by} released ${whose(r.person_id)} ${KIND[r.type]}${cameOff}`)
     }
-    if (change === 'withdrawal_pending approved') return step(`${by} kept ${whole ? 'it' : list} as it was`, `${by} kept ${who}'s ${KIND[r.type]} as it was`)
+    if (change === 'withdrawal_pending approved') return step(`${by} kept ${whole ? 'it' : list} as it was`, `${by} kept ${whose(r.person_id)} ${KIND[r.type]} as it was`)
     if (change === 'approved denied' || change === 'denied approved') { // overruled, or someone changing their own decision
       const now = r.status === 'approved' ? 'approved' : 'denied'
       if (now === 'denied') c.ended = e.at
@@ -136,8 +155,8 @@ export function historyCards(entries, data) {
       return step(`${over} ${now} it${now === 'denied' ? cameOff : ''}`, `${over} ${now} ${theirs}${now === 'denied' ? cameOff : ''}`)
     }
     if (r.status === 'taken_back' || was.status === 'taken_back') {
-      const verb = r.status === 'taken_back' ? 'took back' : 'put back'
-      const word = (days) => ({ text: `${by} ${verb} ${days}`, full: `${by} ${verb} ${days} of ${who}'s vacation` })
+      const [verb, from] = r.status === 'taken_back' ? ['took back', 'from'] : ['put back', 'of']
+      const word = (days) => ({ text: `${by} ${verb} ${days}`, full: `${by} ${verb} ${days} ${from} ${whose(r.person_id)} vacation` })
       const s = step(word(list).text, word(list).full)
       if (!s.word) { s.word = word; s.days = r.days; merged[`${e.key} ${was.status} ${r.status}`] = s }
       return s
@@ -152,17 +171,18 @@ export function historyCards(entries, data) {
     const [from, to] = [ini(s.from_person), ini(s.to_person)]
     const by = e.by ? ini(e.by) : DATABASE
     const trade = s.give_days.length > 0 && s.take_days.length > 0
-    const has = [s.give_days.length && `${to} has ${dayList(s.give_days)}`, s.take_days.length && `${from} has ${dayList(s.take_days)}`].filter(Boolean).join(', and ')
+    const would = s.give_days.length ? `${to} would have taken ${dayList(s.give_days)}${trade ? `, and ${from} ${dayList(s.take_days)}` : ''}` : `${from} would have taken ${dayList(s.take_days)}`
+    const now = [s.give_days.length && `${has(s.to_person)} ${dayList(s.give_days)}`, s.take_days.length && `${has(s.from_person)} ${dayList(s.take_days)}`].filter(Boolean).join(', and ')
     swapCards[e.key] ??= [...new Set(days.map((d) => parts[cameFrom[d]]?.key).filter((k) => k && cards.has(k)))]
     const on = swapCards[e.key].length ? swapCards[e.key].map((k) => cards.get(k))
       : [card(`swap:${e.key}`, () => ({ kind: 'swap', people: [s.from_person, s.to_person], title: `${from} offered ${to} a ${trade ? 'trade' : 'swap'}`, days }))]
     const put = (step) => { for (const c of on) { c.swaps = true; add(c, e, { days, ...step }); if (c.kind === 'swap') c.status = s.status } }
     if (e.action === 'INSERT') {
-      put({ note: s.note, text: trade ? `${from} offered ${to} a trade: ${to} takes ${dayList(s.give_days)}, and ${from} takes ${dayList(s.take_days)}`
+      put({ note: s.note, line: trade ? `${from} offered it` : `${from} asked`, then: would, text: trade ? `${from} offered ${to} a trade: ${takes(s.to_person)} ${dayList(s.give_days)}, and ${takes(s.from_person)} ${dayList(s.take_days)}`
         : s.give_days.length ? `${from} asked ${to} to take ${dayList(s.give_days)}` : `${from} asked ${to} for ${dayList(s.take_days)}` })
     } else if (e.action === 'DELETE') put({ text: `${by} removed the swap between ${from} and ${to}` })
     else if (e.old.status !== s.status) {
-      put({ text: { confirmed: `${by} confirmed ${from}'s ${trade ? 'trade' : 'swap'}. Now ${has}`, declined: `${by} declined ${from}'s ${trade ? 'trade' : 'swap'}`,
+      put({ line: `${by} ${s.status} it`, then: s.status === 'confirmed' ? `Now ${now}` : would, text: { confirmed: `${by} confirmed ${whose(s.from_person)} ${trade ? 'trade' : 'swap'}. Now ${now}`, declined: `${by} declined ${whose(s.from_person)} ${trade ? 'trade' : 'swap'}`,
         cancelled: `${by} cancelled the offer to ${to}` }[s.status] ?? `${by} changed the swap to ${s.status}` })
     }
   }
@@ -171,13 +191,19 @@ export function historyCards(entries, data) {
   // load, or a fix in the SQL editor.
   function schedule(all, assigned, save, swapped) {
     const by = all[0].by ? ini(all[0].by) : DATABASE
-    if (!save && (swapped || all.some((e) => e.table === 'requests'))) return
-    if (!save && assigned.length === 0) return
+    if (!save && (swapped || assigned.length === 0)) return
     const people = Object.fromEntries(assigned.flatMap((e) => e.days.map((d) => [d, e.now])))
     const days = Object.keys(people).sort()
     const added = assigned.filter((e) => e.action === 'INSERT')
     const moved = assigned.filter((e) => e.action === 'UPDATE')
     const movedText = (list) => list.map((e) => `${dayList(e.days)} went from ${ini(e.was)} to ${ini(e.now)}`).join('. ')
+    // To one of the people it happened to: "gave your day to TC". It names the days only if they went different ways.
+    const handedOver = (list) => {
+      const day = (x) => (list.length > 1 ? dayList(x.days) : x.days.length > 1 ? 'days' : 'day')
+      const yours = list.filter((x) => isYou(x.now)).map((x) => `${whose(x.was)} ${day(x)}`)
+      const rest = list.filter((x) => !isYou(x.now)).map((x) => `gave ${whose(x.was)} ${day(x)} to ${ini(x.now)}`)
+      return [...rest, yours.length && `gave you ${yours.join(' and ')}`].filter(Boolean).join(', and ')
+    }
     const e = save ?? assigned[0]
     const month = (key) => card(`month:${key}`, () => ({ kind: 'schedule', title: `${monthOf(key)} schedule`, month: key }))
 
@@ -188,16 +214,17 @@ export function historyCards(entries, data) {
       c.days = [...new Set([...c.days, ...days])].sort()
       const went = save.moved.length ? `${filled ? '. ' : ': '}${save.moved.map((x) => `${short(x.day)} went from ${x.from} to ${x.to}`).join(', ')}` : ''
       add(c, e, { text: `${by} saved it${filled ? `: ${plural(filled, 'open day')} filled in` : ''}${went}${filled || went ? '' : ', with nobody changed'}`,
+        told: `${by} ${handedOver(moved)} when saving ${monthOf(key).split(' ')[0]}`,
         days, people, dayText: (d) => `${by} saved ${monthOf(key)}, with ${ini(people[d])} on this day` })
-    } else if (all[0].by && assigned.every((x) => x.action !== 'DELETE' && x.source === 'confirmed')) { // the old Enter schedule page (before #32)
+    } else if (!you && all[0].by && assigned.every((x) => x.action !== 'DELETE' && x.source === 'confirmed')) { // the old Enter schedule page (before #32)
       const key = e.middle.slice(0, 7) // the month it was for: most of its days
       const c = month(key)
       c.days = [...new Set([...c.days, ...days])].sort()
       const n = added[0]?.total ?? 0
       add(c, e, { text: `${by} entered it${n ? `: ${plural(n, 'day')} filled in` : ''}${moved.length ? `. ${movedText(moved)}` : ''}`,
         days, people, dayText: (d) => `${by} entered ${monthOf(key)}, with ${ini(people[d])} on this day` })
-    } else if (!all[0].by && added.length && added.length === assigned.length && added.every((x) => !x.request)
-        && (added[0].source === 'confirmed' ? added[0].total >= 365 : added.every((x) => x.source === 'committed'))) { // a year, or the holiday sign-up
+    } else if (!you && !all[0].by && added.length && added.length === assigned.length && added.every((x) => !x.request)
+        && (added[0].source === 'confirmed' ? added[0].total >= 365 : added.every((x) => x.source === 'committed'))) { // a year, or the holiday sign-up (mirrored by public.my_entries)
       const year = days[0].slice(0, 4)
       const signUp = added[0].source === 'committed'
       const name = signUp ? `${year} holiday sign-up` : `${year} schedule`
@@ -302,3 +329,7 @@ export function byPerson(people, data) {
   for (const [d, id] of Object.entries(people)) (lists[data.peopleById[id]?.initials ?? '?'] ??= []).push(d)
   return Object.entries(lists).sort(([a], [b]) => a.localeCompare(b)).map(([who, days]) => ({ who, days: dayList(days) }))
 }
+
+// An offer nobody answered, or a request nobody decided, before its last day passed (#84). Everything else is as it stands.
+export const endedAs = (status, days) => (!days.length || days.at(-1) >= todayIso() ? status
+  : { proposed: 'unanswered', pending: 'undecided', withdrawal_pending: 'undecided' }[status] ?? status)

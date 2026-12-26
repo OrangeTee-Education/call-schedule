@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { supabase } from './supabase.js'
+import { rpc, supabase } from './supabase.js'
 import Login from './components/Login.jsx'
 import EmailLink, { readEmailLink } from './components/EmailLink.jsx'
 import CalendarPage from './components/CalendarPage.jsx'
@@ -12,6 +12,8 @@ import Settings from './components/Settings.jsx'
 import PhoneMenu from './components/PhoneMenu.jsx'
 import { pad, todayIso } from './dates.js'
 import { firstAsked, isWaiting } from './timeOff.js'
+import { stillOpen } from './swaps.js'
+import { unseenChanges } from './myRequests.js'
 import { usePhone } from './phone.js'
 import { AccountStatus, SetPassword } from './components/AccountStatus.jsx'
 
@@ -30,7 +32,7 @@ async function fetchAll() {
   })
   const myId = await q(supabase.rpc('my_person_id'))
   if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts, notes] = await Promise.all([
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts, notes, mine] = await Promise.all([
     // Not email or notify: those are private (#6), and come from contact_details below.
     q(supabase.from('people').select('id, initials, full_name, auth_user_id, active_from, active_to, created_at').order('initials')),
     q(supabase.from('user_roles').select('*')),
@@ -40,13 +42,14 @@ async function fetchAll() {
     q(supabase.from('unavailable_days').select('*')),
     // Not the notes: those are for the person and the schedulers (#8), and come from visible_notes below.
     q(supabase.from('requests').select('id, person_id, type, days, status, approver_role, created_at, decided_by, decided_at, taken_back_by, taken_back_at, put_back_by').order('created_at', { ascending: false })),
-    q(supabase.from('swaps').select('id, from_person, to_person, give_days, take_days, status, created_at, responded_at, acknowledged_at').order('created_at', { ascending: false })),
+    q(supabase.from('swaps').select('id, from_person, to_person, give_days, take_days, status, created_at, responded_at').order('created_at', { ascending: false })),
     q(supabase.from('counts').select('*')),
     q(supabase.from('account_requests').select('*').eq('status', 'pending').order('created_at')), // empty unless a scheduler
     q(supabase.from('month_drafts').select('*')), // only your own: a month you're building (#32)
     q(supabase.from('month_saves').select('*').order('saved_at')),
     q(supabase.rpc('contact_details')), // your own email and settings (the schedulers get everyone's)
     q(supabase.rpc('visible_notes')),
+    q(supabase.rpc('my_page')), // what other people did that touches you, and every step on your requests and swaps (#84)
   ])
   for (const r of requests) Object.assign(r, notes.requests[r.id])
   for (const s of swaps) Object.assign(s, notes.swaps[s.id])
@@ -69,8 +72,13 @@ async function fetchAll() {
     accountRequests,
     drafts: Object.fromEntries(drafts.map((d) => [d.month.slice(0, 7), d])),
     monthSaves,
+    ...mine, // entries, log and acknowledged, for My requests
   }
 }
+
+// The same data, with these entries seen (#84).
+const withSeen = (data, ids) => ({ ...data, entries: data.entries?.map((e) => (ids.has(e.id) ? { ...e, seen: true } : e)) })
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 // The app's copy of your drafts (#32), with this month's days in it. No days, no draft, as in the database.
 function withDraft(drafts, ym, days) {
@@ -84,6 +92,7 @@ export default function App() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('calendar')
+  const [visit, setVisit] = useState(0) // clicking My requests while it's open is a new visit to it (#84)
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
   const [historyMonth, setHistoryMonth] = useState(null) // the month a day's pop-up opened History on ('2027-04'); null follows the calendar
   const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
@@ -121,6 +130,18 @@ export default function App() {
     setData((d) => d && { ...d, drafts: withDraft(d.drafts, ym, days) })
     return () => { k.until = loads.current.started }
   }, [])
+  // Entries this page has marked as seen (#84), so a load that began before that can't bring the number back. If marking
+  // fails, the number stays, and leaving the page tries again.
+  const seen = useRef(new Set())
+  const markSeen = useCallback((ids) => {
+    const mine = seen.current
+    const left = ids.filter((id) => !mine.has(id))
+    if (left.length === 0) return
+    rpc('mark_entries_seen', { p_ids: left }).then(() => {
+      for (const id of left) mine.add(id)
+      if (mine === seen.current) setData((d) => d && withSeen(d, mine)) // still the same person
+    }, () => {})
+  }, [])
   const load = useCallback(async () => {
     const n = ++loads.current.started
     const fresh = await fetchAll()
@@ -130,7 +151,7 @@ export default function App() {
       if (n > k.until) delete kept.current[ym]
       else fresh.drafts = withDraft(fresh.drafts, ym, k.days)
     }
-    setData(fresh)
+    setData(withSeen(fresh, seen.current))
     setError('')
   }, [])
 
@@ -147,6 +168,7 @@ export default function App() {
   useEffect(() => {
     loads.current.shown = loads.current.started + 1 // ignore anything still loading for whoever was signed in before
     kept.current = {}
+    seen.current = new Set()
     setData(null)
     setMonth(null)
     setBuilding(false)
@@ -202,8 +224,11 @@ export default function App() {
     return data.requests.filter((r) => isWaiting(r) && canDecide(r, data)).length
       + data.accountRequests.length
   }, [data])
-  // Swaps someone offered you, waiting for your answer (#29). One whose days have passed still needs you to decline it.
-  const swapsCount = data?.me ? data.swaps.filter((s) => s.to_person === data.me.id && s.status === 'proposed').length : 0
+  // On My requests: swaps someone offered you, waiting for your answer (#29), and entries you haven't seen (#84).
+  const swapsCount = data?.me ? data.swaps.filter((s) => s.to_person === data.me.id && stillOpen(s)).length : 0
+  const newCount = data?.me ? unseenChanges(data.entries) : 0
+  const mineCount = swapsCount + newCount
+  const mineWords = [swapsCount && `${plural(swapsCount, 'swap')} waiting for your answer`, newCount && plural(newCount, 'new change')].filter(Boolean).join(', ')
 
   // Drop the one-time link from the address bar, so a refresh or bookmark doesn't bring it back.
   function closeEmailLink() {
@@ -244,13 +269,11 @@ export default function App() {
     <nav aria-label="Main" className="nav">
       {tabs.map(([key, label]) => (
         <button key={key} className={'nav-link' + (tab === key ? ' active' : '')}
-          aria-current={tab === key ? 'page' : undefined} onClick={() => { setHistoryMonth(null); setTab(key) }}>
+          aria-current={tab === key ? 'page' : undefined} onClick={() => { setHistoryMonth(null); setVisit((v) => v + 1); setTab(key) }}>
           {label}
           {key === 'approvals' && approvalsCount > 0 && <span className="badge">{approvalsCount}</span>}
-          {key === 'mine' && swapsCount > 0 && (
-            <span className="badge" title={`${swapsCount} swap${swapsCount > 1 ? 's' : ''} waiting for your answer`}>
-              {swapsCount}<span className="sr"> swap{swapsCount > 1 ? 's' : ''} waiting for your answer</span>
-            </span>
+          {key === 'mine' && mineCount > 0 && (
+            <span className="badge" title={mineWords}><span aria-hidden="true">{mineCount}</span><span className="sr"> {mineWords}</span></span>
           )}
         </button>
       ))}
@@ -268,7 +291,7 @@ export default function App() {
     <div>
       <header className="topbar">
         {phone
-          ? <>{brand}<PhoneMenu waiting={approvalsCount + swapsCount}>{nav}{whoami}</PhoneMenu></>
+          ? <>{brand}<PhoneMenu count={approvalsCount + mineCount}>{nav}{whoami}</PhoneMenu></>
           : <><div className="topbar-left">{brand}{nav}</div>{whoami}</>}
       </header>
       <main className="main">
@@ -276,7 +299,8 @@ export default function App() {
           isScheduler={isScheduler} building={isScheduler && building} setBuilding={setBuilding} keepDraft={keepDraft} focus={focus} focusDone={() => setFocus(null)} openRequest={openRequest}
           openHistory={(m) => { setHistoryMonth(m); setTab('history') }} />}
         {tab === 'counts' && <CountsPage data={data} year={month?.y ?? Number(todayIso().slice(0, 4))} />}
-        {tab === 'mine' && <MyRequests data={data} reload={reload} openSwap={openSwap} />}
+        {tab === 'mine' && <MyRequests key={visit} data={data} reload={reload} openSwap={openSwap} markSeen={markSeen}
+          openHistory={() => { setHistoryMonth(null); setTab('history') }} />}
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'history' && <HistoryPage key={historyMonth} data={data} isScheduler={isScheduler}
           month={historyMonth ?? (month ? `${month.y}-${pad(month.m + 1)}` : todayIso().slice(0, 7))} />}

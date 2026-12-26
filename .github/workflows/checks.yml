@@ -53,7 +53,7 @@ jobs:
   app:
     name: app in ${{ matrix.browser }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35 # Firefox can need over 20, depending on GitHub's machine. This only stops a run that's stuck
     strategy:
       fail-fast: false # one browser failing doesn't stop the others, so each shows its own result
       matrix:

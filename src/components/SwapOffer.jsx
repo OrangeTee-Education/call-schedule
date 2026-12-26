@@ -3,7 +3,7 @@ import { rpc } from '../supabase.js'
 import { dayList, monthName, sentAt, todayIso } from '../dates.js'
 import { daysOff, daysOffText } from '../timeOff.js'
 import { postCallAfter, postCallText } from '../postCall.js'
-import { SWAP_NAMES, movesOf, swapDays, swapKind } from '../swaps.js'
+import { SWAP_NAMES, movesOf, stillOpen, swapDays, swapKind } from '../swaps.js'
 
 // A swap offer opened on the calendar (#75), from My requests or a swap email: who takes what, what to know first, and
 // Confirm and Decline for the person it was offered to. Everyone else sees who it's waiting for, or how it ended.
@@ -79,7 +79,7 @@ export default function SwapOffer({ swap: s, data, day, run, busy, preview, show
           <button className="btn" disabled={busy} onClick={() => answer(false)}>Decline</button>
         </div>
       )}
-      {waiting && !mineToAnswer && <p className="small">Waiting for {to} to confirm or decline.{s.from_person === me && ' To take it back, cancel it on My requests.'}</p>}
+      {waiting && !mineToAnswer && <p className="small">Waiting for {to} to confirm or decline.{s.from_person === me && stillOpen(s) && ' To take it back, cancel it on My requests.'}</p>}
     </section>
   )
 }

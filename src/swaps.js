@@ -17,6 +17,10 @@ export function swapMoves(data, { from, to, give, take }) {
 // Every day in an offer, both ways, first day first. `s` is a row of public.swaps.
 export const swapDays = (s) => [...s.give_days, ...s.take_days].sort()
 
+// An offer still waiting for an answer. Once its last day has passed it's off both people's My requests, and out of the
+// number in the menu (#84). A link to it still opens it, and it can still be declined there.
+export const stillOpen = (s) => s.status === 'proposed' && swapDays(s).at(-1) >= todayIso()
+
 // The same as swapMoves, for a saved offer.
 export const movesOf = (data, s) => swapMoves(data, { from: s.from_person, to: s.to_person, give: s.give_days, take: s.take_days })
 
