@@ -3,20 +3,24 @@
 --
 -- 1. my_entries() works out your entries from the log. The functions that approve, swap and save don't change.
 -- 2. entries_seen keeps which ones you were shown, and which you acknowledged, so it's the same on every device.
--- 3. entries_start is where entries begin: the last line of the log when this file is applied, so everyone starts at zero.
+-- 3. my_page() is what the site asks for: your entries, and every step on each of your requests and swaps, with when you
+--    acknowledged it. In a swap, both people see who acknowledged it (Matt, Dec 26, 2026).
+-- 4. entries_start is where entries begin: the last line of the log when this file is applied, so everyone starts at zero.
 --
 -- It only adds things, and the website as it was uses none of them, so it can go live any time before the site is
 -- published. The new site asks for the entries each time it loads, so this has to come first.
 
 -- ---------- What you've seen ----------
 -- Closed, like calendar_links: no website role can read it, and everything goes through the functions below. A row per
--- person and entry. `entry` is the entry's id: the first line in the log of what was done.
+-- person and entry. `entry` is the entry's id: the first line in the log of what was done. `line` is the request or swap it
+-- was on when it was acknowledged, as my_entries gives it.
 -- NEVER give it the audit trigger: every visit to My requests would add a line to the log.
 create table public.entries_seen (
   person_id uuid not null references public.people (id) on delete cascade,
   entry bigint not null,
   shown_at timestamptz not null default now(),
   acknowledged_at timestamptz,
+  line text,
   primary key (person_id, entry)
 );
 
@@ -46,7 +50,7 @@ revoke all on public.entries_seen, public.entries_start from anon, authenticated
 --   log   the lines of the log that touch you, the way history() gives them, so src/history.js words them for both. No notes.
 --
 -- `p_past` gives the settled ones instead, acknowledged or past, for the History list on My requests. Only those with a
--- line to themselves: a request or a swap says itself how it ended.
+-- line to themselves, with when you acknowledged them: a request's or a swap's steps come from my_page().
 --
 -- Who gets one:
 --   A request: the person who asked. Also the scheduler whose decision was changed, in the same cases as the emails.
@@ -149,7 +153,7 @@ begin
       select min(id) as id, entry, line, at, by, coalesce(max(last), max((select max(x) from unnest(days) x))::date) as last,
              jsonb_agg(jsonb_build_object('id', id, 'at', at, 'by', by, 'table', table_name, 'action', action) || more order by id) as log
         from placed group by entry, line, at, by)
-  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'click', e.entry, 'line', e.line, 'at', e.at, 'by', e.by, 'seen', s.entry is not null,
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'click', e.entry, 'line', e.line, 'at', e.at, 'by', e.by, 'seen', s.entry is not null, 'acknowledged', s.acknowledged_at,
                               'log', e.log || coalesce(m.log, '[]')) order by e.at desc, e.id desc), '[]')
     into v
     from entries e left join public.entries_seen s on s.person_id = me and s.entry = e.id
@@ -173,21 +177,53 @@ language sql security definer set search_path = '' as $$
   on conflict (person_id, entry) do nothing
 $$;
 
--- One click on Acknowledge: every entry its line showed. It changes nothing else, and nobody is told.
+-- One click on Acknowledge: every entry its line showed. It changes nothing else, and nobody is told. In a swap the other
+-- person can see it on the swap's line, but it isn't news to them.
 create function public.acknowledge_entries(p_ids bigint[]) returns void
 language plpgsql security definer set search_path = '' as $$
 declare me uuid := public.my_person_id();
 begin
-  insert into public.entries_seen (person_id, entry, acknowledged_at)
-  select me, (e ->> 'id')::bigint, now() from jsonb_array_elements(public.my_entries()) e where (e ->> 'id')::bigint = any (p_ids)
-  on conflict (person_id, entry) do update set acknowledged_at = now();
+  insert into public.entries_seen (person_id, entry, acknowledged_at, line)
+  select me, (e ->> 'id')::bigint, now(), e ->> 'line' from jsonb_array_elements(public.my_entries()) e where (e ->> 'id')::bigint = any (p_ids)
+  on conflict (person_id, entry) do update set acknowledged_at = now(), line = excluded.line;
   -- Nothing left to acknowledge is fine when another device just did it.
   if not found and not exists (select 1 from public.entries_seen where person_id = me and entry = any (p_ids) and acknowledged_at is not null) then
     raise exception 'That isn''t open any more.';
   end if;
 end $$;
 
+-- ---------- What the page shows ----------
+-- { entries, log, acknowledged }, all as they were at the same moment, so a line never has news on it without its step.
+--   entries       my_entries(): the number, and what's new
+--   log           the lines of history() about your requests and swaps, oldest first, all the way back. History decides who
+--                 may see which note, so yours are in here. src/myRequests.js puts each one on its line
+--   acknowledged  [{ line, at, by }]: each time you acknowledged one, and in a swap, each time the other person did. The
+--                 Acknowledge button from before this (#75) kept its time on the swap, for whoever offered it
+create function public.my_page() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  with
+    me as (select public.my_person_id()::text as id),
+    log as (select (e ->> 'id')::bigint as id, e, e ->> 'at' as at, e ->> 'by' as by, e ->> 'table' as t from jsonb_array_elements(public.history()) e),
+    mine as (
+      select l.* from log l, me
+       where case t
+         when 'requests' then me.id = coalesce(e #>> '{new,person_id}', e #>> '{old,person_id}')
+         when 'swaps' then me.id in (coalesce(e #>> '{new,from_person}', e #>> '{old,from_person}'), coalesce(e #>> '{new,to_person}', e #>> '{old,to_person}'))
+         when 'assignments' then me.id in (e ->> 'was', e ->> 'now') and e ->> 'request' in (select r.id::text from public.requests r where r.person_id::text = me.id)
+         when 'unavailable_days' then me.id = e ->> 'was' and e ->> 'request' is not null end)
+  select jsonb_build_object(
+    'entries', public.my_entries(),
+    'log', (select coalesce(jsonb_agg(l.e order by l.id), '[]') from log l
+             where l.id in (select id from mine)
+                or l.t = 'month_saves' and exists (select 1 from mine m where m.at = l.at and m.by is not distinct from l.by)), -- which month was saved
+    'acknowledged', (select coalesce(jsonb_agg(distinct jsonb_build_object('line', a.line, 'at', a.at, 'by', a.by)), '[]')
+                       from (select line, acknowledged_at as at, person_id as by from public.entries_seen
+                             union all select 's:' || id, acknowledged_at, from_person from public.swaps) a, me
+                      where a.at is not null and a.line is not null
+                        and (a.by::text = me.id or a.line in (select 's:' || w.id from public.swaps w where me.id in (w.from_person::text, w.to_person::text)))))
+$$;
+
 -- ---------- Access ----------
-revoke execute on function public.my_entries(boolean), public.mark_entries_seen(bigint[]), public.acknowledge_entries(bigint[])
+revoke execute on function public.my_page(), public.my_entries(boolean), public.mark_entries_seen(bigint[]), public.acknowledge_entries(bigint[])
   from public, anon, authenticated, service_role;
-grant execute on function public.my_entries(boolean), public.mark_entries_seen(bigint[]), public.acknowledge_entries(bigint[]) to authenticated;
+grant execute on function public.my_page(), public.my_entries(boolean), public.mark_entries_seen(bigint[]), public.acknowledge_entries(bigint[]) to authenticated;

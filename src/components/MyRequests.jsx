@@ -23,10 +23,14 @@ function Line({ line: l, by, isNew, busy, onAcknowledge, extra = {}, children })
           <span id={`${id}-title`}>{l.title}</span>
           {l.status && <span className={`status ${l.status} ${l.request?.type ?? ''}`}>{STATUS[l.status]}{by && ` by ${by}`}</span>}
         </div>
-        {l.steps.map((s) => (
-          <p key={s.id}>{s.text}{s.at && <>{s.text && ', '}<time dateTime={s.at}>{stepAt(s.at)}</time></>}{s.then && `. ${s.then}.`}{s.note && `${s.then ? '' : '.'} “${s.note}”`}</p>
-        ))}
-        {l.note && <p>“{l.note}”</p>}
+        <ol className="line-steps">
+          {l.steps.map((s) => (
+            <li key={s.id}>
+              {s.text && <span>{s.text}<span className="comma">, </span></span>}<time dateTime={s.at}>{stepAt(s.at)}</time>
+              {(s.then || s.note) && <>{' '}<span className="more">{s.then && `${s.then}.`}{s.then && s.note && ' '}{s.note && `“${s.note}”`}</span></>}
+            </li>
+          ))}
+        </ol>
         {extra.notes}
         {l.waiting.map((w) => <span key={w.text} className={`status waiting-for ${w.you ? 'you' : 'them'}`}>{w.text}</span>)}
         <div className="btn-row">

@@ -237,7 +237,7 @@ test('a swap onto a vacation day: both are warned, and only that day comes off',
   await mw.selectOption('.swap-box select', { label: 'JG (off)' }); await see(mw, 'JG is on vacation Thu Jul 8')
   await button(mw, 'Ask JG to take it').click(); await see(mw, 'Asked JG to take Thu Jul 8.')
   await refresh(jg); await openOffer(jg); await see(jg, "You're on vacation Thu Jul 8. If you confirm, you're on call Thu Jul 8 and no longer off then. The rest of your time off stays.")
-  await answerOffer(jg, 'Give up Thu Jul 8 and confirm'); await tab(jg, 'My requests'); await see(jg, "You took call Thu Jul 8")
+  await answerOffer(jg, 'Give up Thu Jul 8 and confirm'); await tab(jg, 'My requests'); await see(jg, "You are no longer off Thu Jul 8, because of a call taken in a swap")
   await month(jg, 'July 2027')
   assert.match(await day(jg, 'Jul 8').innerText(), /JG/); assert.doesNotMatch(await day(jg, 'Jul 8').innerText(), /vacation/)
   assert.match(await day(jg, 'Jul 7').innerText(), /JG vacation\s*\(approved\)/)
@@ -421,7 +421,7 @@ test("after a swap, the old person's call tag is gone from that day and stays on
   await button(sc, 'Close').click(); await day(sc, 'Mar 5').click(); await see(sc, 'Friday, Mar 5'); assert.match(await sc.innerText('.day-popup'), /Requests:\s*JG call/)
   await day(pd, 'Mar 6').click(); await see(pd, 'Approved by PC')
   await day(jg, 'Mar 6').click(); await see(jg, 'TC has Sat Mar 6 now.')
-  await tab(jg, 'My requests'); await see(jg, 'Mon Mar 1, Fri Mar 5 – Sun Mar 7, Thu Mar 11'); await see(jg, 'TC has Sat Mar 6 now.')
+  await tab(jg, 'My requests'); await see(jg, 'Mon Mar 1, Fri Mar 5 – Sun Mar 7, Thu Mar 11'); await see(jg, 'TC confirmed your swap. Now TC has Sat Mar 6')
 })
 
 test('a weekend day shows what each kind of request covers, and those are the days it saves (#37)', async () => {
@@ -1602,7 +1602,7 @@ test('the answer to an offer shows on My requests for whoever made it, until Ack
   const reply = async (id, yes) => { await db.exec('begin'); await callAs(db, await userOf('SC'), 'respond_swap', { p_id: id, p_accept: yes }); await db.exec('commit') }
   await reply(await offerAs('JG', 'SC', ['2026-12-28'], ['2026-12-30']), false); const yes = await offerAs('JG', 'SC', ['2027-01-05']); await reply(yes, true)
   const jg = await signIn('JG', PHONE); await jg.locator('.menu-btn .badge', { hasText: '2 to look at' }).waitFor(); await tab(jg, 'My requests') // both answers are news (#84)
-  const no = line(jg, /SC declined it, .+ [AP]M\. SC would have taken Mon Dec 28, and you Wed Dec 30\./), took = line(jg, /SC confirmed it, .+ [AP]M\. Now SC has Tue Jan 5\./); const acks = (page) => button(page, 'Acknowledge')
+  const no = line(jg, /SC declined it, .+ [AP]M SC would have taken Mon Dec 28, and you Wed Dec 30\./), took = line(jg, /Tue Jan 5.*SC confirmed it, .+ [AP]M/); const acks = (page) => button(page, 'Acknowledge')
   await no.waitFor(); await took.waitFor(); assert.equal(await button(jg, 'Cancel').count(), 0); assert.equal(await sideways(jg), 0); assert.deepEqual(await short(jg, '.main'), []); await tour(jg, 'answers on My requests')
   await tap(took.getByRole('button', { name: /^Show / })); await see(jg, 'SC confirmed this swap'); await tap(button(jg, 'Close')); await tab(jg, 'My requests')
   await tap(took.getByRole('button', { name: 'Acknowledge' })); await took.waitFor({ state: 'detached' }); assert.equal(await acks(jg).count(), 1, 'the other one stays')
@@ -2358,7 +2358,7 @@ const mineSays = async (page) => { await openMenu(page); return plain(await myRe
 const mineIs = async (page, says) => { await openMenu(page); await myRequestsTab(page).filter({ hasText: says }).waitFor() } // it catches up a moment later
 const menuSays = async (page, n) => { await page.locator('.menu-btn .badge', { hasText: new RegExp(`^${n} to look at$`) }).waitFor() }
 // A minute later, on a page that's open: it asks for everything again, as it does once a minute.
-const aMinuteLater = async (page, then = () => page.waitForResponse(/rpc\/my_entries/)) => {
+const aMinuteLater = async (page, then = () => page.waitForResponse(/rpc\/my_page/)) => {
   const next = new Date(await page.evaluate(() => Date.now()) + 61_000); await page.clock.setFixedTime(next)
   const loaded = then(); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await loaded
 }
@@ -2398,9 +2398,9 @@ test('My requests as in the plan: every line starts with its days and says who i
     assert.deepEqual(timeless(await said(inCurrent(jg))).map((t) => t.replace(/New /, '')), [
       'Wed Mar 24 TC asks you to take it TC asked Waiting for you to answer Show on calendar',
       'Sun Mar 28 You asked PD to take it You asked Waiting for PD to answer Show on calendar Cancel',
-      'Sat Apr 24, Sat May 15 Your trade with SC Declined SC declined it. SC would have taken Sat Apr 24, and you Sat May 15. Waiting for you to acknowledge it Acknowledge Show on calendar',
-      'Tue May 11 Call request Approved by PC PC approved it Waiting for you to acknowledge it Acknowledge Ask to withdraw',
-      'Fri Jun 4 – Sun Jun 6, Thu Jun 10 Call request Denied by PC PC denied it. “TC asked first” Waiting for you to acknowledge it Acknowledge',
+      'Sat Apr 24, Sat May 15 Your trade with SC Declined You offered it SC declined it SC would have taken Sat Apr 24, and you Sat May 15. Waiting for you to acknowledge it Acknowledge Show on calendar',
+      'Tue May 11 Call request Approved by PC You asked PC approved it Waiting for you to acknowledge it Acknowledge Ask to withdraw',
+      'Fri Jun 4 – Sun Jun 6, Thu Jun 10 Call request Denied by PC You asked PC denied it “TC asked first” Waiting for you to acknowledge it Acknowledge',
       'Mon Jul 12 – Fri Jul 16 Vacation request You asked Waiting for a scheduler to decide Delete request'])
     await tour(jg, `my requests ${width} current`)
     for (const [text, color] of [['Waiting for you to answer', 'rgb(122, 62, 0)'], ['Waiting for PD to answer', 'rgb(138, 28, 18)']]) assert.equal(await jg.getByText(text).evaluate((e) => getComputedStyle(e).color), color)
@@ -2408,13 +2408,32 @@ test('My requests as in the plan: every line starts with its days and says who i
     if (width === 1360) assert.ok(days.right <= words.left && days.top <= words.top + 1, 'days on the left'); else assert.ok(days.bottom <= words.top && days.left === words.left, 'days above the rest')
     // History starts closed, and a click, a tap or the keyboard opens and closes it.
     assert.equal(await fold(jg).getAttribute('aria-expanded'), 'false'); assert.equal(await inHistory(jg).locator('.mine-line').count(), 0); await openSettled(jg)
-    assert.deepEqual(timeless(await said(inHistory(jg))), ['Tue Feb 23 PC gave your day to TC when saving February', 'Fri Feb 19 Vacation request Withdrawn', 'Wed Feb 17 TC asked you to take it Never answered', 'Tue Feb 9 No-call request Approved by PC'], 'latest first, each thing once')
+    assert.deepEqual(timeless(await said(inHistory(jg))), ['Tue Feb 23 PC gave your day to TC when saving February', 'Fri Feb 19 Vacation request Withdrawn You asked You took the request back', 'Wed Feb 17 TC asked you to take it Never answered TC asked', 'Tue Feb 9 No-call request Approved by PC You asked PC approved it You acknowledged it'], 'latest first, each thing once, with every step')
     assert.equal(await sideways(jg), 0); if (width <= PHONE) assert.deepEqual(await short(jg, '.main'), []); await jg.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await tour(jg, `my requests ${width} history`)
     await tap(fold(jg)); await inHistory(jg).locator('.mine-line').first().waitFor({ state: 'detached' })
     await fold(jg).focus(); await jg.keyboard.press('Enter'); await openSettled(jg); await jg.keyboard.press('Space'); await inHistory(jg).locator('.mine-line').first().waitFor({ state: 'detached' })
   }
   const jg = pages.JG; await openSettled(jg); await tap(button(jg, 'See every step on the History page')); await jg.locator('.story').first().waitFor(); assert.equal(await jg.innerText('h1'), 'History')
   const pd = await signIn('PD', PHONE); await tab(pd, 'My requests'); await line(pd, 'JG asks you to take it').waitFor(); await openSettled(pd); await see(pd, 'Nothing is settled yet.'); assert.equal(await pd.locator('.mine-line').count(), 1, 'only your own')
+})
+
+test('the whole trail on each line, with when each step happened: in Current, then in History, and both people of a swap see who acknowledged it (#84) (phone)', async () => {
+  await confirmDays({ '2027-04-23': 'SC' }); const swap = await offerAs('JG', 'SC', [], ['2027-04-23']); await answers('SC', swap, true)
+  const { created_at: asked, responded_at: answered } = (await db.query('select created_at, responded_at from swaps')).rows[0]
+  for (const width of BROWSER === 'iphone' ? [PHONE] : [1360, SMALL]) {
+    await db.query('delete from entries_seen'); const jg = await signIn('JG', width); await tab(jg, 'My requests'); await isOpen(jg)
+    const steps = (page) => line(page, 'Fri Apr 23').locator('.line-steps > li').evaluateAll((l) => l.map((x) => [x.textContent.split(', ')[0], x.querySelector('time').dateTime, x.querySelector('time').getBoundingClientRect().width > 0]))
+    const at = (t) => new Date(t).getTime(), got = await steps(jg); assert.deepEqual(got.map((s) => [s[0], at(s[1]), s[2]]), [['You asked', at(asked), true], ['SC confirmed it', at(answered), true]])
+    await button(line(jg, 'Fri Apr 23'), 'Acknowledge').click(); await see(jg, 'Nothing is open right now.'); await openSettled(jg); const { rows: [seen] } = await db.query('select acknowledged_at from entries_seen')
+    const sc = await signIn('SC', width); await mineIs(sc, /^My requests$/); await tab(sc, 'My requests'); await openSettled(sc)
+    for (const [page, words] of [[jg, ['You asked', 'SC confirmed it', 'You acknowledged it']], [sc, ['JG asked', 'You confirmed it', 'JG acknowledged it']]]) {
+      const now = await steps(page); assert.deepEqual(now.map((s) => s[0]), words); assert.deepEqual(now.map((s) => at(s[1])), [asked, answered, seen.acknowledged_at].map(at)); assert.ok(now.every((s) => s[2]))
+      for (const t of await line(page, 'Fri Apr 23').locator('time').allInnerTexts()) assert.match(plain(t), /^\w{3} \w{3} \d+(, \d{4})?, \d+:\d\d [AP]M$/, 'a date and a time')
+      assert.equal(await sideways(page), 0)
+    }
+    if (width === 1360) for (const x of await line(sc, 'Fri Apr 23').locator('.line-steps > li').all()) assert.ok((await x.boundingBox()).height < 26, 'each step fits on one row')
+    await tour(sc, `my requests ${width} both people`)
+  }
 })
 
 test('the number on My requests: up when someone does something, New until you leave the page, and Acknowledge moves the line to History (#84) (phone)', async () => {
@@ -2433,7 +2452,7 @@ test('the number on My requests: up when someone does something, New until you l
   await refresh(sc); await tab(sc, 'My requests'); await isOpen(sc); assert.deepEqual(timeless(await said(inCurrent(sc))).map((t) => t.slice(0, 10)), ['Sat Mar 6 ', 'Mon Apr 19'])
   // PD overrules the one that was acknowledged: it comes back, and it's news again.
   await doAs('PD', 'overrule_request', { p_id: (await db.query("select id from requests where type = 'no_call'")).rows[0].id, p_approve: true }); await aMinuteLater(sc); await menuSays(sc, 2)
-  await inCurrent(sc).locator('.mine-line', { hasText: 'PD overruled PC and approved it' }).waitFor(); assert.match(timeless(await said(inCurrent(sc)))[1], /^Tue Mar 9 New No-call request Approved by PD PD overruled PC and approved it/)
+  await inCurrent(sc).locator('.mine-line', { hasText: 'PD overruled PC and approved it' }).waitFor(); assert.match(timeless(await said(inCurrent(sc)))[1], /^Tue Mar 9 New No-call request Approved by PD You asked PC denied it You acknowledged it PD overruled PC and approved it/)
   await itIs('2027-04-29'); const last = await signIn('SC', PHONE); await tab(last, 'My requests'); await isOpen(last); assert.equal(await inCurrent(last).locator('.mine-line').count(), 1)
   await itIs('2027-04-30'); const after = await signIn('SC', PHONE); assert.equal(await after.locator('.menu-btn').innerText(), 'Menu'); await tab(after, 'My requests'); await see(after, 'Nothing is open right now.'); await openSettled(after); assert.equal(await inHistory(after).locator('.mine-line').count(), 3)
 })
@@ -2466,12 +2485,12 @@ test("two devices: seen or acknowledged on one is the same on the other, whose N
 test("one Acknowledge covers the news on the line, and not a decision the page didn't have yet (#84)", async () => {
   const id = await asks('SC', 'no_call', '2027-03-09'); await decides('PC', id, true); await doAs('PD', 'overrule_request', { p_id: id, p_approve: false })
   const sc = await signIn('SC'); await mineIs(sc, '2 new changes'); await tab(sc, 'My requests'); await isOpen(sc)
-  assert.deepEqual(timeless(await said(inCurrent(sc))), ['Tue Mar 9 New No-call request Denied by PD PD overruled PC and denied it PC approved it Waiting for you to acknowledge it Acknowledge'], 'both steps, newest first')
+  assert.deepEqual(timeless(await said(inCurrent(sc))), ['Tue Mar 9 New No-call request Denied by PD You asked PC approved it PD overruled PC and denied it Waiting for you to acknowledge it Acknowledge'], 'every step, oldest first')
   await doAs('PD', 'overrule_request', { p_id: id, p_approve: true }); await button(sc, 'Acknowledge').click() // the page is a minute old
-  await line(sc, 'PD changed the decision and approved it').waitFor(); assert.doesNotMatch((await said(inCurrent(sc)))[0], /overruled/); await mineIs(sc, '1 new change')
-  await button(sc, 'Acknowledge').click(); await see(sc, 'Nothing is open right now.'); await openSettled(sc); assert.deepEqual(await said(inHistory(sc)), ['Tue Mar 9 No-call request Approved by PD Ask to withdraw'])
+  await line(sc, 'PD changed the decision and approved it').waitFor(); assert.match(timeless(await said(inCurrent(sc)))[0], /PD overruled PC and denied it PD changed the decision and approved it You acknowledged it Waiting/); await mineIs(sc, '1 new change')
+  await button(sc, 'Acknowledge').click(); await see(sc, 'Nothing is open right now.'); await openSettled(sc); const before = 'You asked PC approved it PD overruled PC and denied it PD changed the decision and approved it You acknowledged it You acknowledged it'; assert.deepEqual(timeless(await said(inHistory(sc))), [`Tue Mar 9 No-call request Approved by PD ${before} Ask to withdraw`])
   // Asking to withdraw opens it again, from History.
-  await button(sc, 'Ask to withdraw').click(); await line(sc, 'Waiting for a scheduler to decide').waitFor(); assert.deepEqual(await said(inCurrent(sc)), ['Tue Mar 9 No-call request You asked to withdraw it Waiting for a scheduler to decide']); await see(sc, 'Nothing is settled yet.')
+  await button(sc, 'Ask to withdraw').click(); await line(sc, 'Waiting for a scheduler to decide').waitFor(); assert.deepEqual(timeless(await said(inCurrent(sc))), [`Tue Mar 9 No-call request ${before} You asked to withdraw it Waiting for a scheduler to decide`]); await see(sc, 'Nothing is settled yet.')
 })
 
 test("if marking as seen fails the number stays, and a load that began before the page was opened can't bring it back (#84)", async () => {
@@ -2483,9 +2502,9 @@ test("if marking as seen fails the number stays, and a load that began before th
   // A load begins, and answers only after My requests was opened.
   await decides('PC', await asks('SC', 'no_call', '2027-03-10'), true); await aMinuteLater(sc); await mineIs(sc, '1 new change')
   let letGo; const held = new Promise((r) => { letGo = r }); let asked; const began = new Promise((r) => { asked = r })
-  await sc.route(/rpc\/my_entries/, async (r) => { const old = await r.fetch(); assert.match(await old.text(), /"seen":\s*false/); asked(); await held; await r.fulfill({ response: old }) }, { times: 1 })
+  await sc.route(/rpc\/my_page/, async (r) => { const old = await r.fetch(); assert.match(await old.text(), /"seen":\s*false/); asked(); await held; await r.fulfill({ response: old }) }, { times: 1 })
   await aMinuteLater(sc, () => began); await tab(sc, 'My requests'); await mineIs(sc, /^My requests$/)
-  const late = sc.waitForResponse(/rpc\/my_entries/); letGo(); await late; await sc.waitForTimeout(300); assert.equal(await mineSays(sc), 'My requests')
+  const late = sc.waitForResponse(/rpc\/my_page/); letGo(); await late; await sc.waitForTimeout(300); assert.equal(await mineSays(sc), 'My requests')
 })
 
 test('an offer nobody answered and a request nobody decided move to History the day after their last day, and both Histories say so (#84)', async () => {
@@ -2497,7 +2516,7 @@ test('an offer nobody answered and a request nobody decided move to History the 
     for (const [page, n] of [[sc, 1], [jg, 2]]) {
       await tab(page, 'My requests'); await isOpen(page); assert.equal(await inCurrent(page).locator('.mine-line').count(), there ? n : 0, today); await openSettled(page); assert.equal(await inHistory(page).locator('.mine-line').count(), there ? 0 : n, today)
     }
-    if (!there) assert.deepEqual(await said(inHistory(jg)), ['Wed Dec 30 No-call request Never decided Delete request', 'Mon Dec 28, Wed Dec 30 Your trade with SC Never answered SC would have taken Mon Dec 28, and you Wed Dec 30'])
+    if (!there) assert.deepEqual(timeless(await said(inHistory(jg))), ['Wed Dec 30 No-call request Never decided A fix in the database added it Delete request', 'Mon Dec 28, Wed Dec 30 Your trade with SC Never answered You offered it SC would have taken Mon Dec 28, and you Wed Dec 30.'])
     await tab(jg, 'History'); for (const [title, ran] of [['JG offered SC a trade', 'Never answered'], ['JG asked for no call', 'Never decided']]) { await story(jg, title).waitFor(); assert.match(await story(jg, title).innerText(), there ? /Waiting|Pending/ : new RegExp(ran), `${title} on ${today}`) }
     await tour(jg, `history ${there ? 'last day' : 'the day after'}`)
   }
@@ -2514,9 +2533,9 @@ test('every kind of news is on the line it is about, in the words History uses, 
   await db.query("update assignments set person_id = (select id from people where initials = 'SC') where day = '2027-03-16'")
   const ACK = 'Waiting for you to acknowledge it Acknowledge'
   const wants = {
-    JG: [4, `Sat Mar 6 New You asked SC to take it Confirmed SC confirmed it. Now SC has Sat Mar 6. ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from you to SC ${ACK}`, `${WEEKEND_19} New Call request Denied by PD PD overruled PC and denied it PC approved it ${ACK}`],
-    SC: [3, `Sat Feb 13 New PC gave your day to TC when saving February ${ACK}`, `Tue Mar 16 New JG asked you to take it Cancelled JG cancelled it ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from JG to you ${ACK}`],
-    TC: [3, `Sat Feb 13 New PC gave you SC's day when saving February ${ACK}`, `Mon Apr 12 – Thu Apr 15 New Vacation request Approved by PC PC approved it ${ACK} Give back all 4 days`, `Fri Apr 16 New Vacation request Taken back by PD PD took back Fri Apr 16 ${ACK}`],
+    JG: [4, `Sat Mar 6 New You asked SC to take it Confirmed You asked SC confirmed it ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from you to SC ${ACK}`, `${WEEKEND_19} New Call request Denied by PD You asked PC approved it PD overruled PC and denied it ${ACK}`],
+    SC: [3, `Sat Feb 13 New PC gave your day to TC when saving February ${ACK}`, `Tue Mar 16 New JG asked you to take it Cancelled JG asked JG cancelled it ${ACK} Show on calendar`, `Tue Mar 16 New A fix in the database moved Tue Mar 16 from JG to you ${ACK}`],
+    TC: [3, `Sat Feb 13 New PC gave you SC's day when saving February ${ACK}`, `Mon Apr 12 – Thu Apr 15 New Vacation request Approved by PC You asked PC approved it ${ACK} Give back all 4 days`, `Fri Apr 16 New Vacation request Taken back by PD You asked PC approved it PD took back Fri Apr 16 ${ACK}`],
     PC: [2, `Fri Apr 16 New PD took back Fri Apr 16 from TC's vacation ${ACK}`, `${WEEKEND_19} New PD overruled you and denied JG's call request ${ACK}`],
     PD: [0], MW: [0],
   }

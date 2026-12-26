@@ -8,7 +8,7 @@ import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
 // One of your own requests, with the button to take it back. Shared by the day pop-up and My requests,
 // so both use the same words and the same rules (which withdraw_request in the database enforces).
-// `children`, on My requests (#84), lays them out in its line: it's given { notes, buttons, confirm }. Without it, it's the
+// `children`, on My requests (#84), lays them out in its line, which has every step already: it's given { notes, buttons, confirm }. Without it, it's the
 // one line in the pop-up. `run(fn, okText)` runs the change, reloads the data and shows any error.
 // `day` is the day whose pop-up it's in: an approved vacation can then give back just that day (#40).
 export default function OwnRequest({ request: r, data, run, busy, day = null, children }) {
@@ -32,8 +32,8 @@ function ApprovedVacation({ request: r, data, run, busy, day, layout }) {
   const look = layout ? 'btn' : 'link-btn'
   const notes = (
     <>
-      {r.put_back_by && <span className="muted small">Put back by {data.peopleById[r.put_back_by]?.initials}.</span>}
-      {givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
+      {!layout && r.put_back_by && <span className="muted small">Put back by {data.peopleById[r.put_back_by]?.initials}.</span>}
+      {!layout && givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
       {!layout && r.decision_note && <span className="muted small">“{r.decision_note}”</span>}
     </>
   )
@@ -90,8 +90,8 @@ function Request({ request: r, data, run, busy, layout }) {
   const notes = (
     <>
       {kept.length > 0 && <span className="muted small">You're still on call {dayList(kept)}.</span>}
-      {movedOn && <span className="muted small">{movedOn}.</span>}
-      {r.type !== 'call' && givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
+      {!layout && movedOn && <span className="muted small">{movedOn}.</span>}
+      {!layout && r.type !== 'call' && givenUp.length > 0 && <span className="muted small">You took call {dayList(givenUp)}, so you're no longer off then.</span>}
       {!layout && theirNote && <span className="muted small">“{theirNote}”</span>}
     </>
   )

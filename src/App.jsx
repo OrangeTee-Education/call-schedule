@@ -32,7 +32,7 @@ async function fetchAll() {
   })
   const myId = await q(supabase.rpc('my_person_id'))
   if (!myId) return { me: null, accountRequest: await q(supabase.rpc('my_account_request')) }
-  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts, notes, entries] = await Promise.all([
+  const [people, roles, holidays, settings, assignments, unavailable, requests, swaps, counts, accountRequests, drafts, monthSaves, contacts, notes, mine] = await Promise.all([
     // Not email or notify: those are private (#6), and come from contact_details below.
     q(supabase.from('people').select('id, initials, full_name, auth_user_id, active_from, active_to, created_at').order('initials')),
     q(supabase.from('user_roles').select('*')),
@@ -49,7 +49,7 @@ async function fetchAll() {
     q(supabase.from('month_saves').select('*').order('saved_at')),
     q(supabase.rpc('contact_details')), // your own email and settings (the schedulers get everyone's)
     q(supabase.rpc('visible_notes')),
-    q(supabase.rpc('my_entries')), // what other people did that touches you (#84)
+    q(supabase.rpc('my_page')), // what other people did that touches you, and every step on your requests and swaps (#84)
   ])
   for (const r of requests) Object.assign(r, notes.requests[r.id])
   for (const s of swaps) Object.assign(s, notes.swaps[s.id])
@@ -72,7 +72,7 @@ async function fetchAll() {
     accountRequests,
     drafts: Object.fromEntries(drafts.map((d) => [d.month.slice(0, 7), d])),
     monthSaves,
-    entries,
+    ...mine, // entries, log and acknowledged, for My requests
   }
 }
 

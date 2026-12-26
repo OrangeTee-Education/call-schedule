@@ -173,7 +173,14 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .line-days > span { display: block; }
 .line-days .comma { display: none; }
 .line-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.line-body p { margin: 0; font-size: 14px; color: var(--muted); }
+.line-body p { margin: 0; font-size: 14px; }
+.line-steps { align-self: stretch; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: fit-content(calc(100% - 200px)) auto; justify-content: start; gap: 3px 18px; font-size: 14px; color: var(--muted); }
+.line-steps > li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
+.line-steps time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* a line to itself, when its words are the title: the time goes under it */
+.line-steps time:first-child { grid-column: 1 / -1; }
+.line-steps .more { grid-column: 1 / -1; }
+.line-steps .comma { display: none; }
 .line-body .confirm { align-self: stretch; }
 .line-body .confirm p { color: inherit; }
 .line-body .btn-row { margin-top: 6px; }
@@ -497,7 +504,10 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
   .story .heads-up .link-btn { display: block; }
   .steps { gap: 8px; }
   .mine-line { grid-template-columns: minmax(0, 1fr); }
-  .line-days > span, .line-days .comma { display: inline; }
+  .line-days > span, .line-days .comma, .line-steps .comma { display: inline; }
+  .line-steps, .line-steps > li { display: block; }
+  .line-steps > li + li { margin-top: 4px; }
+  .line-steps .more { display: block; }
   .story .steps > li { grid-template-columns: minmax(0, 1fr); }
   .story .steps time { font-size: 12.5px; }
   .steps summary { min-height: 44px; display: flex; align-items: center; }
