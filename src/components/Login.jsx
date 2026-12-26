@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../supabase.js'
+import { FIRST_TIME } from '../howTo.js'
+import HowToSteps from './HowToSteps.jsx'
 
 const LOOK_FOR = 'Look for an email from Anesthesia Schedule (check spam too)'
 
@@ -14,6 +16,7 @@ export default function Login({ initialMode = 'signin' }) {
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
+  const [firstTime, setFirstTime] = useState({}) // where they are in "First time here?" (#88)
 
   const go = (m) => { setMode(m); setMsg(null); setUnconfirmed(false) }
 
@@ -68,7 +71,7 @@ export default function Login({ initialMode = 'signin' }) {
         <h1>{title}</h1>
         {mode === 'signup' && !sent && (
           <>
-            <p className="muted small">PC or PD approves new accounts. Once approved, you'll see the schedule.</p>
+            <p className="muted small">A scheduler approves new accounts. Once approved, you'll see the schedule.</p>
             <label>Your name
               <input autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </label>
@@ -99,6 +102,14 @@ export default function Login({ initialMode = 'signin' }) {
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('signup')}>Create an account</button>}
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('forgot')}>Forgot password?</button>}
         </div>
+        {/* The first task of the How to page (#88), and nothing else from the app. It stays open while they create the account. */}
+        {['signin', 'signup'].includes(mode) && (
+          <details className="task" 
+            onToggle={(e) => { const el = e.currentTarget; if (e.target === el) setFirstTime((was) => ({ ...was, open: el.open })) }}>
+            <summary>First time here?</summary>
+            {firstTime.open && <HowToSteps task={FIRST_TIME} place={firstTime} setPlace={setFirstTime} />}
+          </details>
+        )}
       </form>
     </div>
   )

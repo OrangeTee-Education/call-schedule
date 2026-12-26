@@ -1,0 +1,187 @@
+{
+ "sign-in": [
+  [
+   "Create an account"
+  ],
+  [
+   "Create account"
+  ],
+  [
+   "Confirm my email"
+  ],
+  []
+ ],
+ "call": [
+  [
+   "‹",
+   "›"
+  ],
+  [],
+  [
+   "Request call",
+   "Request no call"
+  ],
+  []
+ ],
+ "vacation": [
+  [
+   "Request vacation"
+  ],
+  [],
+  [],
+  [
+   "Send{}",
+   "Send {5 days}"
+  ],
+  []
+ ],
+ "change": [
+  [],
+  [
+   "Delete request"
+  ],
+  [
+   "Ask to withdraw"
+  ],
+  [
+   "Give back {Fri Jun 11}",
+   "Give back all {5} days"
+  ],
+  [
+   "Keep it"
+  ]
+ ],
+ "give": [
+  [
+   "Swap this call"
+  ],
+  [],
+  [
+   "Give {it} away",
+   "Trade for one of {BB}'s days"
+  ],
+  [
+   "Ask {BB} to take {it}",
+   "Offer {BB} this trade"
+  ],
+  []
+ ],
+ "get": [
+  [
+   "Swap with {BB}"
+  ],
+  [],
+  [
+   "Just ask for {it}",
+   "Trade: offer one of my days in return"
+  ],
+  [
+   "Ask {BB} for {it}",
+   "Offer {BB} this trade"
+  ]
+ ],
+ "answer": [
+  [],
+  [
+   "Show on calendar"
+  ],
+  [],
+  [
+   "Confirm swap",
+   "Confirm trade",
+   "Decline"
+  ]
+ ],
+ "follow": [
+  [
+   "Current"
+  ],
+  [],
+  [
+   "Acknowledge"
+  ],
+  [
+   "History"
+  ]
+ ],
+ "phone": [
+  [
+   "Calendar on your phone"
+  ],
+  [
+   "Make my link",
+   "Copy"
+  ],
+  [
+   "Add it to iPhone",
+   "Add it to Google Calendar",
+   "Add it to Outlook"
+  ]
+ ],
+ "emails": [
+  [
+   "Email notifications"
+  ],
+  [],
+  [
+   "Replies"
+  ]
+ ],
+ "decide": [
+  [
+   "Show on calendar"
+  ],
+  [],
+  [
+   "Approve",
+   "Deny"
+  ],
+  [
+   "Next{}",
+   "Done"
+  ]
+ ],
+ "build": [
+  [
+   "Build {February}"
+  ],
+  [],
+  [],
+  [],
+  [
+   "Save {February}",
+   "Save and show everyone"
+  ]
+ ],
+ "change-month": [
+  [
+   "Change {February}"
+  ],
+  [],
+  [],
+  [
+   "Save {February}",
+   "Save and show everyone"
+  ]
+ ],
+ "take-back": [
+  [],
+  [
+   "Take back vacation days"
+  ],
+  [],
+  [
+   "Take back{}"
+  ]
+ ],
+ "account": [
+  [
+   "New account{}"
+  ],
+  [],
+  [
+   "Approve",
+   "Deny"
+  ]
+ ]
+}

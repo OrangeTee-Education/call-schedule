@@ -11,7 +11,7 @@ import { dayList, long, monthName, printedAt, sentAt, short, todayIso } from './
 
 const KIND = { call: 'call', no_call: 'no call', vacation: 'vacation' }
 export const ADJ = { call: 'call', no_call: 'no-call', vacation: 'vacation' } // "MW's no-call request"
-const ROLE = { admin: 'an admin', call_scheduler: 'the call scheduler', vacation_scheduler: 'the vacation scheduler' }
+const ROLE = { admin: 'a scheduler', call_scheduler: 'a scheduler', vacation_scheduler: 'the chair' } // the app's words for people (#88)
 const DATABASE = 'A fix in the database' // done in the SQL editor, so the log has no person
 
 // The kinds to pick from on the page. A request with a swap in it is under Swaps too.

@@ -13,9 +13,11 @@ import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
+import { buildSite, startSite } from './support/site.js'
 import { fillMonth } from './support/fill.js'
 import { dayList, sentAt } from '../src/dates.js'
 import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
+import { namesIn, pictureOf, saidIn, SCREENS, TASKS } from '../src/howTo.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
 delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
@@ -27,9 +29,9 @@ const PHONE = 390 // px: a phone-sized screen, as wide as an iPhone 13. In the i
 const SMALL = 360 // px: a small Android phone (#11). In the iphone run, the same iPhone with a narrower screen.
 const touch = new WeakSet() // pages on a touch screen, where tap() taps
 
-let db, supabase, site, browser, address, problems, pages, now
-before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); browser = await openBrowser() })
-after(() => browser?.close())
+let db, supabase, built, site, browser, address, problems, pages, now
+before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); built = buildSite(); browser = await openBrowser() })
+after(() => { built?.remove(); return browser?.close() })
 
 async function openBrowser() {
   const options = { headless: !process.env.SHOW_BROWSER, slowMo: process.env.SHOW_BROWSER ? 600 : 0 }
@@ -52,11 +54,10 @@ beforeEach(async () => {
   problems = []; pages = {}; now = NOW
   db = await openDatabase()
   supabase = await startSupabase(db, () => now.getTime())
-  process.env.VITE_SUPABASE_URL = supabase.url // comes before anything in .env
+  process.env.VITE_SUPABASE_URL = supabase.url // for the practice copy, which runs from the code; comes before anything in .env
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'test'
-  site = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
-  await site.listen()
-  address = `http://127.0.0.1:${site.httpServer.address().port}`
+  site = await startSite(built.dir, supabase.url)
+  address = site.url
 })
 afterEach(async (t) => {
   if (t.passed === false || problems.length) {
@@ -277,7 +278,7 @@ test('creating an account: it waits until someone approves it, then opens with t
   await page.getByLabel('Password').fill('not-a-real-one')
   await button(page, 'Create account').click(); await see(page, 'Almost done')
   await button(page, 'Back to sign in').click()
-  await enterPassword(page, 'NN'); await see(page, 'waiting for PC or PD')
+  await enterPassword(page, 'NN'); await see(page, 'waiting for a scheduler to approve it')
   assert.equal(await page.locator('.cal').count(), 0, 'no calendar while waiting')
   const pd = await signIn('PD'); await tab(pd, 'Approvals'); await see(pd, 'New Person')
   await button(pd, 'Approve').click(); await pd.getByText('New Person').waitFor({ state: 'detached' })
@@ -351,7 +352,7 @@ test('PD overrules a call PC approved, from the calendar: shows what changes fir
   assert.match(await day(pd, 'Apr 24').getAttribute('aria-label'), /open/); assert.match(await day(pd, 'Apr 19').getAttribute('aria-label'), /on call JG/); assert.equal(await total(pd), '5')
 
   await refresh(jg); await tab(jg, 'My requests'); await see(jg, 'Denied by PD'); await see(jg, 'Need JG another week'); await see(jg, "You're still on call Mon Apr 19.")
-  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 24').click(); await see(mw, "PD's decisions are final."); assert.equal(await button(mw, 'Approve after all').count(), 0)
+  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 24').click(); await see(mw, "The chair's decision is final."); assert.equal(await button(mw, 'Approve after all').count(), 0)
   await refresh(pc); await month(pc, 'April 2027'); await day(pc, 'Apr 24').click(); await see(pc, 'Saturday, Apr 24'); assert.equal(await pc.getByText('Already decided').count(), 0, 'PC has nothing to overrule with')
 })
 
@@ -704,10 +705,10 @@ test('putting a day back, and PD having the last word (#54)', async () => {
   await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, "Took back Fri Apr 16 from JG's vacation.")
 
   const pd = await signIn('PD'); await month(pd, 'April 2027'); await cell(pd, '2027-04-16').click(); await see(pd, 'Taken back by PC'); await takeLink(pd, 'JG', 'Put').click(); await button(pd, 'Put back Fri Apr 16').click(); await see(pd, 'Emailed JG, PC.')
-  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await see(pc, 'PD put it back, so only PD can take it.')
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await see(pc, 'The chair put it back, so only the chair can take it.')
   await takeLink(pc, 'JG').click(); assert.ok(await tick(pc, 'Fri Apr 16').isDisabled()); assert.ok(await tick(pc, 'Thu Apr 15').isEnabled(), 'the other days are still open to PC'); await button(pc, 'Leave as is').click()
   await cell(pd, '2027-04-13').click(); await takeLink(pd, 'JG').click(); await button(pd, 'Take back Tue Apr 13').click(); await see(pd, 'Took back Tue Apr 13')
-  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-13').click(); await see(pc, "PD's decisions are final, so only PD can put it back."); assert.equal(await takeLink(pc, 'JG', 'Put').count(), 0)
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-13').click(); await see(pc, "The chair's decision is final, so only the chair can put it back."); assert.equal(await takeLink(pc, 'JG', 'Put').count(), 0)
 })
 
 test("a day taken back can't be put back once they're on call then; your own vacation and past days have no button (#54)", async () => {
@@ -1327,7 +1328,7 @@ test("the menu on a phone: one button with a number for everything waiting, and 
   assert.match(await menu.innerText(), /^Menu\s*3/, 'two requests and a swap'); assert.equal(await pc.locator('.nav-link').count(), 0)
   await tap(menu); await tour(pc, 'phone menu'); assert.deepEqual(await short(pc, '.topbar'), [])
   assert.match(await list.locator('.nav-link', { hasText: 'Approvals' }).innerText(), /2$/); assert.match(await list.locator('.nav-link', { hasText: 'My requests' }).innerText(), /My requests\s*1/)
-  assert.match(await list.innerText(), /Signed in as PC · call scheduler/); assert.equal(await sideways(pc), 0)
+  assert.match(await list.innerText(), /Signed in as PC · scheduler/); assert.equal(await sideways(pc), 0)
   await pc.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   await tap(menu); const { height } = pc.viewportSize()
   if (touch.has(pc)) await pc.touchscreen.tap(20, height - 40); else await pc.mouse.click(20, height - 40)
@@ -1610,6 +1611,18 @@ test('the answer to an offer shows on My requests for whoever made it, until Ack
   const sc = await signIn('SC', PHONE); await tab(sc, 'My requests'); await see(sc, 'Nothing is open right now.'); await openSettled(sc); assert.equal(await inHistory(sc).locator('.mine-line').count(), 2, "SC gave the answers, so for SC they're settled")
   // The trade's last day is Wed Dec 30: open that day, in History the next, without a click.
   for (const [today, count] of [['2026-12-30', 1], ['2026-12-31', 0]]) { await itIs(today); const later = await signIn('JG', PHONE); await tab(later, 'My requests'); await isOpen(later); assert.equal(await acks(later).count(), count, today); await openSettled(later); assert.equal(await inHistory(later).locator('.mine-line').count(), 2 - count) }
+})
+
+test('Esc closes a day the instant it opens, even before anything else has happened (#75, #88)', async () => {
+  await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'SC' }); await offerAs('JG', 'SC', ['2027-04-14'], ['2027-05-19'])
+  const sc = await signIn('SC'); await openOffer(sc)
+  await sc.evaluate(() => { // as quick as a key can be: when the pop-up is in the page, and before the browser has drawn it
+    new MutationObserver((_, watch) => {
+      if (!document.querySelector('.day-popup[aria-label="Wednesday, May 19"]')) return
+      watch.disconnect(); window.pressed = true; document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    }).observe(document.body, { childList: true })
+  })
+  await button(sc, 'Show May').click(); await sc.waitForFunction(() => window.pressed); await sc.locator('.day-popup').waitFor({ state: 'detached' })
 })
 
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
@@ -1914,7 +1927,7 @@ test('the practice copy sends either reminder on demand, every time, and its lin
 })
 
 // ---------- The Rules page (#9) ----------
-const whole = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled' }) }
+const whole = async (page, name, more) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled', ...more }) }
 const focusedId = (page) => page.evaluate(() => document.activeElement?.id)
 test('Rules: a call taker opens it from the menu; 13 rules, each with its example, linked both ways, by keyboard too (#9)', async () => {
   const jg = await signIn('JG'); await tab(jg, 'Rules')
@@ -1929,11 +1942,11 @@ test('Rules: a call taker opens it from the menu; 13 rules, each with its exampl
   const ex = jg.locator('.example', { has: jg.locator('#example-weekends-off') })
   assert.match(await ex.locator('[data-day="2027-04-09"]').innerText(), /AA no call/); assert.match(await ex.locator('[data-day="2027-04-16"]').innerText(), /AA vacation/)
 })
-test('Rules: who the schedulers are comes from their roles, and follows a change (#9)', async () => {
-  const sc = await signIn('SC'); await tab(sc, 'Rules')
-  await see(sc, 'Right now, the call scheduler is PC and the vacation scheduler is PD.')
-  await db.exec("update user_roles set person_id = (select id from people where initials = 'TC') where role = 'call_scheduler'")
-  await refresh(sc); await tab(sc, 'Rules'); await see(sc, 'Right now, the call scheduler is TC and the vacation scheduler is PD.')
+test('the top of the page says who is a scheduler and who is the chair, and follows a change of roles (#88)', async () => {
+  const says = async (page) => (await page.innerText('.whoami')).replace(/\s+/g, ' ')
+  for (const [who, role] of [['PD', ' · chair'], ['PC', ' · scheduler'], ['MW', ' · scheduler'], ['TC', '']]) assert.equal(await says(await signIn(who)), `Signed in as ${who}${role} Sign out`)
+  await db.exec("update user_roles set person_id = (select id from people where initials = 'TC') where role = 'vacation_scheduler'")
+  await refresh(pages.TC); assert.equal(await says(pages.TC), 'Signed in as TC · chair Sign out'); await refresh(pages.PD); assert.equal(await says(pages.PD), 'Signed in as PD Sign out')
 })
 test('Rules on a phone: nothing scrolls sideways, every tag fits its day, and the links work (#9) (phone)', async () => {
   const jg = await signIn('JG', PHONE); await tab(jg, 'Rules'); await jg.locator('.example').first().waitFor()
@@ -2546,4 +2559,321 @@ test('every kind of news is on the line it is about, in the words History uses, 
   const mw = pages.MW; await tab(mw, 'History'); await button(mw, 'Show all months').click(); await story(mw, 'JG asked for call').waitFor(); const history = plain(await mw.innerText('.history'))
   for (const words of ['PC approved it', 'PD overruled PC and denied it', "SC confirmed JG's swap. Now SC has Sat Mar 6", 'JG cancelled the offer to SC', 'PD took back Fri Apr 16', 'Sat Feb 13 went from SC to TC', 'A fix in the database moved Tue Mar 16 from JG to SC']) assert.ok(history.includes(words), words)
   await tap(button(pages.JG, 'Show swap with SC Sat Mar 6 on the calendar')); await see(pages.JG, 'SC confirmed this swap'); assert.equal(await pages.JG.innerText('h1'), 'March 2027')
+})
+
+// ---------- The How to page (#88) ----------
+// Every task on the page is followed here step by step, on a computer and again on a phone. The names to click come from
+// src/howTo.js, so a button that's renamed or taken out makes that task's check fail until its steps say so too.
+// `names` is every name in the task, in the order it's written. `click` and `see` find one on the screen, by the words people
+// can see there. What goes in its {curly brackets} here is `parts`, or what the page itself uses as the example (BB is SC).
+// The menu doesn't count: the steps call its pages by name, without stars, and there's a History on My requests too.
+// `done` fails if the check never came across one of the names, so none can be left out.
+const EXAMPLE = { BB: 'SC' }
+async function onTheScreen(page, name, parts, within) {
+  const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const says = name.split(/\{([^}]*)\}/).map((t, i) => { const p = i % 2 ? parts[(i - 1) / 2] ?? EXAMPLE[t] ?? t : t; return i % 2 && !p ? '.*' : escape(p) }).join('')
+  const found = await page.waitForFunction(([like, where]) => {
+    const text = (el, skip) => { const copy = el.cloneNode(true); for (const x of copy.querySelectorAll(skip)) x.remove(); return copy.textContent.replace(/\s+/g, ' ').trim() }
+    const all = [...document.querySelectorAll(where.split(',').flatMap((w) => ['button', 'summary', 'label', 'h2', 'h3'].map((t) => `${w} ${t}`)).join())]
+    return all.find((el) => el.getClientRects().length && !el.closest('nav') && ['.sr', '.sr, [aria-hidden]'].some((skip) => new RegExp(`^${like}$`).test(text(el, skip))))
+  }, [says, within]).catch(() => { throw new Error(`The steps say "${name}", but there's no "${says}" on the screen.`) })
+  return found.asElement()
+}
+function howTo(page, id, phone) {
+  const t = TASKS.find((x) => x.id === id)
+  const said = [...t.steps.flatMap(saidIn), ...(t.tips ?? []).filter((x) => phone || !x.startsWith('On a phone')), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
+  const names = [...new Set(said.flatMap(namesIn))]
+  const left = new Set(names)
+  const find = async (name, parts, within = 'body') => { assert.ok(names.includes(name), `the steps of "${t.title}" don't have "${name}"`); const el = await onTheScreen(page, name, parts, within); left.delete(name); return el }
+  return {
+    names,
+    see: (name, ...parts) => find(name, parts),
+    click: async (name, ...parts) => { const el = await find(name, parts); await (touch.has(page) ? el.tap() : el.click()) },
+    skip: (name) => left.delete(name),
+    done: () => assert.deepEqual([...left], [], `names in the steps of "${t.title}" that this check never looked for`),
+  }
+}
+// `follow` gets the names, already on a page as wide as the screen it's for. `open(who)` signs someone in there.
+const checkTask = (id, follow) => {
+  const { n, title } = TASKS.find((t) => t.id === id)
+  for (const phone of [false, true]) test(`How to ${n}, ${title}: its steps work word for word, on a ${phone ? 'phone' : 'computer'} (#88)${phone ? ' (phone)' : ''}`, () => follow({ phone, width: phone ? PHONE : undefined, steps: (page) => howTo(page, id, phone) }))
+}
+const clickDay = async (page, iso) => { await month(page, monthOf(iso)); await tap(cell(page, iso).locator('.dn')); await page.locator('.day-popup').waitFor() }
+const closeDay = async (page) => { await tap(button(page, 'Close')); await page.locator('.day-popup').waitFor({ state: 'detached' }) }
+const choose = (page, label) => tap(page.locator('.day-popup .radios label', { hasText: label })) // which days of a package
+const MAY_WEEKEND = ['2027-05-10', '2027-05-14', '2027-05-15', '2027-05-16', '2027-05-20'] // the weekend in the page's examples
+const theirs = (who, days) => Object.fromEntries(days.map((d) => [d, who]))
+const holds = async (iso) => (await db.query('select p.initials from assignments a join people p on p.id = a.person_id where a.day = $1', [iso])).rows[0]?.initials
+
+checkTask('sign-in', async ({ width, steps }) => {
+  const page = await openApp('NN', width); const how = steps(page); const [start, create, confirm, forgot] = how.names
+  await how.click(start)
+  await page.getByLabel('Your name').fill('New Person'); await page.getByLabel('Initials you go by').fill('NN'); await page.getByLabel('Email for messages').fill('nn@test'); await page.getByLabel('Password').fill('12345678')
+  await how.click(create); await see(page, 'Look for an email from Anesthesia Schedule (check spam too)')
+  await page.goto(`${address}/?token_hash=from-the-email&type=email`); await how.click(confirm) // the link in the email
+  await enterPassword(page, 'NN'); await see(page, 'waiting for a scheduler to approve it') // the real link signs them in by itself
+  const { rows: [asked] } = await db.query("select id from account_requests where status = 'pending'")
+  await doAs('PC', 'decide_account', { p_id: asked.id, p_approve: true, p_initials: 'NN' })
+  await aMinuteLater(page, () => page.waitForSelector('.topbar')); assert.match(await page.innerText('body'), /Call Schedule/, 'the schedule opened by itself')
+  await openMenu(page); await tap(button(page, 'Sign out')); await how.click(forgot); await see(page, 'Reset your password')
+  how.done()
+})
+
+checkTask('call', async ({ width, steps }) => {
+  const jg = await signIn('JG', width); const how = steps(jg); const [back, on, call, noCall] = how.names
+  await tab(jg, 'Calendar'); for (const m of ['January', 'February', 'March', 'April', 'May', 'June']) { await how.click(on); await jg.locator('h1', { hasText: `${m} 2027` }).waitFor() }
+  await how.click(back); await jg.locator('h1', { hasText: 'May 2027' }).waitFor()
+  await tap(cell(jg, '2027-05-14').locator('.dn'))
+  await see(jg, 'A call request here covers Mon May 10, Fri May 14 – Sun May 16, Thu May 20.'); await see(jg, 'A no-call request covers Fri May 14 – Sun May 16.'); await see(jg, 'close Thursday, Apr 15.')
+  await jg.getByLabel('Note (optional)').fill('family visiting'); await how.see(noCall); await how.click(call); await see(jg, 'Call request sent'); await tap(button(jg, 'Done'))
+  await tap(cell(jg, '2027-05-26').locator('.dn')); await how.click(noCall); await see(jg, 'No-call request sent'); await tap(button(jg, 'Done'))
+  const denied = await asks('JG', 'call', '2027-05-05'); await refresh(jg); await month(jg, 'May 2027')
+  for (const d of ['2027-05-14', '2027-05-26', '2027-05-05']) await cell(jg, d).locator('.chip.pending').waitFor() // red
+  for (const r of (await db.query("select id from requests where status = 'pending'")).rows) await decides('PC', r.id, r.id !== denied)
+  await refresh(jg); await month(jg, 'May 2027'); await cell(jg, '2027-05-14').locator('.chip.approved.call').waitFor(); await cell(jg, '2027-05-26').locator('.chip.approved.no_call').waitFor() // green, purple
+  assert.equal(await cell(jg, '2027-05-05').locator('.chip').count(), 0, 'a denied one leaves the calendar'); assert.equal(await holds('2027-05-14'), 'JG')
+  how.done()
+})
+
+checkTask('vacation', async ({ width, steps }) => {
+  const jg = await signIn('JG', width); const how = steps(jg); const [ask, sendAny, send, add] = how.names
+  await clickDay(jg, '2027-06-07'); await how.click(ask); await vacCard(jg).waitFor(); assert.deepEqual(await marked(jg, 'pick'), ['2027-06-07'], 'that day is now picked')
+  for (const d of ['08', '09', '10', '11', '14', '14']) await tap(cell(jg, `2027-06-${d}`).locator('.dn')) // the 14th again, to take it out
+  await how.see(sendAny); assert.match(await vacCard(jg).innerText(), /Mon Jun 7 – Fri Jun 11[\s\S]*Sat Jun 12/)
+  await how.click(send, '5 days'); await see(jg, 'Vacation request sent for'); await tap(button(jg, 'Done')); await cell(jg, '2027-06-09').locator('.chip.pending').waitFor()
+  await tap(cell(jg, '2027-06-09').locator('.dn')); await how.click(add); await vacCard(jg).waitFor(); await tap(button(jg, 'Cancel'))
+  await decides('PC', (await db.query('select id from requests')).rows[0].id, true); await refresh(jg); await month(jg, 'June 2027'); await cell(jg, '2027-06-09').locator('.chip.approved.vacation').waitFor() // blue
+  how.done()
+})
+
+checkTask('change', async ({ width, steps }) => {
+  await asks('JG', 'no_call', '2027-05-04'); await decides('PC', await asks('JG', 'call', '2027-05-26'), true); await decides('PC', await asks('JG', 'vacation', '2027-06-07', '2027-06-11'), true)
+  const jg = await signIn('JG', width); const how = steps(jg); const [del, withdraw, giveOne, giveAll, keep, giveThem] = how.names
+  await tab(jg, 'My requests'); await line(jg, 'Tue May 4').waitFor(); await how.click(del); await line(jg, 'Tue May 4').waitFor({ state: 'detached' })
+  await clickDay(jg, '2027-05-26'); await how.click(withdraw); await see(jg, 'Asked to withdraw. The scheduler has to release the days.'); await tap(button(jg, 'Done'))
+  await clickDay(jg, '2027-06-11'); await how.click(giveOne, 'Fri Jun 11'); await see(jg, 'Give back Fri Jun 11?'); await how.click(keep)
+  await how.click(giveAll, '5'); await see(jg, 'Give back Mon Jun 7 – Fri Jun 11?'); await how.click(giveThem, '5 days'); await see(jg, 'You stay off until a scheduler releases the days.')
+  assert.deepEqual((await db.query('select type, status from requests order by type')).rows.map((r) => `${r.type} ${r.status}`).sort(), ['call withdrawal_pending', 'no_call withdrawn', 'vacation withdrawal_pending'])
+  how.done()
+})
+
+checkTask('give', async ({ width, steps }) => {
+  await confirmDays({ ...theirs('JG', MAY_WEEKEND), '2027-06-02': 'SC' })
+  const jg = await signIn('JG', width); const how = steps(jg); const [heading, giveAway, trade, ask, offer, cancel] = how.names
+  await clickDay(jg, '2027-05-15'); await how.see(heading); await jg.selectOption('.swap-box select', { label: 'SC' })
+  await choose(jg, /^ ?All my days/); await how.see(giveAway, 'them'); await how.see(ask, 'SC', 'them'); await choose(jg, /^ ?Just /)
+  await how.click(giveAway, 'it'); await how.click(ask, 'SC', 'it'); await see(jg, 'Asked SC to take Sat May 15.'); assert.equal(await holds('2027-05-15'), 'JG', 'nothing changes yet'); await tap(button(jg, 'Done'))
+  await tab(jg, 'My requests'); await line(jg, 'Sat May 15').waitFor(); await how.click(cancel); await line(jg, 'Sat May 15').waitFor({ state: 'detached' })
+  await clickDay(jg, '2027-05-20'); await jg.selectOption('.swap-box select', { label: 'SC' }); await how.click(trade, 'SC'); await tap(tick(jg, 'Wed Jun 2')); await how.click(offer, 'SC'); await see(jg, 'Trade offered to SC.')
+  const { rows: [{ id }] } = await db.query("select id from swaps where status not in ('cancelled')"); await answers('SC', id, true); assert.equal(await holds('2027-05-20'), 'SC'); assert.equal(await holds('2027-06-02'), 'JG')
+  how.done()
+})
+
+checkTask('get', async ({ width, steps }) => {
+  await confirmDays({ ...theirs('SC', MAY_WEEKEND), '2027-06-02': 'JG' })
+  const jg = await signIn('JG', width); const how = steps(jg); const [heading, justAsk, trade, ask, offer] = how.names
+  await clickDay(jg, '2027-05-15'); await how.see(heading, 'SC'); await choose(jg, /^ ?All SC's days/); await how.see(justAsk, 'them'); await how.see(ask, 'SC', 'them'); await choose(jg, /^ ?Just Sat/)
+  await how.click(justAsk, 'it'); await how.click(ask, 'SC', 'it'); await see(jg, 'Asked SC for Sat May 15.'); assert.equal(await holds('2027-05-15'), 'SC', 'nothing changes yet'); await tap(button(jg, 'Done'))
+  await clickDay(jg, '2027-05-20'); await how.click(trade); await tap(tick(jg, 'Wed Jun 2')); await how.click(offer, 'SC'); await see(jg, 'Trade offered to SC.')
+  how.done()
+})
+
+checkTask('answer', async ({ width, steps }) => {
+  await decides('PC', await asks('JG', 'no_call', '2027-05-15'), true)
+  await confirmDays({ '2027-05-15': 'SC', '2027-05-19': 'SC', '2027-05-26': 'SC', '2027-06-08': 'SC', '2027-06-02': 'JG' })
+  await offerAs('SC', 'JG', ['2027-05-15']); await offerAs('SC', 'JG', ['2027-05-19']); await offerAs('SC', 'JG', ['2027-05-26'], ['2027-06-02']); await offerAs('SC', 'JG', ['2027-06-08'])
+  const jg = await signIn('JG', width); const how = steps(jg); const [show, swap, trade, decline, giveUp] = how.names
+  await mineIs(jg, '4'); await tab(jg, 'My requests') // the number next to it
+  const next = async (days) => { await tab(jg, 'My requests'); await line(jg, days).getByText('Waiting for you').waitFor(); await how.click(show); await deciding(jg).waitFor(); assert.match(await deciding(jg).innerText(), new RegExp(days)) } // soonest first, so it's the top one
+  const answered = async () => { await outcome(jg).locator('.ok').waitFor(); await tap(button(jg, 'Done')) }
+  await next('Sat May 15'); await see(jg, "You're approved for no call Sat May 15"); await how.click(giveUp, 'Sat May 15'); await answered(); assert.equal(await holds('2027-05-15'), 'JG')
+  await next('Wed May 19'); await how.click(swap); await answered(); assert.equal(await holds('2027-05-19'), 'JG')
+  await next('Wed May 26'); await how.click(trade); await answered(); assert.equal(await holds('2027-05-26'), 'JG'); assert.equal(await holds('2027-06-02'), 'SC')
+  await next('Tue Jun 8'); await how.click(decline); await answered(); assert.equal(await holds('2027-06-08'), 'SC')
+  how.done()
+})
+
+checkTask('follow', async ({ width, steps }) => {
+  const id = await asks('JG', 'call', '2027-05-26'); await decides('PC', id, false, 'TC asked first')
+  const jg = await signIn('JG', width); const how = steps(jg); const [current, acknowledge, history, ofThisDay] = how.names
+  await tab(jg, 'My requests'); await how.see(current); await isOpen(jg)
+  const says = plain(await line(jg, 'Wed May 26').innerText()); assert.match(says, /You asked,? .*\d:\d\d [AP]M PC denied it,? .*\d:\d\d [AP]M .*Waiting for you to acknowledge it/)
+  await how.click(acknowledge); await inCurrent(jg).getByText('Nothing is open right now.').waitFor(); await how.click(history); await inHistory(jg).locator('.mine-line', { hasText: 'Wed May 26' }).waitFor()
+  await clickDay(jg, '2027-05-26'); await how.click(ofThisDay); await jg.locator('.day-popup .trail').getByText("PC denied JG's call request").waitFor(); await closeDay(jg)
+  await tab(jg, 'History'); await story(jg, 'JG asked for call').waitFor()
+  how.done()
+})
+
+checkTask('phone', async ({ width, steps }) => { // up to the calendar app's own screens, which aren't ours
+  const jg = await signIn('JG', width); const how = steps(jg); const [heading, make, copy, ...apps] = how.names
+  await jg.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.copied = t } } }))
+  await tab(jg, 'Settings'); await how.see(heading); await how.click(make); await see(jg, 'Your link is ready.'); await how.click(copy); await see(jg, 'Copied.'); assert.equal(await jg.evaluate(() => window.copied), await linkIn(jg))
+  assert.equal(apps.length, 3); for (const app of apps) await how.click(app)
+  assert.equal(await linkCard(jg).locator('details[open] ol').count(), 3, 'the steps for each app are open')
+  how.done()
+})
+
+checkTask('emails', async ({ width, steps }) => {
+  const jg = await signIn('JG', width); const how = steps(jg); const [heading, replies] = how.names
+  const saved = async () => { await see(jg, 'Saved.'); return (await db.query("select notify from people where initials = 'JG'")).rows[0].notify }
+  await tab(jg, 'Settings'); await how.see(heading); await tap(jg.getByLabel("Swaps I'm part of")); assert.equal((await saved()).swaps, false)
+  await how.see(replies); await tap(jg.getByLabel('Let people reply to my emails')); await see(jg, 'hitting Reply goes nowhere'); await jg.waitForTimeout(200); assert.equal((await saved()).replies, false)
+  how.done()
+})
+
+checkTask('decide', async ({ width, steps }) => {
+  await decides('PC', await asks('TC', 'no_call', '2027-06-02'), true); await decides('PC', await asks('SC', 'no_call', '2027-06-08'), true)
+  for (const [who, d] of [['TC', '2027-06-02'], ['SC', '2027-06-08']]) await doAs(who, 'withdraw_request', { p_id: (await db.query("select id from requests where days = array[$1::date]", [d])).rows[0].id })
+  await asks('SC', 'no_call', '2027-05-04'); await asks('JG', 'call', '2027-05-26'); await asks('MW', 'call', '2027-05-06')
+  const mw = await signIn('MW', width); const how = steps(mw); const [show, approve, deny, next, done, release, keepIt, takeBack, afterAll] = how.names
+  await tab(mw, 'Approvals'); assert.equal(await shows(mw).count(), 4, "MW's own isn't there: another scheduler decides it")
+  await how.click(show); await deciding(mw).waitFor(); await see(mw, 'Fits the rules.'); await see(mw, "SC's 2027 counts"); await mw.getByLabel('Note to SC (optional)').fill('enjoy'); await how.click(approve); await see(mw, 'Approved. SC is off call Tue May 4.')
+  await how.click(next); await see(mw, 'JG · call'); await how.click(deny); await see(mw, "Denied. JG's call request is off the calendar.")
+  await how.click(next); await see(mw, 'TC · withdraw no call'); await how.click(release); await see(mw, 'Released.')
+  await how.click(next); await see(mw, 'SC · withdraw no call'); await how.click(keepIt); await see(mw, 'Kept as is.'); await how.click(done)
+  await clickDay(mw, '2027-05-26'); await how.click(afterAll); await see(mw, 'Puts JG on call Wed May 26.'); await how.click(approve); await see(mw, "Approved. JG's request was denied before."); assert.equal(await holds('2027-05-26'), 'JG')
+  await how.click(takeBack); await see(mw, 'Opens up Wed May 26.'); await tap(mw.locator('.confirm .danger')); await see(mw, 'Approval taken back.'); assert.equal(await holds('2027-05-26'), undefined)
+  how.done()
+})
+
+checkTask('build', async ({ phone, width, steps }) => {
+  await asks('TC', 'call', '2027-02-09')
+  const pc = await signIn('PC', width); const how = steps(pc); const [start, save, everyone, stop, again, undo, justSave, more] = how.names
+  const stopBuilding = async () => { if (phone) await how.click(more); await how.click(stop); await pc.locator('.build-bar').waitFor({ state: 'detached' }) }
+  await month(pc, 'February 2027'); await how.click(start, 'February'); await pc.locator('.build-bar').waitFor()
+  if (phone) await tap(button(pc, 'Decide this request before you can save')); assert.ok(await saveButton(pc).isDisabled())
+  await tap(shows(pc).first()); await tap(button(deciding(pc), 'Approve')); await see(pc, 'Approved. TC is on call Tue Feb 9.'); await tap(button(pc, 'Done'))
+  const bar = pc.locator('.build-bar .progress'); const filled = (n) => bar.filter({ hasText: `${n} of 28` }).waitFor()
+  await filled(7); await put(pc, '2027-02-26', 'TC'); await filled(12); await how.click(undo); await filled(7); await put(pc, '2027-02-26', 'TC', { just: true }); await filled(8)
+  await tap(cell(pc, '2027-02-10').locator('.dn')); assert.ok(await pick(pc, 'TC').isDisabled()); await see(pc, "Can't: "); await closeDay(pc) // a grayed-out name says why
+  await stopBuilding(); await how.click(again, 'February'); await filled(8); await stopBuilding() // the draft was kept
+  await finishDraft('PC', '2027-02-01'); await refresh(pc); await month(pc, 'February 2027'); await how.click(again, 'February'); await filled(28)
+  if (phone) { how.skip(save); await how.click(justSave) } else await how.click(save, 'February') // the tip says so: on a phone, Save is just Save
+  await how.click(everyone); await see(pc, 'February 2027 is saved.')
+  how.done()
+})
+
+checkTask('change-month', async ({ phone, width, steps }) => {
+  await itIs('2027-01-20'); await doAs('PC', 'save_month', { p_month: '2027-02-01', p_days: await fillMonth(db, '2027-02-01') })
+  const pc = await signIn('PC', width); const how = steps(pc); const [change, save, everyone, justSave] = how.names
+  await month(pc, 'February 2027'); await how.click(change, 'February'); await pc.locator('.build-bar').waitFor()
+  const had = await holds('2027-02-06'); await tap(cell(pc, '2027-02-06').locator('.dn')); await pc.locator('.day-popup .radios label').nth(1).waitFor(); await choose(pc, /^ ?Just /) // the whole package, or just that day
+  const other = pc.locator('.day-popup .pick:enabled', { hasNot: pc.locator('b', { hasText: new RegExp(`^${had}$`) }) }).first(); const now = await other.locator('b').first().innerText(); await tap(other); await pc.locator('.day-popup').waitFor({ state: 'detached' })
+  if (phone) { how.skip(save); await how.click(justSave) } else await how.click(save, 'February') // as the tip says
+  await see(pc, `loses Sat Feb 6 to ${now}`); await how.click(everyone); await see(pc, `Emailed ${had}`); assert.equal(await holds('2027-02-06'), now)
+  how.done()
+})
+
+checkTask('take-back', async ({ width, steps }) => {
+  await onVacation('JG', ['2027-06-07', '2027-06-08', '2027-06-09', '2027-06-10', '2027-06-11'], 'MW')
+  const pc = await signIn('PC', width); const how = steps(pc); const [open, take, putBack, putThem] = how.names
+  await clickDay(pc, '2027-06-11'); await how.click(open); await see(pc, 'which the vacation blocks now'); await pc.getByLabel('Note to JG (optional)').fill('short that Friday')
+  await how.click(take, ' Fri Jun 11'); await see(pc, "Took back Fri Jun 11 from JG's vacation."); await see(pc, 'Emailed JG')
+  await tap(button(pc, 'Done')); await clickDay(pc, '2027-06-11'); await how.click(putBack); await see(pc, 'JG will be off Fri Jun 11 again'); await how.click(putThem, ' Fri Jun 11'); await see(pc, 'JG is off then again.')
+  await doAs('PD', 'take_back_vacation', { p_person: await personOf('JG'), p_days: ['2027-06-10'] }); await refresh(pc); await clickDay(pc, '2027-06-10'); await see(pc, "The chair's decision is final, so only the chair can put it back.")
+  how.done()
+})
+
+checkTask('account', async ({ width, steps }) => {
+  for (const [who, name] of [['NN', 'New Person'], ['XX', 'Not Us']]) await db.query('insert into auth.users (email, raw_user_meta_data) values ($1, $2::jsonb)', [`${who.toLowerCase()}@test`, JSON.stringify({ initials: who, full_name: name })])
+  const pc = await signIn('PC', width); const how = steps(pc); const [heading, approve, deny] = how.names
+  await tab(pc, 'Approvals'); const first = /New account · (.+)/.exec(await (await how.see(heading)).innerText())[1]; const second = first === 'New Person' ? 'Not Us' : 'New Person'
+  await see(pc, 'as a new call taker.'); await how.click(approve); await pc.getByText(first).waitFor({ state: 'detached' })
+  await how.see(heading, ` · ${second}`); await how.click(deny); await pc.getByText(second).waitFor({ state: 'detached' }); await see(pc, 'Nothing is waiting for you.')
+  assert.equal((await db.query("select count(*)::int as n from people where initials in ('NN', 'XX')")).rows[0].n, 1)
+  how.done()
+})
+
+test('How to: just before Rules in the menu, the same 15 tasks for everyone, all closed, and the ones you open stay open (#88)', async () => {
+  const tc = await signIn('TC'); assert.deepEqual(await tc.locator('.nav-link').allInnerTexts(), ['Calendar', 'Counts', 'My requests', 'History', 'How to', 'Rules', 'Settings'])
+  await tab(tc, 'How to'); assert.equal(await tc.innerText('h1'), 'How to'); await see(tc, 'On a phone, the pages are under Menu.')
+  const list = (name) => tc.getByRole('region', { name, exact: true }).locator('.task > summary').allInnerTexts()
+  assert.deepEqual([...await list('For everyone'), ...await list('For schedulers')], TASKS.map((t) => `${t.n}. ${t.title}`)); assert.equal((await list('For everyone')).length, 10); assert.equal(TASKS.length, 15)
+  const opened = () => tc.locator('.task[open] > summary').allInnerTexts()
+  assert.deepEqual(await opened(), [], 'all closed'); await tc.locator('#how-vacation').click(); await tc.locator('#how-decide').focus(); await tc.keyboard.press('Enter') // by keyboard too
+  assert.deepEqual(await opened(), ['3. Ask for vacation', '11. Approve or deny a request'], 'more than one at a time')
+  await tab(tc, 'Counts'); await tab(tc, 'How to'); assert.deepEqual(await opened(), ['3. Ask for vacation', '11. Approve or deny a request']); await tc.locator('#how-vacation').click(); assert.deepEqual(await opened(), ['11. Approve or deny a request'])
+  await whole(tc, 'how to')
+})
+
+// One task on the How to page, or in "First time here?": the step on screen, and its picture once it has loaded.
+const onStep = (box) => box.locator('.step-nav span').innerText()
+const shownPicture = async (box) => { const img = box.locator('.step-pic img'); await img.scrollIntoViewIfNeeded(); return img.evaluate(async (x) => { await x.decode(); return { file: x.currentSrc.split('/').pop(), alt: x.alt, wide: x.naturalWidth } }) }
+const taskBox = (page, id) => page.locator('.task', { has: page.locator(`#how-${id}`) })
+const bare = (t) => t.replace(/[*{}]/g, '')
+
+test('How to: one step at a time with its own picture, by mouse and by keyboard, and only the picture on screen loads (#88) (phone)', async () => {
+  for (const [width, screen] of [[1280, 'computer'], [PHONE, 'phone']]) {
+    const jg = await signIn('JG', width); const loaded = []; jg.on('request', (r) => { if (r.url().includes('/how-to/')) loaded.push(r.url().split('/').pop()) })
+    await tab(jg, 'How to'); await jg.waitForTimeout(300); assert.deepEqual(loaded, [], 'nothing loads while every task is closed')
+    const { steps } = TASKS.find((t) => t.id === 'call'); const box = taskBox(jg, 'call'); await tap(jg.locator('#how-call'))
+    const back = button(box, 'Back'), next = button(box, 'Next')
+    for (const [i, s] of steps.entries()) {
+      assert.equal(await onStep(box), `${i + 1} of 4`); assert.deepEqual(await box.locator('.step-says p').allInnerTexts(), saidIn(s).map(bare))
+      const { wide, ...pic } = await shownPicture(box); assert.deepEqual(pic, { file: `call-${i + 1}-${screen}.webp`, alt: s.alt }); assert.ok(wide > 300)
+      assert.equal(await back.getAttribute('aria-disabled'), String(i === 0)); assert.equal(await next.getAttribute('aria-disabled'), String(i === 3))
+      if (i === 0) await tap(next); else if (i < 3) { await next.focus(); await jg.keyboard.press('Enter') }
+    }
+    assert.deepEqual([...new Set(loaded)], [1, 2, 3, 4].map((n) => `call-${n}-${screen}.webp`)) // and never the other screen's
+    await jg.keyboard.press('Enter'); assert.equal(await onStep(box), '4 of 4', 'Next does nothing at the end'); assert.equal(await jg.evaluate(() => document.activeElement.innerText), 'Next', 'and keeps the keyboard there')
+    await tap(back); assert.equal(await onStep(box), '3 of 4')
+    const more = box.locator('.good-to-know'); assert.equal(await more.getAttribute('open'), null, 'closed at first'); await more.locator('summary').focus(); await jg.keyboard.press('Enter'); await more.getByText('Example:').waitFor()
+    await tab(jg, 'Counts'); await tab(jg, 'How to'); assert.equal(await onStep(box), '3 of 4', 'still at the same step'); assert.equal(await more.getAttribute('open'), '', 'and still open'); await tour(jg, `how to - a step ${width}`)
+  }
+})
+
+test('How to: every step of every task has a picture that opens, on a computer and on a phone (#88)', async () => {
+  const jg = await signIn('JG')
+  const broken = await jg.evaluate(async (files) => (await Promise.all(files.map(async (f) => { const i = new Image(); i.src = `/${f}`; return i.decode().then(() => null, () => f) }))).filter(Boolean),
+    TASKS.flatMap((t) => t.steps.flatMap((_, i) => SCREENS.map((screen) => pictureOf(t.id, i + 1, screen)))))
+  assert.deepEqual(broken, [])
+})
+
+test('How to: every "why" opens its own rule, and the task is still open on the way back, by the link or by the menu (#88)', async () => {
+  const jg = await signIn('JG'); const inView = (id) => jg.locator(`#${id}`).evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight })
+  const back = button(jg, 'Back to How to')
+  for (const t of TASKS.filter((x) => x.why)) for (const id of t.why) {
+    await tab(jg, 'How to'); const task = jg.locator('.task', { has: jg.locator(`#how-${t.id}`) }); if (await task.getAttribute('open') === null) { await task.locator(`#how-${t.id}`).click(); await task.locator('.good-to-know summary').click() }
+    const link = task.locator('.task-why button').nth(t.why.indexOf(id)); const words = await link.innerText(); await link.click()
+    assert.equal(await focusedId(jg), `rule-${id}`, `${t.title}: ${words}`); assert.ok(await inView(`rule-${id}`)); assert.equal(await jg.locator(`#rule-${id} > b`).innerText(), `${words}.`, 'the link is the name of the rule')
+    assert.equal(await back.count(), 1); assert.equal(await jg.locator(`#rule-${id} .back-link`).count(), 1, 'next to that rule'); if (id === 'weekend') await tour(jg, 'how to - why')
+    if (id === t.why[0]) { await back.click(); assert.equal(await focusedId(jg), `how-${t.id}`); assert.ok(await inView(`how-${t.id}`)) } else await tab(jg, 'How to')
+    assert.equal(await task.getAttribute('open'), '', 'still open'); assert.equal(await task.locator('.good-to-know').getAttribute('open'), '', 'and so is Good to know')
+  }
+  await tab(jg, 'Rules'); await see(jg, 'A weekend is a package.'); assert.equal(await back.count(), 0, 'no way back for someone who came by the menu')
+})
+
+test('How to on a phone, at 390 and 360 px: every task open fits, is big enough for a thumb, and a "why" goes there and back (#88) (phone)', async () => {
+  for (const width of [PHONE, SMALL]) {
+    const page = await signIn(width === PHONE ? 'JG' : 'PC', width); await tab(page, 'How to'); await whole(page, `how to phone ${width}`); assert.equal(await sideways(page), 0)
+    for (const t of TASKS) { await tap(page.locator(`#how-${t.id}`)); await taskBox(page, t.id).locator('.task-steps').waitFor(); const more = taskBox(page, t.id).locator('.good-to-know summary'); if (await more.count()) await tap(more) }
+    assert.equal(await page.locator('.task[open]').count(), 15); assert.equal(await page.locator('.good-to-know[open]').count(), 13); assert.equal(await sideways(page), 0); assert.deepEqual(await short(page, '.main'), [])
+    assert.deepEqual(await page.locator('summary').evaluateAll((l) => l.filter((x) => x.getBoundingClientRect().height < 43.5).map((x) => x.innerText)), [])
+    assert.deepEqual(await page.locator('.task-steps, .step-pic img, .step-nav, .task-why button').evaluateAll((l) => l.filter((x) => { const box = x.closest('.card').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right > box.right || x.scrollWidth > x.clientWidth + 1 }).map((x) => x.innerText)), [], 'nothing sticks out of its card')
+    for (const t of await page.locator('.task-steps').allInnerTexts()) assert.doesNotMatch(t, /[*{}]/, 'no stars or brackets from src/howTo.js')
+    await whole(page, `how to phone ${width} open`, { scale: 'css' }) // all 15 pictures at an iPhone's sharpness are taller than a screenshot can be
+    await tap(page.locator('.task', { has: page.locator('#how-change') }).getByRole('button', { name: 'You can give days back' })); assert.equal(await focusedId(page), 'rule-give-back')
+    await tap(button(page, 'Back to How to')); assert.equal(await focusedId(page), 'how-change'); assert.equal(await page.locator('.task[open]').count(), 15)
+  }
+})
+
+test('"First time here?" on the sign-in page: the first task, signed out, and nothing else from the app (#88) (phone)', async () => {
+  for (const width of [1280, PHONE]) {
+    const page = await openApp('nobody', width); const asked = []; page.on('request', (r) => { if (r.url().startsWith(supabase.url)) asked.push(r.url()) })
+    const box = page.locator('.task'); assert.equal(await box.getAttribute('open'), null, 'closed at first'); await tap(page.getByText('First time here?'))
+    const [first] = TASKS
+    assert.deepEqual(await box.locator('.step-says p').allInnerTexts(), saidIn(first.steps[0]).map(bare)); assert.equal((await shownPicture(box)).file, `sign-in-1-${width === PHONE ? 'phone' : 'computer'}.webp`)
+    const page1 = await page.innerText('body'); for (const t of TASKS.slice(1)) assert.ok(!page1.includes(t.title), t.title)
+    assert.equal(await page.locator('.topbar, .nav, .cal, .task-why').count(), 0); assert.deepEqual(asked, [], 'nothing was asked of the database'); assert.equal(await sideways(page), 0); await whole(page, `sign in, first time here ${width}`)
+    await tap(box.getByText('Good to know')); await see(page, bare(first.more[0].text).split('?')[1].trim()); await tap(button(box, 'Next')); assert.equal(await onStep(box), '2 of 4'); assert.equal(await button(page, 'Sign in').count(), 1, 'Next only turns the page, and never sends the form')
+    await tap(button(page, 'Create an account')); await page.getByLabel('Your name').waitFor(); assert.equal(await box.getAttribute('open'), '', 'the steps stay open while they create the account'); assert.equal(await onStep(box), '2 of 4', 'at the same step')
+    await tap(button(page, 'Back to sign in')); await tap(button(page, 'Forgot password?')); assert.equal(await box.count(), 0); await page.context().close()
+  }
+})
+
+test('the menu fits on one line at 1280 px for a scheduler with a number on My requests and on Approvals (#88)', async () => {
+  await asks('SC', 'call', '2027-04-21'); await confirmDays({ '2027-04-20': 'JG' }); await offerAs('JG', 'PD', ['2027-04-20'])
+  const pd = await signIn('PD', 1280); await pd.locator('.nav .badge').nth(1).waitFor(); assert.equal(await pd.locator('.nav-link').count(), 8)
+  const middles = await pd.locator('.brand, .nav-link, .whoami').evaluateAll((l) => l.map((x) => { const { top, bottom } = x.getBoundingClientRect(); return (top + bottom) / 2 }))
+  assert.ok(Math.max(...middles) - Math.min(...middles) < 6, `all on one line: ${middles}`); assert.equal(await sideways(pd), 0); await tour(pd, 'menu 1280')
 })

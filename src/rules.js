@@ -49,8 +49,8 @@ export const AREAS = [
         return { from: '2027-03-14', weeks: 4, marks: put(put({}, [last], 'ask', '', 'last day to ask'), ['2027-04-07'], 'call', 'AA', 'call'),
           says: `AA wants call on Wed Apr 7. The request has to be in by ${short(last)}.` }
       } },
-    { id: 'fills', title: 'The scheduler fills the rest.',
-      text: 'The call scheduler assigns the days nobody asked for, working around approved time off.',
+    { id: 'fills', title: 'Schedulers fill the rest.',
+      text: 'A scheduler assigns the days nobody asked for, working around approved time off.',
       example({ holidays }) {
         const shown = daysBetween('2027-04-11', '2027-04-24')
         const marks = {}
@@ -59,7 +59,7 @@ export const AREAS = [
         }
         const open = shown.filter((d) => !marks[d])
         return { from: shown[0], weeks: 2, marks: put(marks, open, 'open', '', 'open'),
-          says: `AA, BB and CC have the weekends. The call scheduler assigns the days that are left: ${list(open)}.` }
+          says: `AA, BB and CC have the weekends. A scheduler assigns the days that are left: ${list(open)}.` }
       } },
     { id: 'swap', title: 'After that, swap.',
       text: 'You can swap any day, even one day of a weekend, right up to the day itself. You both agree in the app, and no scheduler has to approve.',
@@ -114,10 +114,10 @@ export const AREAS = [
       } },
   ] },
   { name: 'Everything', rules: [
-    { id: 'who-decides', title: 'Who decides.', schedulers: true,
-      text: "The call scheduler handles call and no call. The vacation scheduler handles vacation. Either can cover for the other, and nobody decides their own request. If there's a dispute, the chair has the final decision.",
+    { id: 'who-decides', title: 'Who decides.',
+      text: "Schedulers decide requests, but never their own. One of them is the chair, and the chair's decision is final.",
       example: () => ({ from: '2027-04-11', weeks: 1, marks: put(put({}, ['2027-04-14'], 'ask', 'AA', 'call'), ['2027-04-14'], 'ask', 'BB', 'call'),
-        says: 'AA and BB both ask for call on Wed Apr 14. The call scheduler sees who asked first, approves one and denies the other. AA and BB each get an email.' }) },
+        says: 'AA and BB both ask for call on Wed Apr 14. A scheduler sees who asked first, approves one and denies the other. AA and BB each get an email.' }) },
     { id: 'counts', title: 'How call is counted.',
       text: 'Every day on call adds one to your total. It also goes in a bin: weekdays (Monday to Thursday), weekends (Friday to Sunday) or holidays. A Friday holiday counts as both a holiday and part of the weekend.',
       example({ holidays }) {

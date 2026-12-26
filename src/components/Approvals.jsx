@@ -4,7 +4,7 @@ import { dayList, sentAt } from '../dates.js'
 import { firstDayFirst, isWaiting } from '../timeOff.js'
 import { typeLabel } from './Chip.jsx'
 
-// Mirrors public.can_decide in the database (which is what actually enforces it): PC, PD and MW can each decide any
+// Mirrors public.can_decide in the database (which is what actually enforces it): any scheduler can decide any
 // request except their own (#44).
 export const isScheduler = (data) => ['call_scheduler', 'vacation_scheduler', 'admin'].some((r) => data.myRoles.has(r))
 export function canDecide(r, data) {
@@ -12,16 +12,16 @@ export function canDecide(r, data) {
   return isScheduler(data)
 }
 
-// PD and admins can overrule a decision. Mirrors the checks at the top of public.overrule_request.
+// The chair (vacation_scheduler) and admins can overrule a decision. Mirrors the checks at the top of public.overrule_request.
 export const isOverruler = (data) => data.myRoles.has('vacation_scheduler') || data.myRoles.has('admin')
 // Why an overruler can't overrule this one, or '' if they can.
 export function whyFinal(r, data) {
-  if (!data.myRoles.has('vacation_scheduler') && r.decided_by && data.rolesOf(r.decided_by).has('vacation_scheduler')) return "PD's decisions are final."
+  if (!data.myRoles.has('vacation_scheduler') && r.decided_by && data.rolesOf(r.decided_by).has('vacation_scheduler')) return "The chair's decision is final."
   return ''
 }
 
-// What clicking a request's tag on the calendar opens it for: 'decide' a waiting one, 'overrule' a decided one (PD and
-// MW), or null when it just opens the day. An approved vacation just opens the day: its days are taken back there (#54).
+// What clicking a request's tag on the calendar opens it for: 'decide' a waiting one, 'overrule' a decided one (whoever
+// can, see isOverruler), or null when it just opens the day. An approved vacation just opens the day: its days are taken back there (#54).
 export function opensFor(r, data) {
   if (!r) return null
   if (isWaiting(r)) return canDecide(r, data) ? 'decide' : null

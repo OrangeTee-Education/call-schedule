@@ -3,7 +3,8 @@
 // Each check starts from the 2026 schedule and the 2027 starting one, and undoes everything it did.
 import { after, before, beforeEach, afterEach, describe, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { transformWithEsbuild } from 'vite'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
 import { openSendEmail } from './support/send-email.js'
@@ -13,6 +14,7 @@ import { emailLook } from '../src/emailLook.js'
 import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
+import { namesIn, pictureOf, saidIn, SCREENS, TASKS } from '../src/howTo.js'
 import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
 import { myLines, unseenChanges } from '../src/myRequests.js'
 import { daysGivenUp } from '../src/timeOff.js'
@@ -259,8 +261,8 @@ describe('Who decides', () => {
   })
   test('any scheduler can build and save a month, PD included; call takers can\'t (#32)', async () => {
     for (const who of ['JG', 'SC', 'TC']) {
-      await refused(saveMonth(who, '2027-03'), /Only PC, PD or MW can save a month/)
-      await refused(as(who, 'save_draft', { p_month: '2027-03-01', p_days: {} }), /Only PC, PD or MW can build a month/)
+      await refused(saveMonth(who, '2027-03'), /Only a scheduler can save a month/)
+      await refused(as(who, 'save_draft', { p_month: '2027-03-01', p_days: {} }), /Only a scheduler can build a month/)
     }
     await saveMonth('PC', '2027-03'); await saveMonth('PD', '2027-04'); await saveMonth('MW', '2027-05')
   })
@@ -298,7 +300,7 @@ describe('Nobody signs off their own requests (#28)', () => {
     for (const [who, by] of [['MW', 'PC'], ['PD', 'PC'], ['PC', 'PD']]) {
       const [yes, no] = [await request(who, 'call', '2027-04-20'), await request(who, 'call', '2027-04-21')]
       await approve(by, yes); await deny(by, no)
-      await refused(overrule(who, yes, 'denied'), /your own request|Only PD or an admin/); await refused(overrule(who, no, 'approved'), /your own request|Only PD or an admin/)
+      await refused(overrule(who, yes, 'denied'), /your own request|already made\. Ask the chair/); await refused(overrule(who, no, 'approved'), /your own request|already made\. Ask the chair/)
       await overrule(by === 'PD' ? 'PD' : who === 'PD' ? 'MW' : 'PD', yes, 'denied')
     }
   })
@@ -333,7 +335,7 @@ describe("Overruling a decision that's already made (#23)", () => {
   test("PD's decisions are final; MW can overrule PC and change MW's own, and PD can overrule MW", async () => {
     for (const yes of [true, false]) {
       const id = await decided('JG', 'call', yes ? '2027-04-20' : '2027-04-21', yes, 'PD')
-      await refused(overrule('MW', id, yes ? 'denied' : 'approved'), /PD's decisions are final/)
+      await refused(overrule('MW', id, yes ? 'denied' : 'approved'), /The chair made this decision, and the chair's decision is final/)
       await overrule('PD', id, yes ? 'denied' : 'approved') // PD can change PD's own mind
     }
     const mw = await decided('SC', 'call', '2027-04-22', true, 'MW')
@@ -341,7 +343,7 @@ describe("Overruling a decision that's already made (#23)", () => {
   })
   test("PC and call takers can't overrule, not even PC's own decision", async () => {
     const [yes, no] = [await decided('JG', 'call', '2027-04-20'), await decided('JG', 'call', '2027-04-21', false)]
-    for (const who of ['PC', 'SC', 'JG']) { await refused(overrule(who, yes, 'denied'), /Only PD or an admin/); await refused(overrule(who, no, 'approved'), /Only PD or an admin/) }
+    for (const who of ['PC', 'SC', 'JG']) { await refused(overrule(who, yes, 'denied'), /You can't change a decision that's already made\. Ask the chair\./); await refused(overrule(who, no, 'approved'), /You can't change a decision that's already made\. Ask the chair\./) }
   })
   test('an approved vacation is not overruled as a whole: its days are taken back instead (#54)', async () => {
     const id = await decided('JG', 'vacation', '2027-04-12', true, 'MW', '2027-04-16')
@@ -652,12 +654,12 @@ describe('A scheduler takes back an approved vacation (#54)', () => {
   })
   test("PD's decisions are final: once PD puts a day back, only PD can take it; when PD takes one, only PD can put it back", async () => {
     await vacation(MON, FRI, 'JG', 'PD'); await takeBack('PC', 'JG', [WED, THU]); await putBack('PD', 'JG', [WED, THU])
-    for (const by of ['PC', 'MW']) await refused(takeBack(by, 'JG', [TUE, WED]), /PD put back Wed Apr 14, and PD's decisions are final/)
+    for (const by of ['PC', 'MW']) await refused(takeBack(by, 'JG', [TUE, WED]), /The chair put back Wed Apr 14, and the chair's decision is final/)
     await takeBack('PC', 'JG', [TUE]) // a day PD hasn't put back is still open to them
     await giveBack('JG', (await rows('select id from requests where $1::date = any (days)', [WED]))[0].id, THU)
     await deny('PC', (await rows('select id from requests where $1::date = any (days)', [THU]))[0].id)
-    await refused(takeBack('MW', 'JG', [THU]), /PD put back Thu Apr 15/) // still so after asking to give part of it back
-    await takeBack('PD', 'JG', [WED]); for (const by of ['PC', 'MW']) await refused(putBack(by, 'JG', [WED]), /PD took back Wed Apr 14, and PD's decisions are final/)
+    await refused(takeBack('MW', 'JG', [THU]), /The chair put back Thu Apr 15/) // still so after asking to give part of it back
+    await takeBack('PD', 'JG', [WED]); for (const by of ['PC', 'MW']) await refused(putBack(by, 'JG', [WED]), /The chair took back Wed Apr 14, and the chair's decision is final/)
     await putBack('PD', 'JG', [WED]); assert.ok((await daysOff('JG', 'vacation')).includes(WED))
   })
   test('putting back: some or all of the days, by any scheduler, and the weekends follow', async () => {
@@ -699,7 +701,7 @@ describe('A scheduler takes back an approved vacation (#54)', () => {
     assert.equal(taken.mail[1].text, "PC took back this day of JG's vacation, which you approved: Wed Apr 14. You can put it back on the calendar. After that, only you can take it again.")
     const back = await mail(() => putBack('PD', 'JG', [WED])); assert.deepEqual(back.result.emailed, ['JG', 'PC'])
     assert.equal(back.mail[0].text, "PD put back this day of your vacation: Wed Apr 14. You're off then again.")
-    assert.equal(back.mail[1].text, "PD put back this day of JG's vacation, which you had taken back: Wed Apr 14. PD's decisions are final, so only PD can take it again.")
+    assert.equal(back.mail[1].text, "PD put back this day of JG's vacation, which you had taken back: Wed Apr 14. The chair's decision is final, so only the chair can take it again.")
     await takeBack('PC', 'JG', [FRI]); const own = await mail(() => putBack('PC', 'JG', [FRI])); assert.deepEqual(own.mail.map((m) => m.to), ['jg@test'], 'not about your own action')
     assert.equal(own.mail[0].text, "PC put back this day of your vacation: Fri Apr 16. You're off then again. You're also off call again Sat Apr 17 – Sun Apr 18.")
   })
@@ -1961,6 +1963,65 @@ describe('The calendar feed for phones (#10)', () => {
   })
 })
 
+// The app talks about call takers, schedulers and the chair, and never names someone's job by their initials (#88). Initials
+// that record who did something ("Approved by PD") are put together from the data, so they're never in the code.
+describe('One set of names for people (#88)', () => {
+  const OLD = /\b(PC|PD|MW)\b|call schedulers?\b|vacation schedulers?\b|\badmins?\b/i
+  // The words in some code: its quotes, less those that are only the name of a role.
+  const quoted = (code) => (code.match(/'(?:[^']|'')*'/g) ?? []).filter((q) => q !== "'admin'")
+
+  test('no message from the database, emails included, uses the old words', async () => {
+    const found = (await rows("select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace and proname <> 'test_reminder'")) // that one is only for the SQL editor
+      .flatMap(({ proname, prosrc }) => quoted(prosrc.replace(/--.*$/gm, '')).filter((q) => OLD.test(q)).map((q) => `${proname}: ${q}`))
+    assert.deepEqual(found, [])
+    assert.ok(quoted("raise exception 'Only PD can''t'; x = 'admin'").every((q) => OLD.test(q)), 'and this check would notice')
+  })
+  test("nothing on screen, in the emails' look or in the sign-up emails does either", async () => {
+    const at = (p) => new URL(`../${p}`, import.meta.url)
+    const files = [...readdirSync(at('src'), { recursive: true }).filter((f) => /\.jsx?$/.test(f) && !f.endsWith('PracticeBar.jsx')).map((f) => `src/${f.replaceAll('\\', '/')}`),
+      'supabase/functions/send-email/index.ts', 'supabase/functions/calendar/index.ts', ...readdirSync(at('supabase/templates')).map((f) => `supabase/templates/${f}`)]
+    assert.ok(files.length > 40)
+    for (const file of files) {
+      let text = readFileSync(at(file), 'utf8')
+      if (!file.endsWith('.html')) text = (await transformWithEsbuild(text, file, { sourcemap: false })).code.replace(/"admin"|\badmin:/g, '') // drops the comments, and here the role's name
+      assert.doesNotMatch(text, OLD, file)
+    }
+  })
+  test('the History page says someone was made a scheduler or the chair', () => {
+    const said = (role) => historyCards([{ id: 1, at: '2026-12-16T12:00:00Z', by: 'm', table: 'user_roles', action: 'INSERT', key: 'j', role }], { peopleById: { m: { initials: 'MW' }, j: { initials: 'JG' } } })[0].steps[0].text
+    assert.deepEqual(['call_scheduler', 'admin', 'vacation_scheduler'].map(said), ['MW made JG a scheduler', 'MW made JG a scheduler', 'MW made JG the chair'])
+  })
+})
+
+describe('What the How to page says (#88)', () => {
+  const texts = (t) => [...t.steps.flatMap((s) => [...saidIn(s), s.alt]), ...(t.tips ?? []), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
+  test('every "why" is a rule on the Rules page, and every task has a check that follows it', () => {
+    const followed = readFileSync(new URL('./app.test.js', import.meta.url), 'utf8')
+    for (const t of TASKS) {
+      for (const id of t.why ?? []) assert.ok(RULES.some((r) => r.id === id), `${t.title}: ${id}`)
+      assert.ok(followed.includes(`checkTask('${t.id}'`), `${t.title} has no checkTask in app.test.js`)
+    }
+    assert.equal(new Set(TASKS.map((t) => t.id)).size, TASKS.length)
+  })
+  test('the people in it are made up, its dates fall on the days it says, and its stars and brackets come in pairs', () => {
+    let dates = 0
+    for (const text of TASKS.flatMap(texts)) {
+      assert.doesNotMatch(text, /\b(JG|SC|TC|PC|PD|MW)\b/, text)
+      assert.equal(text.split('**').length % 2, 1, text); assert.equal(text.split('{').length, text.split('}').length, text)
+      for (const [, weekday, date] of text.matchAll(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ((?:Apr|May|Jun) \d+)/g)) { dates++; assert.equal(new Date(`${date}, 2027`).toLocaleDateString('en-US', { weekday: 'short' }), weekday, text) }
+    }
+    assert.ok(dates > 10)
+  })
+  test('every step is short and has a picture for both screens, taken when the step had the names it has now', () => {
+    const taken = JSON.parse(readFileSync(new URL('./support/how-to-pictures.json', import.meta.url), 'utf8'))
+    const names = Object.fromEntries(TASKS.map((t) => [t.id, t.steps.map((s) => saidIn(s).flatMap(namesIn))]))
+    for (const [id, steps] of Object.entries(names)) assert.deepEqual(taken[id], steps, `the steps of "${id}" changed after their pictures were taken. Run: npm run pictures -- ${id}`)
+    const files = TASKS.flatMap((t) => t.steps.flatMap((_, i) => SCREENS.map((screen) => pictureOf(t.id, i + 1, screen).split('/')[1])))
+    assert.deepEqual(readdirSync(new URL('../public/how-to/', import.meta.url)).sort(), files.sort(), 'a picture for each step, and none left over')
+    for (const s of TASKS.flatMap((t) => t.steps)) { assert.ok(s.say.length <= 90 && (s.also ?? '').length <= 90, s.say); assert.ok(s.alt.length > 20 && !s.alt.includes('**'), s.say) }
+  })
+})
+
 describe('Getting in', () => {
   test("someone who isn't signed in can't do anything", async () => {
     for (const [fn, args] of [['submit_request', { p_type: 'call', p_start: '2027-04-20' }], ['save_month', { p_month: '2027-04-01', p_days: {} }], ['save_draft', { p_month: '2027-04-01', p_days: {} }], ['give_back_day', { p_id: person.JG, p_day: '2027-04-20' }], ['overrule_request', { p_id: person.JG, p_approve: true }]]) {
@@ -2084,16 +2145,16 @@ describe('The Rules page (#9)', () => {
     const still = await daysOff('JG', 'blackout')
     assert.deepEqual(still, tagged(ex, 'AA no call')); assert.deepEqual(had.filter((d) => !still.includes(d)), tagged(ex, 'opens'))
   })
-  test('12: two people ask for one day; either scheduler decides, never their own; the chair has the last word; both are emailed', async () => {
+  test('12: two people ask for one day; any scheduler decides, never their own; the chair has the last word; both are emailed', async () => {
     const [day] = Object.keys(example(12).marks)
     const [a, b] = [await request('JG', 'call', day), await request('SC', 'call', day)]
     const before = (await sent()).length
     await approve('PC', a); await deny('PD', b); assert.equal(await onCall(day), 'JG')
     assert.deepEqual((await sent()).slice(before).map((m) => m.to).sort(), ['jg@test', 'sc@test'])
-    const vacation = await request('TC', 'vacation', '2027-04-20'); await approve('PC', vacation) // covering for the vacation scheduler
+    const vacation = await request('TC', 'vacation', '2027-04-20'); await approve('PC', vacation) // any scheduler can
     const own = await request('PC', 'call', '2027-04-21'); await assert.rejects(approve('PC', own)); await approve('PD', own)
     await overrule('PD', a, 'denied'); assert.equal(await onCall(day), null)
-    await refused(overrule('MW', a, 'approved'), /PD's decisions are final/)
+    await refused(overrule('MW', a, 'approved'), /The chair made this decision, and the chair's decision is final/)
   })
   test('13: the numbers in the example are the ones the counts show', async () => {
     const days = tagged(example(13), 'AA call'); assert.deepEqual(days, await pkg('2027-06-18'))

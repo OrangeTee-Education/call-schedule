@@ -8,6 +8,7 @@
     "practice": "node scripts/practice.js",
     "build": "vite build",
     "preview": "vite preview",
+    "pictures": "node scripts/how-to-pictures.js",
     "test": "node --test --test-reporter=spec tests/rules.test.js tests/app.test.js",
     "test:rules": "node --test --test-reporter=spec tests/rules.test.js",
     "test:app": "node scripts/test-app.js chrome",

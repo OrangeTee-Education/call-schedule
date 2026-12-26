@@ -119,6 +119,16 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
       if (inside(e) || pressedInside || e.target.closest?.('.day')) return
       onClose()
     }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('click', onClick)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('click', onClick)
+    }
+  }, [anchor, onClose])
+
+  // Before it's painted, so a key pressed the moment it opens isn't lost (#88).
+  useLayoutEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         onClose()
@@ -131,14 +141,8 @@ export default function DayPopup({ anchor, label, onClose, avoid, spot, children
         if (items.length && wrapTo !== -1) { e.preventDefault(); items[wrapTo].focus() }
       }
     }
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('click', onClick)
     document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('click', onClick)
-      document.removeEventListener('keydown', onKey)
-    }
+    return () => document.removeEventListener('keydown', onKey)
   }, [anchor, onClose])
 
   return createPortal(

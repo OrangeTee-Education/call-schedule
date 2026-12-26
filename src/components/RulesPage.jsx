@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { AREAS, RULES, exampleWeeks } from '../rules.js'
 import { long, short } from '../dates.js'
 
@@ -5,7 +6,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 // To an example, or back to its rule. Moves the keyboard and screen readers there too. Not a # link: the app reads
 // those as a request to open (#44).
-function goTo(id) {
+export function goTo(id) {
   const el = document.getElementById(id)
   el?.scrollIntoView({ block: 'start' })
   el?.focus({ preventScroll: true })
@@ -37,9 +38,9 @@ function ExampleCalendar({ example, holidays, label }) {
 }
 
 // The rules everyone goes by (#9), then an example of each. What it says is in src/rules.js.
-export default function RulesPage({ data }) {
-  const holding = (role) => data.people.filter((p) => data.rolesOf(p.id).has(role)).map((p) => p.initials).join(' and ')
-  const [callScheduler, vacationScheduler] = ['call_scheduler', 'vacation_scheduler'].map(holding)
+// `from` is the rule someone came to from a task on the How to page (#88). It opens there, with a link back next to it.
+export default function RulesPage({ data, from, onBack }) {
+  useEffect(() => { if (from) goTo(`rule-${from}`) }, []) // eslint-disable-line react-hooks/exhaustive-deps -- only on arriving
   return (
     <div className="stack rules">
       <h1 className="month-title">Rules</h1>
@@ -49,17 +50,15 @@ export default function RulesPage({ data }) {
           <ol className="rule-list" start={RULES.find((r) => r.id === area.rules[0].id).n}>
             {RULES.filter((r) => area.rules.some((a) => a.id === r.id)).map((r) => (
               <li key={r.id} id={`rule-${r.id}`} tabIndex={-1}>
-                <b>{r.title}</b> {r.text}
-                {r.schedulers && callScheduler && vacationScheduler && (
-                  <span className="rule-now"> Right now, the call scheduler is {callScheduler} and the vacation scheduler is {vacationScheduler}.</span>
-                )}{' '}
+                <b>{r.title}</b> {r.text}{' '}
                 <button className="link-btn" onClick={() => goTo(`example-${r.id}`)}>See example<span className="sr"> of rule {r.n}</span></button>
+                {from === r.id && <> <button className="link-btn back-link" onClick={onBack}>Back to How to</button></>}
               </li>
             ))}
           </ol>
         </section>
       ))}
-      <p className="muted small rules-note">Think a rule should be different? Talk to the call scheduler or the vacation scheduler.</p>
+      <p className="muted small rules-note">Think a rule should be different? Talk to a scheduler.</p>
 
       <h2 className="examples-title">Examples</h2>
       <p className="muted small rules-note">AA, BB and CC are made up. These aren't real assignments.</p>
