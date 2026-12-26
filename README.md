@@ -48,7 +48,7 @@ A small web app for the department's informal call schedule. Call takers request
 | Wording of the confirm and reset emails | `supabase/templates/` |
 | Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
 | Automatic checks that the rules still hold | `tests/`, run by `.github/workflows/checks.yml` |
-| The practice copy (`npm run practice`), its Emails outbox and its Phone calendar | `scripts/practice.js`, `PracticeBar.jsx` |
+| The practice copy (`npm run practice`), its Emails outbox and its Phone calendar | `scripts/practice.js`, `PracticeBar.jsx`; its January is in `scripts/practice-january.js` |
 | How Claude works on this repo, and what a code review looks for (#70) | `CLAUDE.md`, `REVIEW.md` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
@@ -408,7 +408,7 @@ The two values in `.env.example` are public (they ship to every browser). Netlif
 npm run practice
 ```
 
-Opens the app on a throwaway copy of the schedule, with a purple bar that signs you in as any of the six. Use it to try something as PC or PD, or to see a change whose database part isn't live yet. It never touches the real schedule, and stopping it (Ctrl+C) forgets everything. `npm run dev` is the one that uses the real data.
+Opens the app on a throwaway copy of the schedule, with a purple bar that signs you in as any of the six. Use it to try something as PC or PD, or to see a change whose database part isn't live yet. January 2027 starts out finished, as it was on the real schedule on Dec 26, 2026; it doesn't follow later changes there. The other months of 2027 have only the holiday commitments, so there are months to build. It never touches the real schedule, and stopping it (Ctrl+C) forgets everything. `npm run dev` is the one that uses the real data.
 
 ## Checks that the rules still hold
 
