@@ -1,6 +1,10 @@
 // What the How to page says (#88): 15 tasks, each with its steps. They're written here once. The page, "First time here?" on
-// the sign-in page and the checks in tests/app.test.js all read them from here, and the checks follow every task on a
-// computer and a phone. Change a screen: change its steps here too, in the same pull request.
+// the sign-in page, the pictures and the checks in tests/app.test.js all read them from here, and the checks follow every
+// task on a computer and a phone. Change a screen: change its steps here too, in the same pull request.
+//
+// A step is one short line to do, `say`, with at most a line under it, `also`, and a picture. `alt` says what the picture
+// shows, for someone who can't see it, on a computer and a phone alike. The pictures are in public/how-to, taken by
+// `npm run pictures`. A check fails if the names in a step aren't the ones that were there when its picture was taken.
 //
 // **Two stars** go around words exactly as they are on the screen: a button, a heading, a choice. The checks look for every
 // one of them, so a button that was renamed or taken out makes a check fail.
@@ -8,27 +12,35 @@
 // them as an example, and a check puts its own in. Empty ones, {}, mean that more words follow: **Send{}** is "Send 5 days".
 // A tip that starts with "On a phone" is followed only on a phone.
 //
-// Each task can also have `tips`, an `example`, `more` (`ask` is a question in front of it), a `table` after one of its
-// steps, and `why`: rules on the Rules page, by their id in src/rules.js. AA, BB and CC are made up.
+// The rest of a task is under "Good to know": `tips`, an `example`, `more` (`ask` is a question in front of it), and `why`:
+// rules on the Rules page, by their id in src/rules.js. AA, BB and CC are made up.
 export const PHONE_NOTE = 'On a phone, the pages are under Menu.'
 
 export const SECTIONS = [
   { name: 'For everyone', tasks: [
     { id: 'sign-in', title: 'Sign in the first time',
       steps: [
-        'Go to call.orangeteelabs.com and click **Create an account**.',
-        'Fill in your name, the initials you go by on the schedule, your email, and a password of at least 8 characters. Click **Create account**.',
-        'Open the email from Anesthesia Schedule (check spam too). Click its link, then **Confirm my email**.',
-        'Wait for a scheduler to approve your account. The schedule then opens by itself.',
+        { say: 'Click **Create an account**.', also: "It's on the sign-in page, at call.orangeteelabs.com.",
+          alt: 'The sign-in page, with Create an account under the Sign in button.' },
+        { say: 'Fill in the form, then click **Create account**.', also: 'Use the initials you go by on the schedule, and a password of at least 8 characters.',
+          alt: 'The form, filled in with a name, initials, an email and a password.' },
+        { say: 'Click the link in our email, then **Confirm my email**.', also: "The email is from Anesthesia Schedule. Check spam too.",
+          alt: 'The page the link opens, with one button: Confirm my email.' },
+        { say: 'Wait for a scheduler to approve your account.', also: 'The schedule then opens by itself.',
+          alt: 'A page saying the account is waiting for a scheduler to approve it.' },
       ],
       more: [{ ask: 'Forgot your password later?', text: 'Click **Forgot password?** on the sign-in page.' }] },
 
     { id: 'call', title: 'Ask for call or no call',
       steps: [
-        'On the Calendar, click the day. Use **‹** and **›** to change months.',
-        'Read which days your request covers. A weekend brings other days with it.',
-        'Add a note if you want one, then click **Request call** or **Request no call**.',
-        'It shows in red until a scheduler decides. Approved call turns green and approved no call turns purple. A denied request leaves the calendar.',
+        { say: 'Click the day.', also: 'Use **‹** and **›** to change months.',
+          alt: 'The Calendar at May 2027, with Fri May 14 and the arrow for the next month circled.' },
+        { say: 'Read which days your request covers.', also: 'A weekend brings other days with it.',
+          alt: 'The day, Friday, May 14. It says a call request covers Mon May 10, Fri May 14 – Sun May 16 and Thu May 20.' },
+        { say: 'Click **Request call** or **Request no call**.', also: 'Add a note first if you want one.',
+          alt: 'The two buttons, under the box for a note.' },
+        { say: 'It shows in red until a scheduler decides.', also: 'Then green for call, or purple for no call. A denied request leaves the calendar.',
+          alt: "The Calendar, with AA's call request in red on all five days." },
       ],
       example: 'AA clicks Fri May 14, 2027. **Request call** covers Mon May 10, Fri May 14 – Sun May 16 and Thu May 20. **Request no call** covers just Fri May 14 – Sun May 16. The last day to ask is Thu Apr 15.',
       more: [{ ask: "No Request call button, or can't click it?", text: 'Someone already has a day it would cover, you already have a request there, or requests have closed. The day says which. If someone has the day, swap with them.' }],
@@ -36,11 +48,16 @@ export const SECTIONS = [
 
     { id: 'vacation', title: 'Ask for vacation',
       steps: [
-        'On the Calendar, click the first day you want off, then **Request vacation**. That day is now picked.',
-        'Click each other day you want off. Click a day again to take it out.',
-        "Check the days on the card. It also says which weekend days you'd be kept off call.",
-        'Click **Send{}**. The button says how many days, such as **Send {5 days}**.',
-        'The days show in red until a scheduler decides, then blue.',
+        { say: 'Click the first day you want off, then **Request vacation**.', also: 'That day is now picked.',
+          alt: 'The day, Monday, June 7, with the Request vacation button.' },
+        { say: 'Click each other day you want off.', also: 'Click a day again to take it out.',
+          alt: 'The Calendar, with Mon Jun 7 to Fri Jun 11 picked.' },
+        { say: 'Check the days on the card.', also: "It also says which weekend days you'd be kept off call.",
+          alt: 'The card, listing Mon Jun 7 – Fri Jun 11 and the weekend days kept off call.' },
+        { say: 'Click **Send{}**.', also: 'The button says how many days, such as **Send {5 days}**.',
+          alt: 'The card, with the button Send 5 days.' },
+        { say: 'The days show in red until a scheduler decides, then blue.',
+          alt: "The Calendar, with AA's vacation in red on all five days." },
       ],
       example: 'AA wants Mon Jun 7 – Fri Jun 11, 2027 off. AA clicks Mon Jun 7 and **Request vacation**, then the other four days, then **Send {5 days}**.',
       more: [
@@ -51,15 +68,17 @@ export const SECTIONS = [
 
     { id: 'change', title: 'Change your mind',
       steps: [
-        'Click the day on the Calendar, or find the request on My requests.',
-        'Click the button for where it stands:',
-        "If it asks whether you're sure, read which days it covers, then click the red button. **Keep it** changes nothing.",
+        { say: 'Find the request on My requests, or click its day.', also: 'What to click next depends on where it stands.',
+          alt: 'My requests, with a request still waiting, an approved call and an approved vacation.' },
+        { say: 'Still waiting? Click **Delete request**.', also: "It's gone right away.",
+          alt: 'A waiting request, with the button Delete request.' },
+        { say: 'Approved call or no call? Click **Ask to withdraw**.', also: 'A scheduler has to release the days.',
+          alt: 'A day with approved call, and the button Ask to withdraw.' },
+        { say: 'Approved vacation? Click **Give back {Fri Jun 11}** or **Give back all {5} days**.', also: 'You stay off until a scheduler releases them.',
+          alt: 'A vacation day, with a button to give back that day and one to give back all five.' },
+        { say: "If it asks whether you're sure, read the days, then click the red button.", also: '**Keep it** changes nothing.',
+          alt: 'The question Give back Mon Jun 7 – Fri Jun 11?, with a red button and Keep it.' },
       ],
-      table: { after: 2, head: ['Your request is', 'Click', 'What happens'], rows: [
-        ['Still waiting', '**Delete request**', "It's gone right away"],
-        ['Approved call or no call', '**Ask to withdraw**', 'A scheduler has to release the days'],
-        ['Approved vacation', '**Give back {Fri Jun 11}** for one day, or **Give back all {5} days**', 'You stay off until a scheduler releases them'],
-      ] },
       tips: [
         'It asks for any vacation you give back, and for any request that covers more than one day.',
         'To give back just one day of a longer vacation, click that day on the Calendar.',
@@ -70,11 +89,16 @@ export const SECTIONS = [
 
     { id: 'give', title: 'Give away or trade a day',
       steps: [
-        'On the Calendar, click your day. Under **Swap this call**, choose who to swap with.',
-        'If you have other days in that package, choose just this day or all of them.',
-        "Choose **Give {it} away**, or **Trade for one of {BB}'s days** and tick the days you'd take.",
-        'Click **Ask {BB} to take {it}** or **Offer {BB} this trade**.',
-        'Nothing changes until BB confirms.',
+        { say: 'Click your day. Under **Swap this call**, choose who to swap with.',
+          alt: "One of AA's days on call, with BB chosen under Swap this call." },
+        { say: 'Choose just this day, or all of that package.', also: "You're only asked if you have other days in it.",
+          alt: "The choice between just Sat May 15 and all of AA's days in that weekend." },
+        { say: "Choose **Give {it} away** or **Trade for one of {BB}'s days**.", also: "For a trade, tick the days you'd take.",
+          alt: 'The two choices, to give it away or to trade.' },
+        { say: 'Click **Ask {BB} to take {it}** or **Offer {BB} this trade**.', also: 'The button follows what you chose.',
+          alt: 'The button Ask BB to take it.' },
+        { say: 'Nothing changes until BB confirms.', also: 'My requests shows where it stands.',
+          alt: "My requests, with a line for Sat May 15 that's waiting for BB." },
       ],
       example: 'AA has the weekend of Fri May 14, 2027 and gives BB just Sat May 15. AA keeps the other days.',
       more: [{ ask: 'Made an offer by mistake?', text: 'Click **Cancel** on its line on My requests.' }],
@@ -82,37 +106,52 @@ export const SECTIONS = [
 
     { id: 'get', title: 'Get a day someone else has',
       steps: [
-        'On the Calendar, click their day. Look under **Swap with {BB}**.',
-        'If BB has other days in that package, choose just this day or all of them.',
-        'Choose **Just ask for {it}**, or **Trade: offer one of my days in return** and tick the days BB would take.',
-        'Click **Ask {BB} for {it}** or **Offer {BB} this trade**. Nothing changes until BB confirms.',
+        { say: 'Click their day. Look under **Swap with {BB}**.',
+          alt: "One of BB's days on call, with Swap with BB." },
+        { say: 'Choose just this day, or all of that package.', also: "You're only asked if BB has other days in it.",
+          alt: "The choice between just Sat May 15 and all of BB's days in that weekend." },
+        { say: 'Choose **Just ask for {it}** or **Trade: offer one of my days in return**.', also: 'For a trade, tick the days BB would take.',
+          alt: 'The two choices, to just ask for it or to trade.' },
+        { say: 'Click **Ask {BB} for {it}** or **Offer {BB} this trade**.', also: 'Nothing changes until BB confirms.',
+          alt: 'The button Ask BB for it.' },
       ],
       why: ['swap'] },
 
     { id: 'answer', title: 'Answer a swap offer',
       steps: [
-        "Open My requests. The number next to it means there's something to look at.",
-        'On the line waiting for you, click **Show on calendar**.',
-        'Read who takes what, and any warning.',
-        'Click **Confirm swap** (or **Confirm trade**) or **Decline**.',
+        { say: 'Open My requests.', also: "The number next to it means there's something to look at.",
+          alt: 'The menu, with a number next to My requests.' },
+        { say: 'Click **Show on calendar**.', also: "It's on the line waiting for you.",
+          alt: 'My requests, with an offer from BB that says Waiting for you.' },
+        { say: 'Read who takes what, and any warning.',
+          alt: "BB's offer on its day, saying who would take which day." },
+        { say: 'Click **Confirm swap** (or **Confirm trade**) or **Decline**.',
+          alt: 'The offer, with the buttons Confirm swap and Decline.' },
       ],
       more: [{ ask: 'Off that day?', text: "The button says **Give up {Sat May 15} and confirm** instead. You'd be on call that day, and the rest of your time off stays." }],
       why: ['swap'] },
 
     { id: 'follow', title: 'See what happened to a request',
       steps: [
-        'Open My requests. **Current** lists everything still open, soonest first.',
-        "Read the line. It shows every step with its date and time, and who it's waiting for.",
-        'If it says "Waiting for you to acknowledge it", click **Acknowledge**.',
-        'Settled ones are under **History**, at the bottom. Click it to open it.',
+        { say: 'Open My requests.', also: '**Current** lists everything still open, soonest first.',
+          alt: 'My requests, with the requests still open under Current.' },
+        { say: 'Read the line.', also: "It shows every step with its date and time, and who it's waiting for.",
+          alt: 'One line: AA asked for call on Wed May 26, and a scheduler denied it.' },
+        { say: 'If it asks you to, click **Acknowledge**.', also: 'Then it moves to History.',
+          alt: 'The same line, with the button Acknowledge.' },
+        { say: 'Click **History** to see the settled ones.', also: "It's at the bottom of My requests.",
+          alt: 'History on My requests, open, with the settled request in it.' },
       ],
       more: [{ ask: 'Want to know about a day, not a request?', text: "Click the day on the Calendar, then **History of this day**. For everyone's requests, open the History page from the menu." }] },
 
     { id: 'phone', title: "Put your days on your phone's calendar",
       steps: [
-        'Open Settings and find **Calendar on your phone**.',
-        'Click **Make my link**, then **Copy**.',
-        'Open **Add it to iPhone**, **Add it to Google Calendar** or **Add it to Outlook**, and follow the steps there.',
+        { say: 'Open Settings and find **Calendar on your phone**.',
+          alt: 'Settings, at Calendar on your phone.' },
+        { say: 'Click **Make my link**, then **Copy**.',
+          alt: 'The new link, with the button Copy next to it.' },
+        { say: 'Open **Add it to iPhone**, **Add it to Google Calendar** or **Add it to Outlook**.', also: 'Follow the steps there.',
+          alt: 'The three lines under the link, with the steps for iPhone open.' },
       ],
       tips: [
         'Keep the link to yourself. Anyone who has it can see your days.',
@@ -121,19 +160,26 @@ export const SECTIONS = [
 
     { id: 'emails', title: 'Choose which emails you get',
       steps: [
-        'Open Settings and find **Email notifications**.',
-        "Untick any email you don't want. It saves by itself.",
-        'Under **Replies**, choose whether people can reply to emails you cause.',
+        { say: 'Open Settings and find **Email notifications**.',
+          alt: 'Settings, at Email notifications.' },
+        { say: "Untick any email you don't want.", also: 'It saves by itself.',
+          alt: "The list of emails, with Swaps I'm part of unticked." },
+        { say: 'Under **Replies**, choose whether people can reply to emails you cause.',
+          alt: 'Replies, with its one box to tick.' },
       ] },
   ] },
 
   { name: 'For schedulers', tasks: [
     { id: 'decide', title: 'Approve or deny a request',
       steps: [
-        'Open Approvals and click **Show on calendar** next to a request. Or click its red tag on the Calendar.',
-        "Read who asked first, any rule it goes against, and the person's counts before and after.",
-        'Add a note if you want one, then click **Approve** or **Deny**.',
-        'Click **Next{}** to go on to the next one, or **Done**.',
+        { say: 'Open Approvals and click **Show on calendar**.', also: "Or click the request's red tag on the Calendar.",
+          alt: 'Approvals, with two requests waiting, each with Show on calendar.' },
+        { say: 'Read what it says before you decide.', also: "Who asked first, any rule it goes against, and the person's counts before and after.",
+          alt: "AA's call request on its day, with whether it fits the rules and AA's counts." },
+        { say: 'Click **Approve** or **Deny**.', also: 'Add a note first if you want one.',
+          alt: 'The buttons Approve and Deny, under the box for a note.' },
+        { say: 'Click **Next{}** for the next one, or **Done**.',
+          alt: 'The answer, Approved, with a button for the next request and Done.' },
       ],
       tips: [
         'For a request to withdraw or give back days, the buttons are **Release days** and **Keep as is**.',
@@ -146,11 +192,16 @@ export const SECTIONS = [
 
     { id: 'build', title: 'Build a month and save it',
       steps: [
-        'On the Calendar, go to the month and click **Build {February}** (the button names the month).',
-        "Decide any requests listed at the top. The month can't be saved until you do.",
-        'Click a day, then the person to put on it. A weekend fills the whole package unless you choose just that day.',
-        'Keep going until every day is filled. The counts change with each pick.',
-        'Click **Save {February}**, then **Save and show everyone**.',
+        { say: 'Go to the month and click **Build {February}**.', also: 'The button names the month.',
+          alt: 'The Calendar at February 2027, with the button Build February.' },
+        { say: 'Decide any requests waiting in that month.', also: "The month can't be saved until you do.",
+          alt: 'While building, a request from CC to decide before saving.' },
+        { say: 'Click a day, then the person to put on it.', also: 'A weekend fills the whole package unless you choose just that day.',
+          alt: 'A Friday, with the people who can be picked and the counts each would have.' },
+        { say: 'Keep going until every day is filled.', also: 'The counts change with each pick.',
+          alt: 'The month with every day filled, and the count of filled days.' },
+        { say: 'Click **Save {February}**, then **Save and show everyone**.',
+          alt: 'The question before saving, with the button Save and show everyone.' },
       ],
       tips: [
         "Only you can see the draft. It's kept as you go, so you can click **Stop building** and come back with **Continue building {February}**.",
@@ -162,29 +213,40 @@ export const SECTIONS = [
 
     { id: 'change-month', title: 'Change a month after saving it',
       steps: [
-        'On the Calendar, go to the month and click **Change {February}**.',
-        "Click the day. If it's part of a package, choose the whole package or just that day.",
-        'Click the person to put on it.',
-        'Click **Save {February}**, then **Save and show everyone**. Before you do, it lists who loses which days. Each of them gets an email.',
+        { say: 'Go to the month and click **Change {February}**.', also: 'The button names the month.',
+          alt: 'The Calendar at a saved February 2027, with the button Change February.' },
+        { say: 'Click the day.', also: "If it's part of a package, choose the whole package or just that day.",
+          alt: 'Saturday, February 6, with the choice between the whole package and just that day.' },
+        { say: 'Click the person to put on it.',
+          alt: 'The people who can be picked for that day.' },
+        { say: 'Click **Save {February}**, then **Save and show everyone**.', also: 'It first lists who loses which days. Each of them gets an email.',
+          alt: 'The question before saving, saying who loses Sat Feb 6 and to whom.' },
       ],
       tips: ['On a phone, **Save {February}** is just **Save**.'],
       more: [{ text: "Days that have passed and days from a swap can't be changed." }] },
 
     { id: 'take-back', title: 'Take back or put back a vacation day',
       steps: [
-        "On the Calendar, click a day of the person's vacation.",
-        'Click **Take back vacation days** and tick the days.',
-        'Read what else opens up, such as the weekend next to it. Add a note if you want one.',
-        'Click **Take back{}**. The button names the day, or how many. It happens right away, and the person gets an email.',
+        { say: "Click a day of the person's vacation.",
+          alt: "The Calendar, with AA's vacation in blue from Mon Jun 7 to Fri Jun 11." },
+        { say: 'Click **Take back vacation days** and tick the days.',
+          alt: "AA's vacation days in a list, with Fri Jun 11 ticked." },
+        { say: 'Read what else opens up.', also: 'Such as the weekend next to it. Add a note if you want one.',
+          alt: 'What opens up: the weekend that the vacation blocks now.' },
+        { say: 'Click **Take back{}**.', also: 'It happens right away, and the person gets an email.',
+          alt: 'The button Take back Fri Jun 11.' },
       ],
       more: [{ text: 'To undo it, click the same day, then **Put back vacation days**, tick the days, and click **Put back{}**. If the chair took the day back, only the chair can put it back.' }],
       why: ['approved', 'who-decides'] },
 
     { id: 'account', title: 'Approve a new account',
       steps: [
-        'Open Approvals and find **New account{}**.',
-        'Check the initials. It says whether they link to someone already on the schedule or add a new call taker.',
-        'Click **Approve** or **Deny**.',
+        { say: 'Open Approvals and find **New account{}**.',
+          alt: 'Approvals, with a new account waiting.' },
+        { say: 'Check the initials.', also: 'It says whether they link to someone already on the schedule or add a new call taker.',
+          alt: 'The initials on the new account, and what approving it does.' },
+        { say: 'Click **Approve** or **Deny**.',
+          alt: 'The buttons Approve and Deny on the new account.' },
       ] },
   ] },
 ]
@@ -193,8 +255,13 @@ export const SECTIONS = [
 export const TASKS = SECTIONS.flatMap((s) => s.tasks).map((t, i) => ({ ...t, n: i + 1 }))
 export const FIRST_TIME = TASKS[0] // the one people can read before they sign in
 
+// Each step has a picture for a computer and one for a phone, in public/how-to. `step` counts from 1.
+export const SCREENS = ['computer', 'phone']
+export const pictureOf = (id, step, screen) => `how-to/${id}-${step}-${screen}.webp`
+
 // A sentence in pieces, for the page: [{ text, bold }].
 export const pieces = (text) => text.split('**').map((t, i) => ({ text: i % 2 ? t.replace(/[{}]/g, '') : t, bold: i % 2 === 1 })).filter((p) => p.text)
 
-// For the checks: the words from the screen in a sentence, with their brackets.
+// For the checks and the pictures: everything a step says, and the words from the screen in a sentence, with their brackets.
+export const saidIn = (step) => [step.say, step.also].filter(Boolean)
 export const namesIn = (text) => text.split('**').filter((_, i) => i % 2)

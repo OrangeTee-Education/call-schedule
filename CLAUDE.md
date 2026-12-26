@@ -36,6 +36,7 @@ Matt publishes on Netlify himself.
 ## Changing a screen
 In the same pull request, update that screen's steps on the How to page. They're in `src/howTo.js`, and the checks follow them.
 A renamed button makes a check fail. A new or changed step may not, so read the whole task again.
+Then run `npm run pictures`, which retakes the page's pictures, and look at each one that changed. No check sees a new color or layout.
 
 ## Before asking Matt to merge
 1. Wait for the GitHub checks to pass.

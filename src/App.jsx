@@ -96,7 +96,7 @@ export default function App() {
   const [visit, setVisit] = useState(0) // clicking My requests while it's open is a new visit to it (#84)
   const [month, setMonth] = useState(null) // the month someone moved the calendar to; null shows the current one
   const [historyMonth, setHistoryMonth] = useState(null) // the month a day's pop-up opened History on ('2027-04'); null follows the calendar
-  const [howOpen, setHowOpen] = useState([]) // the tasks open on the How to page, still open after a look at another page (#88)
+  const [howPlaces, setHowPlaces] = useState({}) // where they are in each task on the How to page, still there after a look at another page (#88)
   const [why, setWhy] = useState(null) // the "why" link they followed there: { task, rule }, and just { task } once they're back
   const [building, setBuilding] = useState(false) // a scheduler is building the month on screen (#32)
   const [recovering, setRecovering] = useState(false)
@@ -175,7 +175,7 @@ export default function App() {
     setData(null)
     setMonth(null)
     setBuilding(false)
-    setHowOpen([])
+    setHowPlaces({})
     setWhy(null)
     if (userId) reload()
   }, [userId, reload])
@@ -309,7 +309,7 @@ export default function App() {
         {tab === 'approvals' && <Approvals data={data} reload={reload} openRequest={openRequest} />}
         {tab === 'history' && <HistoryPage key={historyMonth} data={data} isScheduler={isScheduler}
           month={historyMonth ?? (month ? `${month.y}-${pad(month.m + 1)}` : todayIso().slice(0, 7))} />}
-        {tab === 'howto' && <HowToPage open={howOpen} setOpen={setHowOpen} back={why?.task}
+        {tab === 'howto' && <HowToPage places={howPlaces} setPlaces={setHowPlaces} back={why?.task}
           onWhy={(task, rule) => { setWhy({ task, rule }); setTab('rules') }} />}
         {tab === 'rules' && <RulesPage data={data} from={why?.rule} onBack={() => { setWhy({ task: why.task }); setTab('howto') }} />}
         {tab === 'settings' && <Settings data={data} reload={reload} />}

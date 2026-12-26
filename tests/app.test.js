@@ -17,7 +17,7 @@ import { buildSite, startSite } from './support/site.js'
 import { fillMonth } from './support/fill.js'
 import { dayList, sentAt } from '../src/dates.js'
 import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
-import { namesIn, TASKS } from '../src/howTo.js'
+import { namesIn, pictureOf, saidIn, SCREENS, TASKS } from '../src/howTo.js'
 
 const NOW = new Date(`${TODAY}T12:00:00`)
 delete process.env.TEST_DATABASE_URL // the app checks always use the built-in database
@@ -2581,7 +2581,7 @@ async function onTheScreen(page, name, parts, within) {
 }
 function howTo(page, id, phone) {
   const t = TASKS.find((x) => x.id === id)
-  const said = [...t.steps, ...(t.table?.rows.flat() ?? []), ...(t.tips ?? []).filter((x) => phone || !x.startsWith('On a phone')), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
+  const said = [...t.steps.flatMap(saidIn), ...(t.tips ?? []).filter((x) => phone || !x.startsWith('On a phone')), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
   const names = [...new Set(said.flatMap(namesIn))]
   const left = new Set(names)
   const find = async (name, parts, within = 'body') => { assert.ok(names.includes(name), `the steps of "${t.title}" don't have "${name}"`); const el = await onTheScreen(page, name, parts, within); left.delete(name); return el }
@@ -2648,7 +2648,7 @@ checkTask('vacation', async ({ width, steps }) => {
 
 checkTask('change', async ({ width, steps }) => {
   await asks('JG', 'no_call', '2027-05-04'); await decides('PC', await asks('JG', 'call', '2027-05-26'), true); await decides('PC', await asks('JG', 'vacation', '2027-06-07', '2027-06-11'), true)
-  const jg = await signIn('JG', width); const how = steps(jg); const [keep, del, withdraw, giveOne, giveAll, giveThem] = how.names
+  const jg = await signIn('JG', width); const how = steps(jg); const [del, withdraw, giveOne, giveAll, keep, giveThem] = how.names
   await tab(jg, 'My requests'); await line(jg, 'Tue May 4').waitFor(); await how.click(del); await line(jg, 'Tue May 4').waitFor({ state: 'detached' })
   await clickDay(jg, '2027-05-26'); await how.click(withdraw); await see(jg, 'Asked to withdraw. The scheduler has to release the days.'); await tap(button(jg, 'Done'))
   await clickDay(jg, '2027-06-11'); await how.click(giveOne, 'Fri Jun 11'); await see(jg, 'Give back Fri Jun 11?'); await how.click(keep)
@@ -2787,27 +2787,58 @@ checkTask('account', async ({ width, steps }) => {
 test('How to: just before Rules in the menu, the same 15 tasks for everyone, all closed, and the ones you open stay open (#88)', async () => {
   const tc = await signIn('TC'); assert.deepEqual(await tc.locator('.nav-link').allInnerTexts(), ['Calendar', 'Counts', 'My requests', 'History', 'How to', 'Rules', 'Settings'])
   await tab(tc, 'How to'); assert.equal(await tc.innerText('h1'), 'How to'); await see(tc, 'On a phone, the pages are under Menu.')
-  const list = (name) => tc.getByRole('region', { name, exact: true }).locator('summary').allInnerTexts()
+  const list = (name) => tc.getByRole('region', { name, exact: true }).locator('.task > summary').allInnerTexts()
   assert.deepEqual([...await list('For everyone'), ...await list('For schedulers')], TASKS.map((t) => `${t.n}. ${t.title}`)); assert.equal((await list('For everyone')).length, 10); assert.equal(TASKS.length, 15)
-  const opened = () => tc.locator('.task[open] summary').allInnerTexts()
+  const opened = () => tc.locator('.task[open] > summary').allInnerTexts()
   assert.deepEqual(await opened(), [], 'all closed'); await tc.locator('#how-vacation').click(); await tc.locator('#how-decide').focus(); await tc.keyboard.press('Enter') // by keyboard too
   assert.deepEqual(await opened(), ['3. Ask for vacation', '11. Approve or deny a request'], 'more than one at a time')
   await tab(tc, 'Counts'); await tab(tc, 'How to'); assert.deepEqual(await opened(), ['3. Ask for vacation', '11. Approve or deny a request']); await tc.locator('#how-vacation').click(); assert.deepEqual(await opened(), ['11. Approve or deny a request'])
-  assert.match(await tc.locator('.task[open]').innerText(), /Click Next to go on to the next one, or Done\./, 'no stars or brackets from src/howTo.js')
-  for (const t of await tc.locator('.task-steps').evaluateAll((l) => l.map((x) => x.textContent))) assert.doesNotMatch(t, /[*{}]/)
   await whole(tc, 'how to')
+})
+
+// One task on the How to page, or in "First time here?": the step on screen, and its picture once it has loaded.
+const onStep = (box) => box.locator('.step-nav span').innerText()
+const shownPicture = async (box) => { const img = box.locator('.step-pic img'); await img.scrollIntoViewIfNeeded(); return img.evaluate(async (x) => { await x.decode(); return { file: x.currentSrc.split('/').pop(), alt: x.alt, wide: x.naturalWidth } }) }
+const taskBox = (page, id) => page.locator('.task', { has: page.locator(`#how-${id}`) })
+const bare = (t) => t.replace(/[*{}]/g, '')
+
+test('How to: one step at a time with its own picture, by mouse and by keyboard, and only the picture on screen loads (#88) (phone)', async () => {
+  for (const [width, screen] of [[1280, 'computer'], [PHONE, 'phone']]) {
+    const jg = await signIn('JG', width); const loaded = []; jg.on('request', (r) => { if (r.url().includes('/how-to/')) loaded.push(r.url().split('/').pop()) })
+    await tab(jg, 'How to'); await jg.waitForTimeout(300); assert.deepEqual(loaded, [], 'nothing loads while every task is closed')
+    const { steps } = TASKS.find((t) => t.id === 'call'); const box = taskBox(jg, 'call'); await tap(jg.locator('#how-call'))
+    const back = button(box, 'Back'), next = button(box, 'Next')
+    for (const [i, s] of steps.entries()) {
+      assert.equal(await onStep(box), `${i + 1} of 4`); assert.deepEqual(await box.locator('.step-says p').allInnerTexts(), saidIn(s).map(bare))
+      const { wide, ...pic } = await shownPicture(box); assert.deepEqual(pic, { file: `call-${i + 1}-${screen}.webp`, alt: s.alt }); assert.ok(wide > 300)
+      assert.equal(await back.getAttribute('aria-disabled'), String(i === 0)); assert.equal(await next.getAttribute('aria-disabled'), String(i === 3))
+      if (i === 0) await tap(next); else if (i < 3) { await next.focus(); await jg.keyboard.press('Enter') }
+    }
+    assert.deepEqual([...new Set(loaded)], [1, 2, 3, 4].map((n) => `call-${n}-${screen}.webp`)) // and never the other screen's
+    await jg.keyboard.press('Enter'); assert.equal(await onStep(box), '4 of 4', 'Next does nothing at the end'); assert.equal(await jg.evaluate(() => document.activeElement.innerText), 'Next', 'and keeps the keyboard there')
+    await tap(back); assert.equal(await onStep(box), '3 of 4')
+    const more = box.locator('.good-to-know'); assert.equal(await more.getAttribute('open'), null, 'closed at first'); await more.locator('summary').focus(); await jg.keyboard.press('Enter'); await more.getByText('Example:').waitFor()
+    await tab(jg, 'Counts'); await tab(jg, 'How to'); assert.equal(await onStep(box), '3 of 4', 'still at the same step'); assert.equal(await more.getAttribute('open'), '', 'and still open'); await tour(jg, `how to - a step ${width}`)
+  }
+})
+
+test('How to: every step of every task has a picture that opens, on a computer and on a phone (#88)', async () => {
+  const jg = await signIn('JG')
+  const broken = await jg.evaluate(async (files) => (await Promise.all(files.map(async (f) => { const i = new Image(); i.src = `/${f}`; return i.decode().then(() => null, () => f) }))).filter(Boolean),
+    TASKS.flatMap((t) => t.steps.flatMap((_, i) => SCREENS.map((screen) => pictureOf(t.id, i + 1, screen)))))
+  assert.deepEqual(broken, [])
 })
 
 test('How to: every "why" opens its own rule, and the task is still open on the way back, by the link or by the menu (#88)', async () => {
   const jg = await signIn('JG'); const inView = (id) => jg.locator(`#${id}`).evaluate((el) => { const { top, bottom } = el.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight })
   const back = button(jg, 'Back to How to')
   for (const t of TASKS.filter((x) => x.why)) for (const id of t.why) {
-    await tab(jg, 'How to'); const task = jg.locator('.task', { has: jg.locator(`#how-${t.id}`) }); if (await task.getAttribute('open') === null) await task.locator('summary').click()
+    await tab(jg, 'How to'); const task = jg.locator('.task', { has: jg.locator(`#how-${t.id}`) }); if (await task.getAttribute('open') === null) { await task.locator(`#how-${t.id}`).click(); await task.locator('.good-to-know summary').click() }
     const link = task.locator('.task-why button').nth(t.why.indexOf(id)); const words = await link.innerText(); await link.click()
     assert.equal(await focusedId(jg), `rule-${id}`, `${t.title}: ${words}`); assert.ok(await inView(`rule-${id}`)); assert.equal(await jg.locator(`#rule-${id} > b`).innerText(), `${words}.`, 'the link is the name of the rule')
     assert.equal(await back.count(), 1); assert.equal(await jg.locator(`#rule-${id} .back-link`).count(), 1, 'next to that rule'); if (id === 'weekend') await tour(jg, 'how to - why')
     if (id === t.why[0]) { await back.click(); assert.equal(await focusedId(jg), `how-${t.id}`); assert.ok(await inView(`how-${t.id}`)) } else await tab(jg, 'How to')
-    assert.equal(await task.getAttribute('open'), '', 'still open')
+    assert.equal(await task.getAttribute('open'), '', 'still open'); assert.equal(await task.locator('.good-to-know').getAttribute('open'), '', 'and so is Good to know')
   }
   await tab(jg, 'Rules'); await see(jg, 'A weekend is a package.'); assert.equal(await back.count(), 0, 'no way back for someone who came by the menu')
 })
@@ -2815,10 +2846,11 @@ test('How to: every "why" opens its own rule, and the task is still open on the 
 test('How to on a phone, at 390 and 360 px: every task open fits, is big enough for a thumb, and a "why" goes there and back (#88) (phone)', async () => {
   for (const width of [PHONE, SMALL]) {
     const page = await signIn(width === PHONE ? 'JG' : 'PC', width); await tab(page, 'How to'); await whole(page, `how to phone ${width}`); assert.equal(await sideways(page), 0)
-    for (const t of TASKS) await tap(page.locator(`#how-${t.id}`))
-    assert.equal(await page.locator('.task[open]').count(), 15); assert.equal(await sideways(page), 0); assert.deepEqual(await short(page, '.main'), [])
+    for (const t of TASKS) { await tap(page.locator(`#how-${t.id}`)); await taskBox(page, t.id).locator('.task-steps').waitFor(); const more = taskBox(page, t.id).locator('.good-to-know summary'); if (await more.count()) await tap(more) }
+    assert.equal(await page.locator('.task[open]').count(), 15); assert.equal(await page.locator('.good-to-know[open]').count(), 13); assert.equal(await sideways(page), 0); assert.deepEqual(await short(page, '.main'), [])
     assert.deepEqual(await page.locator('summary').evaluateAll((l) => l.filter((x) => x.getBoundingClientRect().height < 43.5).map((x) => x.innerText)), [])
-    assert.deepEqual(await page.locator('.task-steps, .task-steps table, .task-why button').evaluateAll((l) => l.filter((x) => { const box = x.closest('.card').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right > box.right || x.scrollWidth > x.clientWidth + 1 }).map((x) => x.innerText)), [], 'nothing sticks out of its card')
+    assert.deepEqual(await page.locator('.task-steps, .step-pic img, .step-nav, .task-why button').evaluateAll((l) => l.filter((x) => { const box = x.closest('.card').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right > box.right || x.scrollWidth > x.clientWidth + 1 }).map((x) => x.innerText)), [], 'nothing sticks out of its card')
+    for (const t of await page.locator('.task-steps').allInnerTexts()) assert.doesNotMatch(t, /[*{}]/, 'no stars or brackets from src/howTo.js')
     await whole(page, `how to phone ${width} open`)
     await tap(page.locator('.task', { has: page.locator('#how-change') }).getByRole('button', { name: 'You can give days back' })); assert.equal(await focusedId(page), 'rule-give-back')
     await tap(button(page, 'Back to How to')); assert.equal(await focusedId(page), 'how-change'); assert.equal(await page.locator('.task[open]').count(), 15)
@@ -2829,11 +2861,12 @@ test('"First time here?" on the sign-in page: the first task, signed out, and no
   for (const width of [1280, PHONE]) {
     const page = await openApp('nobody', width); const asked = []; page.on('request', (r) => { if (r.url().startsWith(supabase.url)) asked.push(r.url()) })
     const box = page.locator('.task'); assert.equal(await box.getAttribute('open'), null, 'closed at first'); await tap(page.getByText('First time here?'))
-    const [first] = TASKS; const bare = (t) => t.replace(/[*{}]/g, '')
-    assert.deepEqual(await box.locator('li').allInnerTexts(), first.steps.map(bare)); assert.ok((await box.innerText()).endsWith(`${first.more[0].ask} ${bare(first.more[0].text)}`))
+    const [first] = TASKS
+    assert.deepEqual(await box.locator('.step-says p').allInnerTexts(), saidIn(first.steps[0]).map(bare)); assert.equal((await shownPicture(box)).file, `sign-in-1-${width === PHONE ? 'phone' : 'computer'}.webp`)
     const page1 = await page.innerText('body'); for (const t of TASKS.slice(1)) assert.ok(!page1.includes(t.title), t.title)
     assert.equal(await page.locator('.topbar, .nav, .cal, .task-why').count(), 0); assert.deepEqual(asked, [], 'nothing was asked of the database'); assert.equal(await sideways(page), 0); await whole(page, `sign in, first time here ${width}`)
-    await tap(button(page, 'Create an account')); await page.getByLabel('Your name').waitFor(); assert.equal(await box.getAttribute('open'), '', 'the steps stay open while they create the account')
+    await tap(box.getByText('Good to know')); await see(page, bare(first.more[0].text).split('?')[1].trim()); await tap(button(box, 'Next')); assert.equal(await onStep(box), '2 of 4'); assert.equal(await button(page, 'Sign in').count(), 1, 'Next only turns the page, and never sends the form')
+    await tap(button(page, 'Create an account')); await page.getByLabel('Your name').waitFor(); assert.equal(await box.getAttribute('open'), '', 'the steps stay open while they create the account'); assert.equal(await onStep(box), '2 of 4', 'at the same step')
     await tap(button(page, 'Back to sign in')); await tap(button(page, 'Forgot password?')); assert.equal(await box.count(), 0); await page.context().close()
   }
 })

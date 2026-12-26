@@ -14,7 +14,7 @@ import { emailLook } from '../src/emailLook.js'
 import { monthCounts, monthDays, waitingOn } from '../src/build.js'
 import { postCallAfter, postCallDays } from '../src/postCall.js'
 import { AREAS, RULES, exampleWeeks } from '../src/rules.js'
-import { TASKS } from '../src/howTo.js'
+import { namesIn, pictureOf, saidIn, SCREENS, TASKS } from '../src/howTo.js'
 import { cardsFor, cardsIn, dayTrail, historyCards } from '../src/history.js'
 import { myLines, unseenChanges } from '../src/myRequests.js'
 import { daysGivenUp } from '../src/timeOff.js'
@@ -1994,7 +1994,7 @@ describe('One set of names for people (#88)', () => {
 })
 
 describe('What the How to page says (#88)', () => {
-  const texts = (t) => [...t.steps, ...(t.table?.rows.flat() ?? []), ...(t.tips ?? []), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
+  const texts = (t) => [...t.steps.flatMap((s) => [...saidIn(s), s.alt]), ...(t.tips ?? []), t.example ?? '', ...(t.more ?? []).map((m) => m.text)]
   test('every "why" is a rule on the Rules page, and every task has a check that follows it', () => {
     const followed = readFileSync(new URL('./app.test.js', import.meta.url), 'utf8')
     for (const t of TASKS) {
@@ -2011,6 +2011,14 @@ describe('What the How to page says (#88)', () => {
       for (const [, weekday, date] of text.matchAll(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ((?:Apr|May|Jun) \d+)/g)) { dates++; assert.equal(new Date(`${date}, 2027`).toLocaleDateString('en-US', { weekday: 'short' }), weekday, text) }
     }
     assert.ok(dates > 10)
+  })
+  test('every step is short and has a picture for both screens, taken when the step had the names it has now', () => {
+    const taken = JSON.parse(readFileSync(new URL('./support/how-to-pictures.json', import.meta.url), 'utf8'))
+    const names = Object.fromEntries(TASKS.map((t) => [t.id, t.steps.map((s) => saidIn(s).flatMap(namesIn))]))
+    for (const [id, steps] of Object.entries(names)) assert.deepEqual(taken[id], steps, `the steps of "${id}" changed after their pictures were taken. Run: npm run pictures -- ${id}`)
+    const files = TASKS.flatMap((t) => t.steps.flatMap((_, i) => SCREENS.map((screen) => pictureOf(t.id, i + 1, screen).split('/')[1])))
+    assert.deepEqual(readdirSync(new URL('../public/how-to/', import.meta.url)).sort(), files.sort(), 'a picture for each step, and none left over')
+    for (const s of TASKS.flatMap((t) => t.steps)) { assert.ok(s.say.length <= 90 && (s.also ?? '').length <= 90, s.say); assert.ok(s.alt.length > 20 && !s.alt.includes('**'), s.say) }
   })
 })
 

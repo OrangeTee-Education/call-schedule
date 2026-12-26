@@ -16,6 +16,7 @@ export default function Login({ initialMode = 'signin' }) {
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
+  const [firstTime, setFirstTime] = useState({}) // where they are in "First time here?" (#88)
 
   const go = (m) => { setMode(m); setMsg(null); setUnconfirmed(false) }
 
@@ -103,9 +104,10 @@ export default function Login({ initialMode = 'signin' }) {
         </div>
         {/* The first task of the How to page (#88), and nothing else from the app. It stays open while they create the account. */}
         {['signin', 'signup'].includes(mode) && (
-          <details className="task">
+          <details className="task" 
+            onToggle={(e) => { const el = e.currentTarget; if (e.target === el) setFirstTime((was) => ({ ...was, open: el.open })) }}>
             <summary>First time here?</summary>
-            <HowToSteps task={FIRST_TIME} />
+            {firstTime.open && <HowToSteps task={FIRST_TIME} place={firstTime} setPlace={setFirstTime} />}
           </details>
         )}
       </form>
