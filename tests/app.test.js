@@ -13,6 +13,7 @@ import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
+import { buildSite, startSite } from './support/site.js'
 import { fillMonth } from './support/fill.js'
 import { dayList, sentAt } from '../src/dates.js'
 import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
@@ -28,9 +29,9 @@ const PHONE = 390 // px: a phone-sized screen, as wide as an iPhone 13. In the i
 const SMALL = 360 // px: a small Android phone (#11). In the iphone run, the same iPhone with a narrower screen.
 const touch = new WeakSet() // pages on a touch screen, where tap() taps
 
-let db, supabase, site, browser, address, problems, pages, now
-before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); browser = await openBrowser() })
-after(() => browser?.close())
+let db, supabase, built, site, browser, address, problems, pages, now
+before(async () => { for (const dir of [SHOTS, TOUR]) rmSync(dir, { recursive: true, force: true }); built = buildSite(); browser = await openBrowser() })
+after(() => { built?.remove(); return browser?.close() })
 
 async function openBrowser() {
   const options = { headless: !process.env.SHOW_BROWSER, slowMo: process.env.SHOW_BROWSER ? 600 : 0 }
@@ -53,11 +54,10 @@ beforeEach(async () => {
   problems = []; pages = {}; now = NOW
   db = await openDatabase()
   supabase = await startSupabase(db, () => now.getTime())
-  process.env.VITE_SUPABASE_URL = supabase.url // comes before anything in .env
+  process.env.VITE_SUPABASE_URL = supabase.url // for the practice copy, which runs from the code; comes before anything in .env
   process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'test'
-  site = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, watch: null } })
-  await site.listen()
-  address = `http://127.0.0.1:${site.httpServer.address().port}`
+  site = await startSite(built.dir, supabase.url)
+  address = site.url
 })
 afterEach(async (t) => {
   if (t.passed === false || problems.length) {
