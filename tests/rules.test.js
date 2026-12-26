@@ -7,6 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { transformWithEsbuild } from 'vite'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
+import { JANUARY, saveJanuary } from '../scripts/practice-january.js'
 import { openSendEmail } from './support/send-email.js'
 import { openCalendar } from './support/calendar.js'
 import { blockedWeekendDays, dayCredit, dayList, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
@@ -1991,6 +1992,12 @@ describe('One set of names for people (#88)', () => {
     const said = (role) => historyCards([{ id: 1, at: '2026-12-16T12:00:00Z', by: 'm', table: 'user_roles', action: 'INSERT', key: 'j', role }], { peopleById: { m: { initials: 'MW' }, j: { initials: 'JG' } } })[0].steps[0].text
     assert.deepEqual(['call_scheduler', 'admin', 'vacation_scheduler'].map(said), ['MW made JG a scheduler', 'MW made JG a scheduler', 'MW made JG the chair'])
   })
+})
+
+test("the practice copy's January fits the rules, fills the month, and moves nobody (#92)", async () => {
+  assert.deepEqual((await saveJanuary(db)).moved, []) // save_month refuses a month that breaks a rule or has an open day
+  const { rows } = await db.query("select a.day::text, p.initials, a.source from assignments a join people p on p.id = a.person_id where a.day = any (month_days('2027-01-01')) order by a.day")
+  assert.deepEqual(Object.fromEntries(rows.map((r) => [r.day, r.initials])), JANUARY); assert.ok(rows.every((r) => r.source === 'confirmed'))
 })
 
 describe('What the How to page says (#88)', () => {
