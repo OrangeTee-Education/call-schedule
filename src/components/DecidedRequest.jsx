@@ -5,7 +5,7 @@ import { takenMonday, takingBack } from '../timeOff.js'
 import { RuleNotes, useApprovalNotes, whyFinal } from './Approvals.jsx'
 import { typeLabel, STATUS_TEXT } from './Chip.jsx'
 
-// Someone else's request that was already approved or denied, in the day pop-up for PD and MW (an approved vacation is in
+// Someone else's request that was already approved or denied, in the day pop-up for whoever can overrule it (an approved vacation is in
 // VacationDays.jsx instead: its days are taken back, #54). They can overrule it
 // there, with the calendar in view: before they confirm, it says what changes and what stays, and `preview(days)`
 // outlines the days that would change. public.overrule_request in the database enforces the rules.

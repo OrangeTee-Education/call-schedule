@@ -38,8 +38,6 @@ function ExampleCalendar({ example, holidays, label }) {
 
 // The rules everyone goes by (#9), then an example of each. What it says is in src/rules.js.
 export default function RulesPage({ data }) {
-  const holding = (role) => data.people.filter((p) => data.rolesOf(p.id).has(role)).map((p) => p.initials).join(' and ')
-  const [callScheduler, vacationScheduler] = ['call_scheduler', 'vacation_scheduler'].map(holding)
   return (
     <div className="stack rules">
       <h1 className="month-title">Rules</h1>
@@ -49,17 +47,14 @@ export default function RulesPage({ data }) {
           <ol className="rule-list" start={RULES.find((r) => r.id === area.rules[0].id).n}>
             {RULES.filter((r) => area.rules.some((a) => a.id === r.id)).map((r) => (
               <li key={r.id} id={`rule-${r.id}`} tabIndex={-1}>
-                <b>{r.title}</b> {r.text}
-                {r.schedulers && callScheduler && vacationScheduler && (
-                  <span className="rule-now"> Right now, the call scheduler is {callScheduler} and the vacation scheduler is {vacationScheduler}.</span>
-                )}{' '}
+                <b>{r.title}</b> {r.text}{' '}
                 <button className="link-btn" onClick={() => goTo(`example-${r.id}`)}>See example<span className="sr"> of rule {r.n}</span></button>
               </li>
             ))}
           </ol>
         </section>
       ))}
-      <p className="muted small rules-note">Think a rule should be different? Talk to the call scheduler or the vacation scheduler.</p>
+      <p className="muted small rules-note">Think a rule should be different? Talk to a scheduler.</p>
 
       <h2 className="examples-title">Examples</h2>
       <p className="muted small rules-note">AA, BB and CC are made up. These aren't real assignments.</p>

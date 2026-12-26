@@ -3,7 +3,8 @@
 import { addDays, dow, parse, todayIso } from './dates.js'
 import { daysOnCall, liveDays } from './timeOff.js'
 
-const isPD = (data, personId) => Boolean(personId) && data.rolesOf(personId).has('vacation_scheduler')
+// The chair is whoever has vacation_scheduler, until the role gets a name of its own (#43).
+const isChair = (data, personId) => Boolean(personId) && data.rolesOf(personId).has('vacation_scheduler')
 const daysApart = (a, b) => Math.abs(parse(a) - parse(b)) / 864e5
 
 // This person's vacation days still to come, with the request each belongs to: [{ day, request }].
@@ -12,9 +13,9 @@ const comingUp = (data, personId) => data.unavailable
   .map((u) => ({ day: u.day, request: data.requests.find((r) => r.id === u.request_id) }))
   .filter((v) => v.request).sort((a, b) => a.day.localeCompare(b.day))
 
-// Why a scheduler can't take this vacation day back, or '' if they can. PD's decisions are final for everyone but PD.
+// Why a scheduler can't take this vacation day back, or '' if they can. The chair's decision is final for everyone else.
 const whyKept = (data, r) => (r.status === 'withdrawal_pending' ? 'asked to give it back'
-  : isPD(data, r.put_back_by) && !isPD(data, data.me.id) ? 'PD put it back, so only PD can take it' : '')
+  : isChair(data, r.put_back_by) && !isChair(data, data.me.id) ? 'The chair put it back, so only the chair can take it' : '')
 
 // The vacation around `days`: every day of the requests they belong to, and of any with only a weekend between, so a
 // vacation asked for in two parts is one list. [{ day, why }], where `why` is what stops that day being taken back.
@@ -59,7 +60,7 @@ const takenBackRequest = (data, personId, day) => data.requests
   .sort((a, b) => b.taken_back_at.localeCompare(a.taken_back_at))[0] ?? null
 
 // Vacation taken back from other people on this day: [{ personId, request, days, final }]. `days` is everything taken in
-// the same go, [{ day, why }], where `why` stops that day being put back. `final` when PD took it and you aren't PD.
+// the same go, [{ day, why }], where `why` stops that day being put back. `final` when the chair took it and you aren't the chair.
 export function takenBackOn(data, day) {
   if (day < todayIso()) return []
   return data.people.filter((p) => p.id !== data.me.id).flatMap((p) => {
@@ -70,7 +71,7 @@ export function takenBackOn(data, day) {
     const days = together.flatMap((r) => r.days.filter((d) => d >= todayIso() && takenBackRequest(data, p.id, d)?.id === r.id)).sort()
     const asked = data.activeRequests.filter((r) => r.person_id === p.id).flatMap((r) => liveDays(data, r))
     return [{
-      personId: p.id, request, final: isPD(data, request.taken_back_by) && !isPD(data, data.me.id),
+      personId: p.id, request, final: isChair(data, request.taken_back_by) && !isChair(data, data.me.id),
       days: days.map((d) => ({ day: d, why: daysOnCall(data, p.id, [d]).length ? 'on call then' : asked.includes(d) ? 'has another request' : '' })),
     }]
   })

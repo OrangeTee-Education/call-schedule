@@ -68,7 +68,7 @@ export default function Login({ initialMode = 'signin' }) {
         <h1>{title}</h1>
         {mode === 'signup' && !sent && (
           <>
-            <p className="muted small">PC or PD approves new accounts. Once approved, you'll see the schedule.</p>
+            <p className="muted small">A scheduler approves new accounts. Once approved, you'll see the schedule.</p>
             <label>Your name
               <input autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </label>

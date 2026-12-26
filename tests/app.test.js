@@ -277,7 +277,7 @@ test('creating an account: it waits until someone approves it, then opens with t
   await page.getByLabel('Password').fill('not-a-real-one')
   await button(page, 'Create account').click(); await see(page, 'Almost done')
   await button(page, 'Back to sign in').click()
-  await enterPassword(page, 'NN'); await see(page, 'waiting for PC or PD')
+  await enterPassword(page, 'NN'); await see(page, 'waiting for a scheduler to approve it')
   assert.equal(await page.locator('.cal').count(), 0, 'no calendar while waiting')
   const pd = await signIn('PD'); await tab(pd, 'Approvals'); await see(pd, 'New Person')
   await button(pd, 'Approve').click(); await pd.getByText('New Person').waitFor({ state: 'detached' })
@@ -351,7 +351,7 @@ test('PD overrules a call PC approved, from the calendar: shows what changes fir
   assert.match(await day(pd, 'Apr 24').getAttribute('aria-label'), /open/); assert.match(await day(pd, 'Apr 19').getAttribute('aria-label'), /on call JG/); assert.equal(await total(pd), '5')
 
   await refresh(jg); await tab(jg, 'My requests'); await see(jg, 'Denied by PD'); await see(jg, 'Need JG another week'); await see(jg, "You're still on call Mon Apr 19.")
-  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 24').click(); await see(mw, "PD's decisions are final."); assert.equal(await button(mw, 'Approve after all').count(), 0)
+  await refresh(mw); await month(mw, 'April 2027'); await day(mw, 'Apr 24').click(); await see(mw, "The chair's decision is final."); assert.equal(await button(mw, 'Approve after all').count(), 0)
   await refresh(pc); await month(pc, 'April 2027'); await day(pc, 'Apr 24').click(); await see(pc, 'Saturday, Apr 24'); assert.equal(await pc.getByText('Already decided').count(), 0, 'PC has nothing to overrule with')
 })
 
@@ -704,10 +704,10 @@ test('putting a day back, and PD having the last word (#54)', async () => {
   await takeLink(pc, 'JG').click(); await button(pc, 'Take back Fri Apr 16').click(); await see(pc, "Took back Fri Apr 16 from JG's vacation.")
 
   const pd = await signIn('PD'); await month(pd, 'April 2027'); await cell(pd, '2027-04-16').click(); await see(pd, 'Taken back by PC'); await takeLink(pd, 'JG', 'Put').click(); await button(pd, 'Put back Fri Apr 16').click(); await see(pd, 'Emailed JG, PC.')
-  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await see(pc, 'PD put it back, so only PD can take it.')
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-16').click(); await see(pc, 'The chair put it back, so only the chair can take it.')
   await takeLink(pc, 'JG').click(); assert.ok(await tick(pc, 'Fri Apr 16').isDisabled()); assert.ok(await tick(pc, 'Thu Apr 15').isEnabled(), 'the other days are still open to PC'); await button(pc, 'Leave as is').click()
   await cell(pd, '2027-04-13').click(); await takeLink(pd, 'JG').click(); await button(pd, 'Take back Tue Apr 13').click(); await see(pd, 'Took back Tue Apr 13')
-  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-13').click(); await see(pc, "PD's decisions are final, so only PD can put it back."); assert.equal(await takeLink(pc, 'JG', 'Put').count(), 0)
+  await refresh(pc); await month(pc, 'April 2027'); await cell(pc, '2027-04-13').click(); await see(pc, "The chair's decision is final, so only the chair can put it back."); assert.equal(await takeLink(pc, 'JG', 'Put').count(), 0)
 })
 
 test("a day taken back can't be put back once they're on call then; your own vacation and past days have no button (#54)", async () => {
@@ -1327,7 +1327,7 @@ test("the menu on a phone: one button with a number for everything waiting, and 
   assert.match(await menu.innerText(), /^Menu\s*3/, 'two requests and a swap'); assert.equal(await pc.locator('.nav-link').count(), 0)
   await tap(menu); await tour(pc, 'phone menu'); assert.deepEqual(await short(pc, '.topbar'), [])
   assert.match(await list.locator('.nav-link', { hasText: 'Approvals' }).innerText(), /2$/); assert.match(await list.locator('.nav-link', { hasText: 'My requests' }).innerText(), /My requests\s*1/)
-  assert.match(await list.innerText(), /Signed in as PC · call scheduler/); assert.equal(await sideways(pc), 0)
+  assert.match(await list.innerText(), /Signed in as PC · scheduler/); assert.equal(await sideways(pc), 0)
   await pc.keyboard.press('Escape'); await list.waitFor({ state: 'detached' })
   await tap(menu); const { height } = pc.viewportSize()
   if (touch.has(pc)) await pc.touchscreen.tap(20, height - 40); else await pc.mouse.click(20, height - 40)
@@ -1929,11 +1929,11 @@ test('Rules: a call taker opens it from the menu; 13 rules, each with its exampl
   const ex = jg.locator('.example', { has: jg.locator('#example-weekends-off') })
   assert.match(await ex.locator('[data-day="2027-04-09"]').innerText(), /AA no call/); assert.match(await ex.locator('[data-day="2027-04-16"]').innerText(), /AA vacation/)
 })
-test('Rules: who the schedulers are comes from their roles, and follows a change (#9)', async () => {
-  const sc = await signIn('SC'); await tab(sc, 'Rules')
-  await see(sc, 'Right now, the call scheduler is PC and the vacation scheduler is PD.')
-  await db.exec("update user_roles set person_id = (select id from people where initials = 'TC') where role = 'call_scheduler'")
-  await refresh(sc); await tab(sc, 'Rules'); await see(sc, 'Right now, the call scheduler is TC and the vacation scheduler is PD.')
+test('the top of the page says who is a scheduler and who is the chair, and follows a change of roles (#88)', async () => {
+  const says = async (page) => (await page.innerText('.whoami')).replace(/\s+/g, ' ')
+  for (const [who, role] of [['PD', ' · chair'], ['PC', ' · scheduler'], ['MW', ' · scheduler'], ['TC', '']]) assert.equal(await says(await signIn(who)), `Signed in as ${who}${role} Sign out`)
+  await db.exec("update user_roles set person_id = (select id from people where initials = 'TC') where role = 'vacation_scheduler'")
+  await refresh(pages.TC); assert.equal(await says(pages.TC), 'Signed in as TC · chair Sign out'); await refresh(pages.PD); assert.equal(await says(pages.PD), 'Signed in as PD Sign out')
 })
 test('Rules on a phone: nothing scrolls sideways, every tag fits its day, and the links work (#9) (phone)', async () => {
   const jg = await signIn('JG', PHONE); await tab(jg, 'Rules'); await jg.locator('.example').first().waitFor()

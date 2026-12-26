@@ -251,8 +251,7 @@ export default function App() {
   if (!data.me) return <AccountStatus request={data.accountRequest} email={session.user.email} onRefresh={reload} />
 
   const isScheduler = schedulerIn(data)
-  const roleLabel = data.myRoles.has('vacation_scheduler') ? ' · vacation scheduler'
-    : data.myRoles.has('call_scheduler') ? ' · call scheduler' : ''
+  const roleLabel = data.myRoles.has('vacation_scheduler') ? ' · chair' : isScheduler ? ' · scheduler' : '' // the chair is one of the schedulers (#88)
 
   const tabs = [
     ['calendar', 'Calendar'],

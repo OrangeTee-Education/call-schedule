@@ -5,11 +5,11 @@ import { supabase } from '../supabase.js'
 export function AccountStatus({ request, email, onRefresh }) {
   let body
   if (request?.status === 'pending') {
-    body = <p>Your account is waiting for PC or PD to approve it{request.initials ? <> as <b>{request.initials}</b></> : null}. Once it's approved, the schedule opens here by itself.</p>
+    body = <p>Your account is waiting for a scheduler to approve it{request.initials ? <> as <b>{request.initials}</b></> : null}. Once it's approved, the schedule opens here by itself.</p>
   } else if (request?.status === 'denied') {
-    body = <p>Your account request wasn't approved.{request.decision_note ? <> Note: “{request.decision_note}”</> : null} Talk to PC or PD if that's a mistake.</p>
+    body = <p>Your account request wasn't approved.{request.decision_note ? <> Note: “{request.decision_note}”</> : null} Talk to a scheduler if that's a mistake.</p>
   } else {
-    body = <p>This account isn't linked to anyone on the schedule. Ask PC or PD to check it.</p>
+    body = <p>This account isn't linked to anyone on the schedule. Ask a scheduler to check it.</p>
   }
   return (
     <div className="login-wrap">

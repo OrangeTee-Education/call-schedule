@@ -112,7 +112,7 @@ export default function VacationDays({ data, day, act, busy, preview, onAsking }
               <span><b>{ini(personId)} vacation</b> · {dayList(days.map((d) => d.day))}</span>
               <span className="status taken_back">Taken back by {ini(r.taken_back_by)}</span>
               {r.taken_back_note && <span className="muted small">“{r.taken_back_note}”</span>}
-              {final && <span className="muted small">PD's decisions are final, so only PD can put it back.</span>}
+              {final && <span className="muted small">The chair's decision is final, so only the chair can put it back.</span>}
               {!final && here?.why && <span className="muted small">{ini(personId)} {here.why === 'on call then' ? 'is on call then' : here.why}, so {short(day)} can't be put back.</span>}
               {!final && (asking === `back ${personId}` ? pick({ personId, choices: days, back: true, start: here.why ? [] : [day] })
                 : days.some((d) => !d.why) && <button className="link-btn" disabled={busy} aria-label={`Put back days of ${ini(personId)}'s vacation`} onClick={() => setAsking(`back ${personId}`)}>Put back vacation days</button>)}
