@@ -1625,6 +1625,24 @@ test('Esc closes a day the instant it opens, even before anything else has happe
   await button(sc, 'Show May').click(); await sc.waitForFunction(() => window.pressed); await sc.locator('.day-popup').waitFor({ state: 'detached' })
 })
 
+test('the days a pop-up is about are outlined the instant it opens: building a month, a request, a swap offer and vacation days (#32, #44, #54, #75)', async () => {
+  await itIs('2027-01-15'); await confirmDays({ '2027-04-14': 'JG', '2027-05-19': 'PC' }); await offerAs('JG', 'PC', ['2027-04-14'], ['2027-05-19'])
+  await askAs('JG', 'call', '2027-04-20'); await onVacation('TC', ['2027-04-07'], 'PD')
+  // How many are outlined when `what` is first in the page, before the browser has drawn it.
+  const outlined = async (page, what, open) => {
+    await page.evaluate((w) => {
+      window.outlined = null
+      new MutationObserver((_, watch) => { if (document.querySelector(w)) { watch.disconnect(); window.outlined = document.querySelectorAll('.day.preview').length } }).observe(document.body, { childList: true, subtree: true })
+    }, what)
+    await open(); return (await page.waitForFunction(() => window.outlined !== null && [window.outlined])).evaluate(([n]) => n)
+  }
+  const pc = await signIn('PC')
+  assert.ok(await outlined(pc, '.day-popup .decide', () => openOffer(pc)) > 0, 'a swap offer'); await closePopup(pc)
+  await month(pc, 'April 2027'); assert.equal(await outlined(pc, '.day-popup .decide', () => pill(pc, 'Apr 20', 'JG call').click()), 1, 'a request to decide'); await closePopup(pc)
+  await day(pc, 'Apr 7').locator('.dn').click(); assert.equal(await outlined(pc, '.day-popup .day-choices', () => pc.getByRole('button', { name: "Take back days of TC's vacation" }).click()), 1, 'vacation days'); await closePopup(pc)
+  await month(pc, 'February 2027'); await build(pc, 'February 2027'); assert.equal(await outlined(pc, '.day-popup', () => cell(pc, '2027-02-26').locator('.dn').click()), 5, 'building a month')
+})
+
 test('a pop-up can be dragged off a day it covers: an offer, a request to decide, and a plain day (#75)', async () => {
   await confirmDays({ '2027-03-01': 'JG', '2027-03-03': 'SC' }); const id = await offerAs('JG', 'SC', ['2027-03-01'], ['2027-03-03']); await askAs('JG', 'no_call', '2027-03-09')
   // Onto the counts, off the calendar's first five columns. It covers `hidden` before, and not after.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { blockedWeekendDays, dayList } from '../dates.js'
 import { takenMonday, takingBack } from '../timeOff.js'
@@ -31,7 +31,7 @@ export default function DecidedRequest({ request: r, data, run, busy, preview, s
 
   // Outline the days that would change for as long as the question is open.
   const key = asking ? changes.join() : ''
-  useEffect(() => {
+  useLayoutEffect(() => {
     preview(key ? key.split(',') : [])
     return () => preview([])
   }, [key, preview])

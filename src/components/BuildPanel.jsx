@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { dayList, long, monthName, packageFriday, short } from '../dates.js'
 import { choicesFor, countChanges, fillFor, holderOf, kindOf, originOf, whyNot, whyNotBack } from '../build.js'
 import { daysGivenUp } from '../timeOff.js'
@@ -35,7 +35,7 @@ export default function BuildPanel({ reload, data, draft, day, inMonth, building
 
   // The days a pick would fill stay outlined on the calendar while the pop-up is open.
   // While vacation days are being ticked, those are outlined instead.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (asking) return
     preview(inMonth && kind !== 'fixed' ? fill : [])
     return () => preview([])

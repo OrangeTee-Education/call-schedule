@@ -47,7 +47,8 @@ export default function CalendarPage({ data, reload, month: movedTo, setMonth, o
   const countsCard = useRef(null) // while building, the pop-up stays off it (#74)
   const popupSpot = useRef(null) // where the open day's pop-up was dragged to, until it closes (#74, #75): see DayPopup.jsx
   useEffect(() => { if (!open) popupSpot.current = null }, [open])
-  const [preview, setPreview] = useState([]) // days outlined while someone is deciding whether to overrule
+  // The days the open pop-up is about, outlined. Each pop-up sets them in useLayoutEffect, so they're drawn with it and not just after.
+  const [preview, setPreview] = useState([])
 
   // Asking for vacation (#40): { start, days, note, refused, sent }. `start` is the day it was asked from, `days` the ones
   // clicked so far, and `refused` why the last one couldn't be picked. Null when nobody is asking.

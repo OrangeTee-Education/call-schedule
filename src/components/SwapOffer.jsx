@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { rpc } from '../supabase.js'
 import { dayList, monthName, sentAt, todayIso } from '../dates.js'
 import { daysOff, daysOffText } from '../timeOff.js'
@@ -16,7 +16,7 @@ export default function SwapOffer({ swap: s, data, day, run, busy, preview, show
   useEffect(() => { ref.current?.focus({ preventScroll: true }) }, [])
   const days = swapDays(s)
   const key = days.join()
-  useEffect(() => {
+  useLayoutEffect(() => {
     preview(key.split(','))
     return () => preview([])
   }, [key, preview])

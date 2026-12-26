@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { rpc } from '../supabase.js'
 import { dayCredit, dayList, monthName, sentAt } from '../dates.js'
 import { firstAsked, isWaiting, liveDays, takenMonday, takingBack } from '../timeOff.js'
@@ -27,7 +27,7 @@ export default function DecideRequest({ request: r, data, run, busy, preview, sh
   const found = useApprovalNotes(r, data, !withdrawal)
   const back = withdrawal ? takingBack(data, r) : null
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     preview(r.days)
     return () => preview([])
   }, [r.days, preview])
