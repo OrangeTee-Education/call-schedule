@@ -1927,7 +1927,7 @@ test('the practice copy sends either reminder on demand, every time, and its lin
 })
 
 // ---------- The Rules page (#9) ----------
-const whole = async (page, name) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled' }) }
+const whole = async (page, name, more) => { mkdirSync(TOUR, { recursive: true }); await page.screenshot({ path: `${TOUR}${name}.png`, fullPage: true, animations: 'disabled', ...more }) }
 const focusedId = (page) => page.evaluate(() => document.activeElement?.id)
 test('Rules: a call taker opens it from the menu; 13 rules, each with its example, linked both ways, by keyboard too (#9)', async () => {
   const jg = await signIn('JG'); await tab(jg, 'Rules')
@@ -2851,7 +2851,7 @@ test('How to on a phone, at 390 and 360 px: every task open fits, is big enough 
     assert.deepEqual(await page.locator('summary').evaluateAll((l) => l.filter((x) => x.getBoundingClientRect().height < 43.5).map((x) => x.innerText)), [])
     assert.deepEqual(await page.locator('.task-steps, .step-pic img, .step-nav, .task-why button').evaluateAll((l) => l.filter((x) => { const box = x.closest('.card').getBoundingClientRect(), r = x.getBoundingClientRect(); return r.right > box.right || x.scrollWidth > x.clientWidth + 1 }).map((x) => x.innerText)), [], 'nothing sticks out of its card')
     for (const t of await page.locator('.task-steps').allInnerTexts()) assert.doesNotMatch(t, /[*{}]/, 'no stars or brackets from src/howTo.js')
-    await whole(page, `how to phone ${width} open`)
+    await whole(page, `how to phone ${width} open`, { scale: 'css' }) // all 15 pictures at an iPhone's sharpness are taller than a screenshot can be
     await tap(page.locator('.task', { has: page.locator('#how-change') }).getByRole('button', { name: 'You can give days back' })); assert.equal(await focusedId(page), 'rule-give-back')
     await tap(button(page, 'Back to How to')); assert.equal(await focusedId(page), 'how-change'); assert.equal(await page.locator('.task[open]').count(), 15)
   }

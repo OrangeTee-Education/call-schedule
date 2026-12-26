@@ -1,5 +1,5 @@
 import { pictureOf, pieces } from '../howTo.js'
-import { PHONE } from '../phone.js'
+import { usePhone } from '../phone.js'
 
 const Text = ({ children }) => pieces(children).map((p, i) => (p.bold ? <b key={i}>{p.text}</b> : p.text))
 const picture = (...which) => import.meta.env.BASE_URL + pictureOf(...which)
@@ -10,6 +10,7 @@ const picture = (...which) => import.meta.env.BASE_URL + pictureOf(...which)
 // pictures of a closed task never load. `children` goes last in "Good to know": the rules behind it.
 export default function HowToSteps({ task: t, place = {}, setPlace, children }) {
   const { step = 0, more = false } = place
+  const screen = usePhone() ? 'phone' : 'computer'
   const last = t.steps.length - 1
   const s = t.steps[step]
   const go = (to) => { if (to >= 0 && to <= last) setPlace({ ...place, step: to }) }
@@ -22,11 +23,8 @@ export default function HowToSteps({ task: t, place = {}, setPlace, children }) 
           {s.also && <p className="muted"><Text>{s.also}</Text></p>}
         </div>
       </div>
-      {/* The key keeps the last step's picture from showing under this step's words. */}
-      <picture key={step} className="step-pic">
-        <source media={PHONE} srcSet={picture(t.id, step + 1, 'phone')} />
-        <img src={picture(t.id, step + 1, 'computer')} alt={s.alt} />
-      </picture>
+      {/* The key keeps the last step's picture from showing under this step's words. Not <picture>: with React, Safari loads both. */}
+      <div key={step} className="step-pic"><img src={picture(t.id, step + 1, screen)} alt={s.alt} /></div>
       {/* aria-disabled, not disabled: the button someone just pressed keeps the keyboard's place at the end. */}
       <div className="step-nav">
         <button type="button" className="btn" aria-disabled={step === 0} onClick={() => go(step - 1)}>Back</button>
