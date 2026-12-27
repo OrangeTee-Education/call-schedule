@@ -2951,7 +2951,7 @@ test('the demo from start to finish, as it will be presented, next to a real sig
   await cant('2027-03-10', { MW: true, PD: true, JG: false }); await pick(page, 'JG').click()
   await cant('2027-03-19', { JG: false }); await pick(page, 'JG').click()
   await cant('2027-03-26', { JG: true, PD: true, SC: true, TC: true, PC: false }); await tour(page, 'demo - who can take Mar 26'); await pick(page, 'PC').click()
-  await see(page, 'ready to save'); await saveButton(page).click(); await button(page, 'Save and show everyone').click(); await page.locator('.build-bar').waitFor({ state: 'detached' })
+  await see(page, 'ready to save'); await saveButton(page).click(); await button(page, 'Save and show everyone').click(); await page.locator('.build-bar').waitFor({ state: 'detached' }); await cell(page, '2027-03-01').getByText('PD').waitFor()
   for (let d = 1; d <= 31; d++) if (d !== 29) assert.match(await cell(page, `2027-03-${String(d).padStart(2, '0')}`).innerText(), /\b(JG|MW|PC|PD|SC|TC)\b/, `Mar ${d}`) // Mon Mar 29 goes with the Apr 2 weekend
   assert.match(await cell(page, '2027-04-01').innerText(), /PC/); assert.equal(await page.locator('.day:not(.out) .open-slot').count(), 1, 'every other day is filled'); await cell(page, '2027-03-09').locator('.dn').click(); await page.getByText('History of this day').click(); await see(page, 'JG asked for call')
 

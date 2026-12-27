@@ -14,4 +14,5 @@ const demoPage = {
 export default defineConfig({
   base: process.env.VITE_BASE || '/',
   plugins: [react(), demoPage],
+  optimizeDeps: { entries: ['index.html'] }, // or it gets the demo's code ready too, can't, and the first start is slow
 })
