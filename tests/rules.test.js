@@ -2019,7 +2019,7 @@ describe('What the demo page starts with (#96)', () => {
     const has = await onCall('2027-03-01'); const open = (await rows("select x::text as day from unnest(month_days('2027-03-01')) x order by x")).map((r) => r.day).filter((d) => !MARCH_DRAFT[d] && !has[d])
     assert.deepEqual(open, ['2027-03-09', '2027-03-10', ...await pkg('2027-03-19'), ...await pkg('2027-03-26')].sort()); assert.equal(open.length, 12) // 11, and the one MW asked for
     assert.deepEqual(await rows("select f.initials as from, t.initials as to, s.give_days::text[] as give, s.take_days::text[] as take, s.status from swaps s join people f on f.id = s.from_person join people t on t.id = s.to_person order by 2"),
-      ['SC', 'TC'].map((to) => ({ from: 'JG', to, give: ['2027-02-23'], take: [], status: 'pending' })))
+      ['SC', 'TC'].map((to) => ({ from: 'JG', to, give: ['2027-02-23'], take: [], status: 'proposed' })))
   })
   test('without 2026, nobody has a day in it, the log says nothing about it, and the past is still closed', async () => {
     const copy = await openDatabase({ without2026: true })
