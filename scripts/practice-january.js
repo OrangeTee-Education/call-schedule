@@ -1,7 +1,7 @@
-// January 2027 as it was on the real schedule on Dec 26, 2026, for the practice copy (npm run practice).
+// January 2027 as it was on the real schedule on Dec 26, 2026, for the practice copy (npm run practice) and the demo (#96).
 // Everything else in it comes from supabase/migrations, which has only the holiday commitments for 2027.
 // MW saves it the way a scheduler does in the app, so the rules check it, and History says so.
-import { callAs } from '../tests/support/database.js'
+import { callAs } from '../tests/support/build-database.js'
 
 const DAYS = `
   01-01 JG  01-02 JG  01-03 JG  01-04 MW  01-05 SC  01-06 PD  01-07 JG

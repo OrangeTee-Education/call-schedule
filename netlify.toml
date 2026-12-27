@@ -2,7 +2,19 @@
   command = "npm run build"
   publish = "dist"
 
-# Single-page app: every path serves index.html.
+# The demo page (#96), ahead of the rule for the real app. Served at both addresses, and not sent from /demo to /demo/:
+# to Netlify those are the same address, so a rule can't add the slash. The page adds it itself (demo/main.js).
+[[redirects]]
+  from = "/demo"
+  to = "/demo/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/demo/*"
+  to = "/demo/index.html"
+  status = 200
+
+# Single-page app: every other path serves index.html.
 [[redirects]]
   from = "/*"
   to = "/index.html"

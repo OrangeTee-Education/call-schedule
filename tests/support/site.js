@@ -9,13 +9,17 @@ import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
-const PRETEND = 'http://supabase.invalid' // no such place; each check's own database goes here as its page is sent
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
+export const PRETEND = 'http://supabase.invalid' // no such place; each check's own database goes here as its page is sent
+// Where netlify.toml sends an address that isn't a file: the first rule that fits, as on Netlify.
+const RULES = [...readFileSync(join(ROOT, 'netlify.toml'), 'utf8').matchAll(/^\[\[redirects\]\]\s+from = "(.+)"\s+to = "(.+)"/gm)].map(([, from, to]) => ({ from, to }))
+const ruleFor = (path) => RULES.find(({ from }) => (from.endsWith('/*') ? path.startsWith(from.slice(0, -1)) : path === from)).to
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json' }
 
 // In a program of its own, so its settings don't reach the practice site, which runs from the code.
 export function buildSite() {
   const dir = mkdtempSync(join(tmpdir(), 'call-schedule-site-'))
-  execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', dir, '--emptyOutDir', '--logLevel', 'error'],
+  // The app, then the demo page (#96), as in npm run build. The demo has to keep to its own address whatever these settings say.
+  for (const more of [['--outDir', dir], ['--config', 'vite.demo.config.js', '--outDir', join(dir, 'demo')]]) execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', ...more, '--emptyOutDir', '--logLevel', 'error'],
     { cwd: ROOT, stdio: 'inherit', env: { ...process.env, NODE_ENV: 'production', VITE_BASE: '/', VITE_PRACTICE: '', VITE_SUPABASE_URL: PRETEND, VITE_SUPABASE_PUBLISHABLE_KEY: 'test' } })
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) }
 }
@@ -28,7 +32,7 @@ export async function startSite(dir, supabaseUrl) {
       const body = readFileSync(join(dir, file))
       res.writeHead(200, { 'content-type': type }).end(type === 'text/javascript' ? body.toString().replaceAll(PRETEND, supabaseUrl) : body)
     }
-    try { send(path === '/' ? 'index.html' : path) } catch { extname(path) ? res.writeHead(404).end() : send('index.html') }
+    try { send(path.endsWith('/') ? `${path}index.html` : path) } catch { extname(path) ? res.writeHead(404).end() : send(ruleFor(path)) }
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); return new Promise((r) => server.close(r)) } }

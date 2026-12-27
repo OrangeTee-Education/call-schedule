@@ -49,6 +49,7 @@ A small web app for the department's informal call schedule. Call takers request
 | Sending email | `supabase/functions/send-email/`, called by `public.send_email` in the database |
 | Automatic checks that the rules still hold | `tests/`, run by `.github/workflows/checks.yml` |
 | The practice copy (`npm run practice`), its Emails outbox and its Phone calendar | `scripts/practice.js`, `PracticeBar.jsx`; its January is in `scripts/practice-january.js` |
+| The demo page (#96), call.orangeteelabs.com/demo | `demo/`, built by `vite.demo.config.js`; what it starts with is in `scripts/practice-demo.js`; the link to it is in `Login.jsx` |
 | How Claude works on this repo, and what a code review looks for (#70) | `CLAUDE.md`, `REVIEW.md` |
 | Keep the free Supabase project awake | `.github/workflows/keep-alive.yml` |
 
@@ -410,6 +411,45 @@ npm run practice
 
 Opens the app on a throwaway copy of the schedule, with a purple bar that signs you in as any of the six. Use it to try something as PC or PD, or to see a change whose database part isn't live yet. January 2027 starts out finished, as it was on the real schedule on Dec 26, 2026; it doesn't follow later changes there. The other months of 2027 have only the holiday commitments, so there are months to build. It never touches the real schedule, and stopping it (Ctrl+C) forgets everything. `npm run dev` is the one that uses the real data.
 
+### The demo page (#96, Matt, Dec 27, 2026)
+
+**Try the demo** on the sign-in page opens call.orangeteelabs.com/demo: a practice copy that's already set up for showing the app to people. It needs no account and nothing installed, and nothing in it is real. Anyone with the link can open it, and it uses our real initials.
+
+- **Everything runs inside the page.** The throwaway database the checks use also runs in a browser. The page builds it from `supabase/migrations`, so the demo has the same rules as the real app. That takes a few seconds, and about 19 MB of files the first time (fewer over the network, where the site compresses them).
+- **Each person gets their own copy.** Nobody sees what anyone else does in theirs. Reloading the page starts it over.
+- **It's always Mon Jan 11, 2027 there,** so requests for March stay open after they really close on Feb 15.
+- **It opens signed in as JG, on January.** The purple bar switches people, as in the practice copy.
+
+| Already there | What it shows |
+| --- | --- |
+| January and February finished | A normal month, with the counts beside it |
+| Vacations: TC Tue Feb 16 – Fri Feb 19, JG Thu Feb 18 – Fri Feb 19 | Two people on vacation in the same box as the call taker |
+| MW's request for call Tue Mar 9, waiting | JG asks for the same day, and the scheduler sees both |
+| TC's vacation Wed Mar 31 – Thu Apr 1 | The weekend of Fri Mar 26 runs to Thu Apr 1, so TC is greyed out |
+| PC's draft of March, with 11 days open | Finishing a month, and who can't take a day and why |
+| JG offering Tue Feb 23 to both SC and TC | Only the first to confirm gets the day |
+
+January is the practice copy's. February's and March's days and the requests are made up. 2026 is left out.
+
+**It can't reach the real schedule or a real sign-in:**
+
+- It's a separate build, into `dist/demo`. Its Supabase address, `demo.invalid`, can't exist, and the page answers those requests itself.
+- The page also tells the browser to refuse anything it tries to send to another address (`connect-src 'self'` in `demo/index.html`). So it doesn't load the Inter font from Google either, and uses the computer's own font if Inter isn't installed.
+- Its sign-in is never saved in the browser, so it can't touch a real one, or a demo open in another tab.
+
+**Two things differ from the practice copy.** Switching people draws the app again and doesn't reload the page, because a reload would start the demo over. And **Send the 10th's reminder** sends March's: February is finished, so the app reminds nobody of it (#7).
+
+**To try it before publishing:**
+
+```bash
+npm run build
+npm run preview
+```
+
+Then open http://localhost:4173/demo/. Use only that address: http://localhost:4173 without `/demo/` is the real app, with the real data. `npm run dev` and `npm run practice` don't have the demo.
+
+It goes on the site with the next Netlify publish, like everything else. `/demo` and `/demo/` both open it. The two rules for that in `netlify.toml` have to stay above the one for the real app.
+
 ## Checks that the rules still hold
 
 `tests/` holds automatic checks of the rules above. GitHub runs them on every pull request and after every merge to `main`, and shows a green check or a red X for each part: **rules**, **build**, and **app in chrome / firefox / webkit / iphone**.
@@ -437,7 +477,7 @@ npm run test:browsers  # all four, one after another, with a summary of which pa
 
 Run `npm run test:browsers` before pushing anything that touches pop-ups, layout or forms. To run only some checks, add a part of their name: `npm run test:firefox -- --test-name-pattern="keyboard"`.
 
-They build a throwaway database from `supabase/migrations/`, so they never touch the real schedule, and they use no Netlify credits. They pretend today is Dec 16, 2026, so they mean the same thing whenever they run. They open the site as it's published, built once at the start of each run (`tests/support/site.js`), so a page is 8 files to load and not 64. On a slow GitHub machine, those 64 took Firefox more than 10 seconds late in a run, and checks failed (#88). The practice copy runs from the code, and so do its checks.
+They build a throwaway database from `supabase/migrations/`, so they never touch the real schedule, and they use no Netlify credits. They pretend today is Dec 16, 2026, so they mean the same thing whenever they run. They open the site as it's published, the demo page included, built once at the start of each run (`tests/support/site.js`), so a page is 8 files to load and not 64. On a slow GitHub machine, those 64 took Firefox more than 10 seconds late in a run, and checks failed (#88). The practice copy runs from the code, and so do its checks.
 
 | What's checked | Where |
 | --- | --- |
@@ -445,8 +485,10 @@ They build a throwaway database from `supabase/migrations/`, so they never touch
 | The same things as people see them: warnings, buttons that stay off, the calendar, the counts following the year on screen (#66), requesting, deciding from a tag on the calendar (outline, sent time, counts before and after, green, purple or gone, Next, withdrawals, the Approvals list and links, keyboard and phone), requests for the same day (#72: the first one on top, whose came before whose), overruling and swapping, signing up for a holiday, creating an account, the month it opens on, tags after a swap, what each weekend request covers, the notes on an approval card, a Monday or Thursday bringing its weekend, past days, asking for vacation on the calendar (#40: each day clicked once and again to take it out, gaps, across months, after the deadline, adding days, next to a weekend on call, on a day with approved call, giving days back one at a time, keyboard and phone), vacation pills (#73: red with "not sent" until Send and gone after Cancel, Esc or another click, never two at once while sending, blue for each person once approved, while building too), taking someone's vacation back and putting it back (#54: the tick list, PD's last word, on call since, from a greyed-out name while building, keyboard and phone), building a month (a package from one click, counts after each click, Undo, just one day, greyed-out people, approved days kept, the draft private and kept, Save and its refusals, each person's days that month in the counts and the picker, the pop-up beside its day and off the counts, dragging it, the keyboard alone (#74), phone), emails (#6: a link opening its request after signing in, a link to one already decided or withdrawn, Settings and the reply checkbox, the practice outbox), the reminders (#7: the link to a month, the days named in Settings, which are the days the job really sends on (#70), the practice buttons), your calendar link in Settings (#10: making, copying, resetting, after your last day) and the practice copy's Phone calendar, the number on My requests (#29, #84: New for one visit, Acknowledge, every step with its time for both people of a swap, a change while the page is open, two devices, marking that fails, never answered, each kind of news), a day someone else has and asking them to swap (#35), trades from either person's day (#36), a swap offer on the calendar (#75: from My requests and from its email, across two months, passed, already answered, while building, dragging the pop-up off a day it covers, the answer on My requests until it's acknowledged, both emails in the practice outbox, keyboard and phone), post-call (#60, #62: greyed out while building, asking, the scheduler's note, the swap warnings, who's off in the day pop-up), the Rules page (#9: links both ways, keyboard and phone), who the top of the page says is a scheduler or the chair (#88), the History page and a day's history (#8: cards, going to a competing request, one person or kind, every month, notes that never reach anyone else's browser, phone), the month on paper (#12: every month of 2027 and a four-week one on one page with up to five people off on a day, nothing cut off or on top of something else, how big the letters are, what's on it and what isn't, a draft and an unfinished month, the time it was printed, Ctrl+P, other pages left alone; in Chrome it reads the real PDF too). In Chrome, Firefox and WebKit | `tests/app.test.js` |
 | The How to page (#88): each of the 15 tasks followed step by step, once on a computer and once on a phone, clicking the names in `src/howTo.js`, with every name in its steps found on the screen; the page itself, for everyone, in the menu's order; one step at a time by mouse and keyboard, with the right picture for the screen, and no picture loading before its step is on screen; every picture opening; each "why" link to its rule and back; "First time here?" signed out; the page at 390 and 360 px; the menu on one line at 1280 px with both numbers on it | `tests/app.test.js`, the checks that start with `How to` and the ones after them; the pictures matching their steps is in `tests/rules.test.js` |
 | On a phone, by tapping: signing in, the calendar (this month, next and previous, no sideways scrolling), the phone layout (#11: a busy month at 390 and 360 px with every day on the screen and no tag cut off, where the month starts, the last week left out or kept, the Menu button and its number, the bar while building, with each person's days that month (#74), saving and being refused, the Counts page's two tables, buttons at least 44 px tall, `styles.css` and `src/phone.js` agreeing on the width), the day pop-up as a sheet that keeps the day in view, sending a request, deciding, requests for the same day (#72: on top and by initials, at 390 and 360 px), a swap offer from My requests to the calendar (#75: at 390 and 360 px), My requests with a line of every kind and its History (#84: at 390 and 360 px), printing the month (#12: the button, and the page either way up), the History page and a day's history (#8: at 390 and 360 px), your calendar link (#10: at 390 and 360 px), building a month, asking for vacation across months, vacation pills at 390 and 360 px (#73: picked, sent, approved, two people on a day someone is on call, while building), taking days back. In the iphone run | `tests/app.test.js`, the checks named `(phone)` |
+| The demo page (#96): February and January fit the rules and take no day from anyone, and everything it starts with is there, without 2026 | `tests/rules.test.js` |
+| The built demo page, in every browser: the link on the sign-in page, on a computer and a phone, whatever the date is; the presentation from start to finish (two people asking for Tue Mar 9, who's greyed out and when, saving March, the day offered to two people); every button in the purple bar; what it says when it can't start; nothing sent to any other address; a real sign-in in the same browser left alone; none of the demo in the real app's files | `tests/app.test.js`, the checks that end with `(#96)` |
 | A screenshot tour in each browser: the calendar, an open day pop-up, the approval card on a red tag, the build bar (on the iPhone: the calendar, the bottom sheet, the build bar, and the phone layout at 390 and 360 px (#11)), the email pictures (#6): the practice outbox, a link before and after signing in, a link to a request already decided, Settings, the menu with swaps waiting (#29), asking to swap for someone's day (#35), a swap offer on My requests and on the calendar (#75), My requests with a line of every kind (#84), the month's days while building (#74), and the printed page (#12: in Chrome, the PDF too) | `tests/app.test.js`, saved to `tests/screenshots/tour/<browser>/` |
-| The throwaway database, the built site the checks open, the stand-in for Supabase, the real `send-email` function with a stand-in for Resend, and the real `calendar` function (#10) | `tests/support/` |
+| The throwaway database, the built site the checks open, the stand-in for Supabase, the real `send-email` function with a stand-in for Resend, and the real `calendar` function (#10). `build-database.js` and `answer-requests.js` also run in the demo page | `tests/support/` |
 
 **When you change a rule, change its check, and `src/rules.js` if it's on the Rules page, in the same pull request.** A new rule gets a new check. If a check goes red and the rule wasn't meant to change, the code is wrong, not the check.
 
