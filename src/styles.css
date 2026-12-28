@@ -23,7 +23,7 @@ h3 { font-size: 14px; }
 .page-msg { padding: 40px; }
 .notice { background: #fff4e0; border-bottom: 1px solid #e8b96a; color: #7a3e00; padding: 10px 32px; font-size: 14px; }
 
-/* practice copy (npm run practice) */
+/* practice copy (npm run practice) and the demo page (#96) */
 .practice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #47237f; color: #fff; padding: 8px 32px; font-size: 14px; }
 .practice button { min-height: 36px; min-width: 44px; border: 1px solid #fff; border-radius: 8px; background: none; color: #fff; font-weight: 600; cursor: pointer; }
 .practice button[aria-pressed=true] { background: #fff; color: #47237f; }
@@ -254,6 +254,12 @@ textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-siz
 .side .t thead th, .bar-counts .t thead th { font-size: 11px; padding: 8px 4px; }
 .login-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .login p { margin: 0; }
+.try-demo a { display: inline-block; font-weight: 600; text-decoration: none; }
+@media screen and (max-width: 840px) {
+  .try-demo a { padding: 14px 24px 8px 0; } /* 44px tall, for a thumb */
+  .practice { padding: 8px 12px; } /* and the bar in fewer rows, for the demo on a phone */
+  .practice .remind-btn { margin-left: 0; }
+}
 
 /* building a month (#32) */
 .build-bar { background: #eef4fc; border: 1px solid #b7cbe6; border-left: 5px solid var(--accent); border-radius: 10px; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }

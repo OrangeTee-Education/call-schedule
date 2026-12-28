@@ -102,6 +102,13 @@ export default function Login({ initialMode = 'signin' }) {
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('signup')}>Create an account</button>}
           {mode === 'signin' && <button type="button" className="link-btn" onClick={() => go('forgot')}>Forgot password?</button>}
         </div>
+        {/* A practice copy inside the page (#96), built apart from the app: a link, and not in the practice copies themselves. */}
+        {mode === 'signin' && !import.meta.env.VITE_PRACTICE && (
+          <div className="try-demo">
+            <a className="link-btn" href={`${import.meta.env.BASE_URL}demo/`}>Try the demo</a>
+            <p className="muted small">Nothing in it is real. No account needed.</p>
+          </div>
+        )}
         {/* The first task of the How to page (#88), and nothing else from the app. It stays open while they create the account. */}
         {['signin', 'signup'].includes(mode) && (
           <details className="task" 

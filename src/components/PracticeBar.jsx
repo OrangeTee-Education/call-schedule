@@ -3,7 +3,8 @@ import { supabase } from '../supabase.js'
 import { emailLook } from '../emailLook.js'
 import { short } from '../dates.js'
 
-// Only in the practice copy (npm run practice): says nothing here is real, and switches between the six people.
+// Only in the practice copy (npm run practice) and the demo page (#96): says nothing here is real, and switches between the
+// six people. `onSwitch` is the demo's way of showing the next person: a reload would start the demo over.
 // Emails lists every email the app would have sent (#6), newest first, the way each would arrive. Nothing is sent. While
 // it's open it looks for new ones every couple of seconds (#75), so an offer declined under it shows up by itself.
 // Phone calendar shows what each person's phone would get right now (#10), and keeps looking the same way.
@@ -15,7 +16,7 @@ const ask = async (what, body) => {
   return res.json()
 }
 
-export default function PracticeBar() {
+export default function PracticeBar({ onSwitch }) {
   const [who, setWho] = useState('')
   const [outbox, setOutbox] = useState(null) // null while closed
   const [phones, setPhones] = useState(null) // null while closed, then what each phone would get
@@ -23,7 +24,8 @@ export default function PracticeBar() {
   useEffect(() => { supabase.auth.getSession().then(({ data }) => setWho(data.session?.user.email?.split('@')[0].toUpperCase() ?? '')) }, [])
   async function signIn(initials) {
     await supabase.auth.signInWithPassword({ email: `${initials.toLowerCase()}@test`, password: 'practice' })
-    window.location.reload()
+    if (!onSwitch) return window.location.reload()
+    setWho(initials); close(); onSwitch()
   }
   // Gives the answer to `then`, or says that there wasn't one.
   const get = (what, then, body) => ask(what, body).then((now) => { setStuck(false); then(now) }, () => setStuck(true))
@@ -68,17 +70,18 @@ export default function PracticeBar() {
       </div>
       {stuck && (
         <p className="outbox error" role="alert">
-          The practice copy couldn't answer that. It may have been started before an update. In its terminal, press Ctrl+C, run
-          npm run practice again, and reload this page.
+          {onSwitch ? "The demo couldn't answer that. Reload this page to start it over." : `The practice copy couldn't answer that. It may have
+          been started before an update. In its terminal, press Ctrl+C, run npm run practice again, and reload this page.`}
         </p>
       )}
-      {outbox && <Outbox emails={outbox} onClose={close} />}
+      {outbox && <Outbox emails={outbox} onClose={close} stay={Boolean(onSwitch)} />}
       {phones && <PhoneCalendars phones={phones} onClose={close} />}
     </>
   )
 }
 
-function Outbox({ emails, onClose }) {
+// `stay`: a link to no day in particular is this page's own address, and following it would start the demo over.
+function Outbox({ emails, onClose, stay }) {
   const here = window.location.origin + window.location.pathname
   return (
     <section className="outbox" aria-label="Emails the app would have sent">
@@ -100,7 +103,7 @@ function Outbox({ emails, onClose }) {
               </dl>
               <div className="email-body">
                 {look.paragraphs.map((p, i) => <p key={i}>{p.split('\n').map((line, j) => <span key={j}>{j > 0 && <br />}{line}</span>)}</p>)}
-                <p><a href={look.url} onClick={onClose}>{look.linkText}</a></p>
+                <p><a href={look.url} onClick={(click) => { if (stay && !e.link) click.preventDefault(); onClose() }}>{look.linkText}</a></p>
                 <p>{look.footer}</p>
               </div>
             </li>

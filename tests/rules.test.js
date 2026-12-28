@@ -8,6 +8,7 @@ import { transformWithEsbuild } from 'vite'
 import { openDatabase, callAs } from './support/database.js'
 import { fillMonth } from './support/fill.js'
 import { JANUARY, saveJanuary } from '../scripts/practice-january.js'
+import { DEMO_TODAY, FEBRUARY, MARCH_DRAFT, setUpDemo, VACATIONS } from '../scripts/practice-demo.js'
 import { openSendEmail } from './support/send-email.js'
 import { openCalendar } from './support/calendar.js'
 import { blockedWeekendDays, dayCredit, dayList, daysDeadline, packageDays, scheduleMonth } from '../src/dates.js'
@@ -1998,6 +1999,36 @@ test("the practice copy's January fits the rules, fills the month, and moves nob
   assert.deepEqual((await saveJanuary(db)).moved, []) // save_month refuses a month that breaks a rule or has an open day
   const { rows } = await db.query("select a.day::text, p.initials, a.source from assignments a join people p on p.id = a.person_id where a.day = any (month_days('2027-01-01')) order by a.day")
   assert.deepEqual(Object.fromEntries(rows.map((r) => [r.day, r.initials])), JANUARY); assert.ok(rows.every((r) => r.source === 'confirmed'))
+})
+
+describe('What the demo page starts with (#96)', () => {
+  const onCall = async (month) => Object.fromEntries((await rows('select a.day::text, p.initials from assignments a join people p on p.id = a.person_id where a.day = any (month_days($1)) order by a.day', [month])).map((r) => [r.day, r.initials]))
+  test('February fits the rules, fills the month, and takes no holiday sign-up from anyone', async () => {
+    await itIs(DEMO_TODAY); const signedUp = await onCall('2027-02-01')
+    const { january, february } = await setUpDemo(db) // save_month refuses a month that breaks a rule or has an open day
+    assert.deepEqual([january.moved, february.moved], [[], []]); assert.deepEqual(await onCall('2027-02-01'), FEBRUARY); assert.deepEqual(await onCall('2027-01-01'), JANUARY)
+    assert.ok(Object.keys(signedUp).length > 0); for (const [day, who] of Object.entries(signedUp)) assert.equal(FEBRUARY[day], who, day)
+  })
+  test("three approved vacations, MW's request, PC's draft with 11 days open, and JG's day offered to two people", async () => {
+    await itIs(DEMO_TODAY); await setUpDemo(db)
+    const asked = await rows("select p.initials as who, r.type, r.status, r.days::text[] as days from requests r join people p on p.id = r.person_id order by r.days[1], p.initials")
+    assert.deepEqual(asked.filter((r) => r.type === 'vacation').map((r) => [r.who, r.days]), VACATIONS); assert.ok(asked.filter((r) => r.type === 'vacation').every((r) => r.status === 'approved'))
+    assert.deepEqual(asked.filter((r) => r.type !== 'vacation'), [{ who: 'MW', type: 'call', status: 'pending', days: ['2027-03-09'] }])
+    const [draft, ...others] = await rows('select p.initials as who, d.month::text, d.days from month_drafts d join people p on p.id = d.person_id'); assert.deepEqual(others, [])
+    assert.deepEqual([draft.who, draft.month, draft.days], ['PC', '2027-03-01', Object.fromEntries(Object.entries(MARCH_DRAFT).map(([d, who]) => [d, person[who]]))])
+    const has = await onCall('2027-03-01'); const open = (await rows("select x::text as day from unnest(month_days('2027-03-01')) x order by x")).map((r) => r.day).filter((d) => !MARCH_DRAFT[d] && !has[d])
+    assert.deepEqual(open, ['2027-03-09', '2027-03-10', ...await pkg('2027-03-19'), ...await pkg('2027-03-26')].sort()); assert.equal(open.length, 12) // 11, and the one MW asked for
+    assert.deepEqual(await rows("select f.initials as from, t.initials as to, s.give_days::text[] as give, s.take_days::text[] as take, s.status from swaps s join people f on f.id = s.from_person join people t on t.id = s.to_person order by 2"),
+      ['SC', 'TC'].map((to) => ({ from: 'JG', to, give: ['2027-02-23'], take: [], status: 'proposed' })))
+  })
+  test('without 2026, nobody has a day in it, the log says nothing about it, and the past is still closed', async () => {
+    const copy = await openDatabase({ without2026: true })
+    try {
+      const { rows: [n] } = await copy.query("select (select count(*)::int from assignments where day < '2027-01-01') as days, (select count(*)::int from audit_log where row_key like '2026-%' and table_name = 'assignments') as log, (select count(*)::int from assignments) as rest")
+      assert.equal(n.days, 0); assert.equal(n.log, 0); assert.equal(n.rest, (await rows("select 1 from assignments where day >= '2027-01-01'")).length)
+      await copy.query("select set_config('test.today', '2027-02-01', false)"); await assert.rejects(copy.query("delete from assignments where day = '2027-01-01'"), /What's past is past/)
+    } finally { await copy.close() }
+  })
 })
 
 describe('What the How to page says (#88)', () => {

@@ -29,7 +29,10 @@ export const SECTIONS = [
         { say: 'Wait for a scheduler to approve your account.', also: 'The schedule then opens by itself.',
           alt: 'A page saying the account is waiting for a scheduler to approve it.' },
       ],
-      more: [{ ask: 'Forgot your password later?', text: 'Click **Forgot password?** on the sign-in page.' }] },
+      more: [
+        { ask: 'Forgot your password later?', text: 'Click **Forgot password?** on the sign-in page.' },
+        { ask: 'Want to look around first?', text: 'Click **Try the demo** on the sign-in page. Nothing in it is real, and it needs no account.' },
+      ] },
 
     { id: 'call', title: 'Ask for call or no call',
       steps: [

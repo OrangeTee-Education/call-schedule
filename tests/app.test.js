@@ -6,14 +6,14 @@
 // Everything happens in a throwaway database. If a check fails, tests/screenshots shows every open page.
 import { after, afterEach, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 import { chromium, devices, firefox, webkit } from 'playwright-core'
 import { createServer } from 'vite'
 import { openDatabase, callAs, TODAY } from './support/database.js'
 import { startSupabase } from './support/supabase-server.js'
-import { buildSite, startSite } from './support/site.js'
+import { buildSite, PRETEND, startSite } from './support/site.js'
 import { fillMonth } from './support/fill.js'
 import { dayList, sentAt } from '../src/dates.js'
 import { PHONE as PHONE_WIDTHS } from '../src/phone.js'
@@ -2592,7 +2592,7 @@ async function onTheScreen(page, name, parts, within) {
   const says = name.split(/\{([^}]*)\}/).map((t, i) => { const p = i % 2 ? parts[(i - 1) / 2] ?? EXAMPLE[t] ?? t : t; return i % 2 && !p ? '.*' : escape(p) }).join('')
   const found = await page.waitForFunction(([like, where]) => {
     const text = (el, skip) => { const copy = el.cloneNode(true); for (const x of copy.querySelectorAll(skip)) x.remove(); return copy.textContent.replace(/\s+/g, ' ').trim() }
-    const all = [...document.querySelectorAll(where.split(',').flatMap((w) => ['button', 'summary', 'label', 'h2', 'h3'].map((t) => `${w} ${t}`)).join())]
+    const all = [...document.querySelectorAll(where.split(',').flatMap((w) => ['button', 'summary', 'label', 'a', 'h2', 'h3'].map((t) => `${w} ${t}`)).join())]
     return all.find((el) => el.getClientRects().length && !el.closest('nav') && ['.sr', '.sr, [aria-hidden]'].some((skip) => new RegExp(`^${like}$`).test(text(el, skip))))
   }, [says, within]).catch(() => { throw new Error(`The steps say "${name}", but there's no "${says}" on the screen.`) })
   return found.asElement()
@@ -2624,7 +2624,7 @@ const theirs = (who, days) => Object.fromEntries(days.map((d) => [d, who]))
 const holds = async (iso) => (await db.query('select p.initials from assignments a join people p on p.id = a.person_id where a.day = $1', [iso])).rows[0]?.initials
 
 checkTask('sign-in', async ({ width, steps }) => {
-  const page = await openApp('NN', width); const how = steps(page); const [start, create, confirm, forgot] = how.names
+  const page = await openApp('NN', width); const how = steps(page); const [start, create, confirm, forgot, demo] = how.names
   await how.click(start)
   await page.getByLabel('Your name').fill('New Person'); await page.getByLabel('Initials you go by').fill('NN'); await page.getByLabel('Email for messages').fill('nn@test'); await page.getByLabel('Password').fill('12345678')
   await how.click(create); await see(page, 'Look for an email from Anesthesia Schedule (check spam too)')
@@ -2633,7 +2633,7 @@ checkTask('sign-in', async ({ width, steps }) => {
   const { rows: [asked] } = await db.query("select id from account_requests where status = 'pending'")
   await doAs('PC', 'decide_account', { p_id: asked.id, p_approve: true, p_initials: 'NN' })
   await aMinuteLater(page, () => page.waitForSelector('.topbar')); assert.match(await page.innerText('body'), /Call Schedule/, 'the schedule opened by itself')
-  await openMenu(page); await tap(button(page, 'Sign out')); await how.click(forgot); await see(page, 'Reset your password')
+  await openMenu(page); await tap(button(page, 'Sign out')); await how.see(demo); await how.click(forgot); await see(page, 'Reset your password') // the demo has checks of its own, at the end
   how.done()
 })
 
@@ -2894,4 +2894,102 @@ test('the menu fits on one line at 1280 px for a scheduler with a number on My r
   const pd = await signIn('PD', 1280); await pd.locator('.nav .badge').nth(1).waitFor(); assert.equal(await pd.locator('.nav-link').count(), 8)
   const middles = await pd.locator('.brand, .nav-link, .whoami').evaluateAll((l) => l.map((x) => { const { top, bottom } = x.getBoundingClientRect(); return (top + bottom) / 2 }))
   assert.ok(Math.max(...middles) - Math.min(...middles) < 6, `all on one line: ${middles}`); assert.equal(await sideways(pd), 0); await tour(pd, 'menu 1280')
+})
+
+// ---------- The demo page (#96) ----------
+// It's the built page, at the addresses netlify.toml gives it, with its own copy of the schedule inside. Anything it sends to
+// another address than the site's is a problem, and so is a change to what the browser keeps for the site: a real sign-in is
+// kept there. The database of these checks stands in for the real one, so nothing in it may change either.
+const REAL = 'lfobqwivmhoqedqspiie' // the real project
+const kept = (page) => page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]))
+const watched = (page) => page.on('request', (r) => { if (/^(http|ws)/.test(r.url()) && !r.url().startsWith(`${address}/`)) problems.push(`the demo sent something to ${r.url()}`) })
+async function demoReady(page, who = 'JG') {
+  await page.waitForSelector('.topbar', { timeout: 60_000 }); await isIn(page, who)
+  await page.evaluate(() => { window.sameCopy = true }) // gone after a reload, which would start the demo over
+}
+const inBar = (page, name) => page.getByRole('region', { name: 'Practice copy' }).getByRole('button', { name, exact: true })
+const isIn = async (page, who) => { await page.locator('.whoami b', { hasText: who }).waitFor({ state: 'attached' }).catch(() => {}); assert.equal(await inBar(page, who).getAttribute('aria-pressed'), 'true') }
+async function beSomeone(page, who) {
+  await tap(inBar(page, who)); await page.locator(`.practice button[aria-pressed=true]:text-is("${who}")`).waitFor(); await page.waitForSelector('.topbar')
+  await openMenu(page); await page.locator('.whoami b', { hasText: who }).waitFor(); assert.ok(await page.evaluate(() => window.sameCopy), 'still the same copy')
+  if (await page.locator('.menu-btn').count()) await tap(page.locator('.nav-link:has-text("Calendar")')) // which closes the menu
+}
+
+test('Try the demo on the sign-in page: opens signed in as JG on January 2027, whatever the date is, with everything in it (#96) (phone)', async () => {
+  for (const [width, date] of [[1360, '2027-08-20'], [PHONE, '2026-12-28']]) {
+    now = new Date(`${date}T12:00:00`)
+    const page = await openApp('nobody', width); await see(page, 'Nothing in it is real. No account needed.'); if (width === PHONE) assert.equal(await page.locator('.try-demo a').evaluateAll((l) => l.filter((x) => x.getBoundingClientRect().height < 43.5).length), 0, 'big enough for a thumb'); await whole(page, `demo - sign in ${width}`)
+    const before = await kept(page); watched(page)
+    await tap(page.getByRole('link', { name: 'Try the demo' })); await see(page, 'Setting up the demo.'); await demoReady(page); assert.equal(page.url(), `${address}/demo/`)
+    assert.equal(await page.innerText('h1'), 'January 2027'); assert.equal(await page.evaluate(() => new Date().toDateString()), 'Mon Jan 11 2027'); assert.equal(await sideways(page), 0); await whole(page, `demo - January ${width}`)
+    await month(page, 'February 2027'); assert.match(await cell(page, '2027-02-18').innerText(), /SC[\s\S]*JG vac[\s\S]*TC vac/); await whole(page, `demo - February ${width}`)
+    await month(page, 'March 2027'); await cell(page, '2027-03-09').locator('.chip.pending', { hasText: 'MW' }).waitFor(); await cell(page, '2027-03-31').locator('.chip.approved', { hasText: 'TC' }).waitFor()
+    await tab(page, 'My requests'); for (const who of ['SC', 'TC']) await see(page, `You asked ${who} to take it`)
+    await beSomeone(page, 'PC'); await month(page, 'March 2027'); await button(page, 'Continue building March').waitFor()
+    await beSomeone(page, 'JG'); assert.equal(await kept(page), before, 'nothing is left in the browser')
+    await page.context().close()
+  }
+})
+
+test('the demo from start to finish, as it will be presented, next to a real sign-in in the same browser (#96)', async () => {
+  const page = await signIn('SC') // stands in for a real sign-in
+  const before = await kept(page); assert.match(before, /access_token/); const real = async () => (await db.query('select (select count(*)::int from requests) as r, (select count(*)::int from swaps) as s, (select count(*)::int from audit_log) as l')).rows[0]
+  const had = await real()
+  watched(page); await page.goto(`${address}/demo`); await demoReady(page); assert.equal(page.url(), `${address}/demo/`, 'the page adds the slash')
+
+  // Two people want Tue Mar 9
+  await month(page, 'March 2027'); await cell(page, '2027-03-09').locator('.dn').click(); await page.locator('.day-popup', { hasText: 'MW' }).waitFor(); await button(page, 'Request call').click(); await see(page, 'Call request sent'); await button(page, 'Done').click()
+  await beSomeone(page, 'PC'); await tab(page, 'Approvals'); assert.equal(await shows(page).count(), 2); await shows(page).first().click(); await deciding(page).getByText('MW').first().waitFor()
+  await button(deciding(page), 'Approve').click(); await outcome(page).locator('.ok').waitFor(); await page.getByRole('button', { name: /^Next: JG call Tue Mar 9/ }).click(); await deciding(page).getByText('JG').first().waitFor(); await button(deciding(page), 'Deny').click(); await outcome(page).getByText('Denied').waitFor(); await button(page, 'Done').click()
+  await inBar(page, 'Emails').click(); const outbox = page.getByRole('region', { name: 'Emails the app would have sent' }); await outbox.locator('.email', { hasText: 'mw@test' }).filter({ hasText: 'approved' }).first().waitFor(); await outbox.locator('.email', { hasText: 'jg@test' }).filter({ hasText: 'denied' }).first().waitFor(); await button(outbox, 'Close').click()
+  await beSomeone(page, 'MW'); await tab(page, 'My requests'); await see(page, 'Approved by PC')
+  await month(page, 'March 2027'); await cell(page, '2027-03-10').locator('.dn').click(); await page.locator('.day-popup').getByText('post-call').first().waitFor(); await button(page, 'Close').click()
+
+  // PC finishes March
+  const cant = async (iso, all) => { await cell(page, iso).locator('.dn').click(); await page.locator('.day-popup .pick').first().waitFor(); for (const who of ['MW', 'PC', 'PD', 'JG', 'SC', 'TC']) if (who in all) assert.equal(await pick(page, who).isDisabled(), all[who], `${who} on ${iso}`) }
+  await beSomeone(page, 'PC'); await build(page, 'March 2027')
+  await cant('2027-03-10', { MW: true, PD: true, JG: false }); await pick(page, 'JG').click()
+  await cant('2027-03-19', { JG: false }); await pick(page, 'JG').click()
+  await cant('2027-03-26', { JG: true, PD: true, SC: true, TC: true, PC: false }); await tour(page, 'demo - who can take Mar 26'); await pick(page, 'PC').click()
+  await see(page, 'ready to save'); await saveButton(page).click(); await button(page, 'Save and show everyone').click(); await page.locator('.build-bar').waitFor({ state: 'detached' }); await cell(page, '2027-03-01').getByText('PD').waitFor()
+  for (let d = 1; d <= 31; d++) if (d !== 29) assert.match(await cell(page, `2027-03-${String(d).padStart(2, '0')}`).innerText(), /\b(JG|MW|PC|PD|SC|TC)\b/, `Mar ${d}`) // Mon Mar 29 goes with the Apr 2 weekend
+  assert.match(await cell(page, '2027-04-01').innerText(), /PC/); assert.equal(await page.locator('.day:not(.out) .open-slot').count(), 1, 'every other day is filled'); await cell(page, '2027-03-09').locator('.dn').click(); await page.getByText('History of this day').click(); await see(page, 'JG asked for call')
+
+  // One day offered to two people
+  await beSomeone(page, 'SC'); await openOffer(page); await answerOffer(page, 'Confirm swap'); await button(page, 'Done').click()
+  await beSomeone(page, 'TC'); await openOffer(page); await button(deciding(page), 'Confirm swap').click(); await see(page, 'The schedule changed')
+
+  assert.equal(await kept(page), before, 'the real sign-in is as it was'); assert.deepEqual(await real(), had, 'and so is the real schedule')
+  page.removeAllListeners('request'); await page.goto(address); await page.waitForSelector('.topbar'); assert.match(await page.innerText('.whoami'), /SC/, 'still signed in there')
+})
+
+test('every button in the purple bar works in the demo, and none of them starts it over (#96)', async () => {
+  const page = await openApp('JG', 1360, '/demo/'); watched(page); await demoReady(page)
+  for (const who of ['MW', 'PC', 'PD', 'SC', 'TC', 'JG']) await beSomeone(page, who)
+  const outbox = page.getByRole('region', { name: 'Emails the app would have sent' })
+  await inBar(page, "Send the 10th's reminder").click(); await outbox.locator('.email', { hasText: 'jg@test' }).filter({ hasText: 'March requests are due Mon Feb 15' }).first().waitFor() // February is finished, so there's nothing to remind anyone of
+  await outbox.getByRole('link', { name: 'Open March on the calendar' }).first().click(); await see(page, 'March 2027'); assert.ok(await page.evaluate(() => window.sameCopy))
+  await inBar(page, "Send the 15th's round-up").click(); await outbox.locator('.email', { hasText: 'pd@test' }).first().waitFor(); await button(outbox, 'Close').click()
+  await inBar(page, 'Emails').click(); await outbox.locator('.email').first().waitFor(); await inBar(page, 'Phone calendar').click(); const phone = (who) => page.getByRole('region', { name: `${who}'s phone` })
+  await phone('JG').getByText('Thu Feb 18, 2027 Vacation').waitFor(); assert.equal(await page.locator('.phones section').count(), 6); assert.equal(await page.locator('.phones .error').count(), 0); await tour(page, 'demo - phone calendar')
+  await beSomeone(page, 'SC'); assert.equal(await page.locator('.phones').count(), 0, 'closed for the next person, as a reload does')
+  await tab(page, 'How to'); await page.locator('#how-call').click(); assert.ok((await shownPicture(taskBox(page, 'call'))).wide > 300, 'its How to pictures are there')
+  await button(page, 'Sign out').click(); await see(page, 'Forgot password?'); assert.equal(await page.getByText('Try the demo').count(), 0, 'no way into a second demo'); await inBar(page, 'JG').click(); await page.waitForSelector('.topbar')
+})
+
+test("the demo says so when it can't start, and it can't reach the real project even when told to (#96)", async () => {
+  const page = await openApp('JG', 1360, '/demo/'); watched(page); await demoReady(page)
+  page.removeAllListeners('request') // the browser stops this one before it leaves. If it didn't, openApp would call it a problem
+  assert.equal(await page.evaluate((url) => fetch(url).then(() => 'sent', () => 'refused'), `https://${REAL}.supabase.co/rest/v1/people`), 'refused')
+  await page.route(/\.wasm/, (r) => r.abort()); await page.reload(); await page.getByRole('alert').getByText("The demo couldn't start.").waitFor({ timeout: 60_000 })
+})
+
+test("the real app's files have nothing of the demo, and the demo's have no address but its own (#96)", () => {
+  const code = (dir) => readdirSync(dir, { recursive: true }).filter((f) => /\.(js|html)$/.test(f)).map((f) => [f.replaceAll('\\', '/'), readFileSync(`${dir}/${f}`, 'utf8')])
+  const all = code(built.dir), app = all.filter(([f]) => !f.startsWith('demo/')), demo = all.filter(([f]) => f.startsWith('demo/'))
+  assert.ok(app.length && demo.some(([, text]) => /pglite/i.test(text))); for (const [f, text] of app) assert.doesNotMatch(text, /pglite|demo\.invalid|create table public/i, f)
+  const count = (texts, what) => texts.reduce((n, text) => n + text.split(what).length - 1, 0)
+  assert.equal(count(demo.map(([, text]) => text), PRETEND), 0, 'the address in the settings is not in it')
+  const migrations = new URL('../supabase/migrations/', import.meta.url)
+  assert.equal(count(demo.map(([, text]) => text), REAL), count(readdirSync(migrations).map((f) => readFileSync(new URL(f, migrations), 'utf8')), REAL), 'the real one is only in the migrations, where send_email names it, and nothing is ever sent there')
 })
