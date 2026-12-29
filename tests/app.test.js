@@ -2878,7 +2878,7 @@ test('How to on a phone, at 390 and 360 px: every task open fits, is big enough 
 test('"First time here?" on the sign-in page: the first task, signed out, and nothing else from the app (#88) (phone)', async () => {
   for (const width of [1280, PHONE]) {
     const page = await openApp('nobody', width); const asked = []; page.on('request', (r) => { if (r.url().startsWith(supabase.url)) asked.push(r.url()) })
-    const box = page.locator('.task'); assert.equal(await box.getAttribute('open'), null, 'closed at first'); await tap(page.getByText('First time here?'))
+    const box = page.locator('.task'); assert.equal(await box.getAttribute('open'), null, 'closed at first'); await tap(page.getByText('First time here?')); await box.locator('.task-steps').waitFor() // the steps are drawn just after it opens
     const [first] = TASKS
     assert.deepEqual(await box.locator('.step-says p').allInnerTexts(), saidIn(first.steps[0]).map(bare)); assert.equal((await shownPicture(box)).file, `sign-in-1-${width === PHONE ? 'phone' : 'computer'}.webp`)
     const page1 = await page.innerText('body'); for (const t of TASKS.slice(1)) assert.ok(!page1.includes(t.title), t.title)
